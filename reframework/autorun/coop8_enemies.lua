@@ -351,6 +351,7 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
     if did then
         local now = os.clock()
         E.spawn_retry[did] = nil                -- finished in the friend's game: no more asking for it here
+        E.friend_done[did] = true
         if not (validate(now) and E.live and E.live[did] and done_here(did, E.live[did], "the friend's game finished it")) then
             E.pending_done[did] = now
         end
@@ -535,6 +536,63 @@ local function move_puppets(now)
     end
 end
 
+-- Pool slots held by finished enemies (2026-11-28) ------------------------------------------------------------
+-- A request of ours that waits for a free pool slot (E.spawn_retry, state "preparation") gets one when an enemy is
+-- put back. The game puts back an enemy whose spawn point the story finished only once the player is far away, so
+-- in co-op the friend's next wave could wait here for minutes. While a request of ours waits, an enemy whose spawn
+-- point is finished (here, or in the friend's game) is put back with its own EnemyOrder.requestKill() when it is
+-- hidden here or more than FREE_DIST from our player. A visible enemy near the player is never taken away.
+-- Bot test (copy B, barn, 2026-11-28 17:05): pool 8/8 awake, a 9th request waited in preparation; requestKill on
+-- one lycan's order put it back at once and the waiting lycan came out into that slot.
+E.friend_done = E.friend_done or {}
+E.freed = E.freed or {}
+local FREE_EVERY, FREE_DIST, FREE_AGAIN = 2.0, 30.0, 10.0
+local free_t = 0
+local function free_pool_slots(now)
+    if now - free_t < FREE_EVERY then return end
+    free_t = now
+    if next(E.spawn_retry) == nil then return end
+    -- never during a scene or player event: the scene may be using the enemy, and the game parks the player object
+    -- at (0, 0, 0) then, so every enemy looks "far" (bot B, barn walk moment c21e156, 2026-11-28)
+    if coop8_event_running and coop8_event_running(now) then return end
+    local pools = find_all("app.SpawnInstancePool")
+    if not pools then return end
+    -- spawn point name -> finished (a name used in several folders counts only when all of them are finished)
+    local fin = {}
+    for id, l in pairs(E.live or {}) do
+        local name = id:match("[^/]+$")
+        local f = E.friend_done[id] == true or safe(l.info.call, l.info, "get_isCompleted") == true
+        if fin[name] == nil then fin[name] = f else fin[name] = fin[name] and f end
+    end
+    local me = player()
+    local mp = me and pos_of(me)
+    for _, pool in ipairs(pools) do
+        local list = safe(pool.get_field, pool, "SpawnInstanceList")
+        local n = list and safe(list.call, list, "get_Count") or 0
+        for i = 0, n - 1 do
+            local s = safe(list.call, list, "get_Item", i)
+            local go = s and safe(s.call, s, "get_instance")
+            local a = addr(go)
+            if go and a and safe(go.call, go, "get_UpdateSelf") == true and not (E.freed[a] and now - E.freed[a] < FREE_AGAIN) then
+                local req = s:get_field("LatestRequester")
+                local name = type(req) == "string" and req:match("^(%S+)") or nil
+                if name and fin[name] == true then
+                    local drawn = safe(go.call, go, "get_DrawSelf") == true
+                    local p = pos_of(go)
+                    local far = mp and p and dist(mp, p) > FREE_DIST
+                    if not drawn or far then
+                        local order = safe(s.call, s, "get_order")
+                        local ok = order ~= nil and pcall(order.call, order, "requestKill")
+                        E.freed[a] = now
+                        log("put back in the pool (its spawn point is finished; a waiting enemy needs the slot): " .. name
+                            .. (drawn and "" or " (hidden)") .. " ok=" .. tostring(ok))
+                    end
+                end
+            end
+        end
+    end
+end
+
 re.on_frame(function()
     if coop8_enemies_gen ~= GEN then return end
     local now = os.clock()
@@ -547,6 +605,8 @@ re.on_frame(function()
     if not ok then log("presence error: " .. tostring(err)) end
     ok, err = pcall(move_puppets, now)
     if not ok then log("puppet error: " .. tostring(err)) end
+    ok, err = pcall(free_pool_slots, now)
+    if not ok then log("pool error: " .. tostring(err)) end
 end)
 if coop8_send_event then pcall(coop8_send_event, "erank " .. coop8_enemy_rank) end
 log("loaded (generation " .. GEN .. ")")

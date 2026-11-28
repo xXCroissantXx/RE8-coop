@@ -68,3 +68,11 @@ owner), jogs when far, teleports when 30 m behind, on another floor or stuck 4 s
 | Windows | Tested (two copies on one PC). |
 | Linux / SteamOS (Proton) | `install-linux.sh` added and tested on a mock Steam library. Not yet run on a real Linux PC or Steam Deck. |
 | Controller / Steam Deck menu | L3 + R3 opens the co-op menu, D-pad / A / B drive it. Logic tested with injected button flags; no real pad tested. |
+
+## Enemy pool (2026-11-28 17:00)
+
+| What | State |
+|---|---|
+| Friend's spawn refused because the pool is full | Fixed and bot-tested: a waiting spawn gets a slot when a finished enemy (hidden, or > 30 m away) is put back. Never during scenes. |
+| Lycan the friend's game finished stays awake in yours | By design (never removed near a player); it is now put back once hidden or 30 m away if another enemy needs its slot. |
+| Lycans gathering under the player during a player walking moment (copy B) | Seen once in the barn; cause not known. |

@@ -15,7 +15,10 @@ sys.path.insert(0, HERE)
 from story_run import src, lua, alive, snap, diff
 from story_walk import busy
 
-A_DIR = r"C:\Program Files (x86)\Steam\steamapps\common\Resident Evil Village BIOHAZARD VILLAGE\reframework\data"
+import v8bots
+# Copy A's data folder (snip/route.lua writes coop8_route.txt there). Until 2026-11-28 16:50 this pointed at the
+# owner's game folder by mistake and read a stale route from 2026-11-27 22:11.
+A_DIR = os.path.join(v8bots.COPIES["A"], "reframework", "data")
 ZONE_WAIT, OWN_WAIT, SCENE_WAIT = 10, 4, 150
 SKIP_SCENES = False
 # Steps that wait for a scripted moment (a state set when a scene, timer or fight is over) get this long to finish
