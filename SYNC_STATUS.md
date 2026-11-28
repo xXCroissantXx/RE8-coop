@@ -60,3 +60,11 @@ Last update: 2026-11-28 11:45 (overnight: key items in the inventory shared; vil
 The bot walks after the owner with the game's own walking (input answered in its own game, camera turned toward the
 owner), jogs when far, teleports when 30 m behind, on another floor or stuck 4 s; can't die; muted.
 `dev/bottest/bot_join.py` starts it; `snip/bot_walk.lua` is its brain.
+
+## Platforms (2026-11-28)
+
+| Platform | State |
+|---|---|
+| Windows | Tested (two copies on one PC). |
+| Linux / SteamOS (Proton) | `install-linux.sh` added and tested on a mock Steam library. Not yet run on a real Linux PC or Steam Deck. |
+| Controller / Steam Deck menu | L3 + R3 opens the co-op menu, D-pad / A / B drive it. Logic tested with injected button flags; no real pad tested. |

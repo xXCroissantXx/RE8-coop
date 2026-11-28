@@ -1,5 +1,7 @@
 -- coop8_menu.lua: village-coop's in-game co-op menu. Open and close with F9.
--- Keys: Up / Down choose, Enter (or Right) does it, Backspace or F9 closes. Mouse and pad aren't used.
+-- Keys: Up / Down choose, Enter (or Right) does it, Backspace or F9 closes. Mouse isn't used.
+-- Controller (Steam Deck and pads): press both sticks in (L3 + R3) to open or close; D-pad Up / Down choose,
+-- A (the game's confirm button) does it, B closes.
 -- Look: the game's own mood (night, candle-bronze, old blood, bone-white type) drawn with plain shapes; no art
 -- from the game is used. Design of the menu from Molded Together's coop_menu.lua (RE7), much smaller.
 -- Settings are kept in reframework/data/coop8_menu.json.
@@ -102,7 +104,7 @@ local ITEMS = {
     { label = function() return "Supplies", S.shared_supplies and "One shared world" or "Each your own" end,
       hint = "Ammo, herbs, scrap: picked up once for both, or once by each of you. Key items go to both.",
       run = function() S.shared_supplies = not S.shared_supplies apply() save() end },
-    { label = function() return "Close" end, hint = "F9 opens this again.", run = function() M.open = false end },
+    { label = function() return "Close" end, hint = "F9 (or both sticks in) opens this again.", run = function() M.open = false end },
 }
 
 -- Input ------------------------------------------------------------------------------------------------------------
@@ -112,6 +114,33 @@ local function pressed(vk)
     local was = M.keys[vk]
     M.keys[vk] = d
     return d and not was
+end
+
+-- Controller: via.hid.GamePad's merged device (every pad, the Steam Deck's own controls included) gives the held
+-- buttons as via.hid.GamePadButton flags (values read from the game 2026-11-28). M.pad_test, when set (dev only),
+-- stands in for the real buttons.
+local PAD = { up = 1, down = 2, a = 131072, b = 262144, a_raw = 32, b_raw = 128, l3 = 4096, r3 = 8192 }
+local pad_td = sdk.find_type_definition("via.hid.GamePad")
+local function pad_buttons()
+    if M.pad_test then return M.pad_test end
+    local gp = safe(sdk.get_native_singleton, "via.hid.GamePad")
+    if not gp or not pad_td then return 0 end
+    local dev = safe(sdk.call_native_func, gp, pad_td, "getMergedDevice", 0)
+    local b = dev and safe(dev.call, dev, "get_Button")
+    return tonumber(b) or 0
+end
+M.pad_prev = M.pad_prev or 0
+local function pad_edges()
+    local b = pad_buttons()
+    local prev = M.pad_prev
+    M.pad_prev = b
+    local function held(m) return b & m == m end
+    local function new(m) return held(m) and (prev & m) ~= m end
+    return {
+        toggle = new(PAD.l3 | PAD.r3),
+        up = new(PAD.up), down = new(PAD.down),
+        ok = new(PAD.a) or new(PAD.a_raw), back = new(PAD.b) or new(PAD.b_raw),
+    }
 end
 
 -- Drawing ----------------------------------------------------------------------------------------------------------
@@ -227,7 +256,9 @@ local function draw_menu(now)
     if M.msg and now - M.msg_t < 3 then text(M.msg, cx, cy, C.ember, "small")
     else text(hint, cx, cy, C.ash, "small") end
 
-    local keys = "Up / Down   choose        Enter   select        Backspace   close"
+    local keys = (M.pad_prev ~= 0 or M.pad_seen) and "D-pad   choose        A   select        B   close"
+        or "Up / Down   choose        Enter   select        Backspace   close"
+    if M.pad_prev ~= 0 then M.pad_seen = true end
     text(keys, x + (pw - text_w(keys, "small")) / 2, y + ph - math.floor(40 * k), C.bronze_dim, "small")
 end
 
@@ -235,14 +266,15 @@ re.on_frame(function()
     if coop8_menu_gen ~= GEN then return end
     local now = os.clock()
     local ok, err = pcall(function()
-        if pressed(OPEN_KEY) then M.open = not M.open M.sel = 1 end
+        local p = pad_edges()
+        if pressed(OPEN_KEY) or p.toggle then M.open = not M.open M.sel = 1 end
         if not M.open then return end
-        if pressed(0x08) then M.open = false return end
-        if pressed(0x26) then M.sel = (M.sel - 2) % #ITEMS + 1 end
-        if pressed(0x28) then M.sel = M.sel % #ITEMS + 1 end
-        if pressed(0x0D) or pressed(0x27) then ITEMS[M.sel].run(now) end
+        if pressed(0x08) or p.back then M.open = false return end
+        if pressed(0x26) or p.up then M.sel = (M.sel - 2) % #ITEMS + 1 end
+        if pressed(0x28) or p.down then M.sel = M.sel % #ITEMS + 1 end
+        if pressed(0x0D) or pressed(0x27) or p.ok then ITEMS[M.sel].run(now) end
         if M.open then draw_menu(now) end
     end)
     if not ok then log("frame error: " .. tostring(err)) end
 end)
-log("loaded (generation " .. GEN .. "): F9 opens the co-op menu")
+log("loaded (generation " .. GEN .. "): F9 or L3 + R3 opens the co-op menu")

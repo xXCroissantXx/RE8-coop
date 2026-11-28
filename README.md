@@ -15,7 +15,12 @@ What is shared:
   once for both by default; the co-op menu switches that to "each your own".
 - **Going down and getting back up** instead of an instant game over.
 
-Press **F9** in the game for the co-op menu: go to your friend, show or hide their body, co-op messages, supplies.
+Press **F9** in the game for the co-op menu (on a controller or Steam Deck: press **both sticks in**, L3 + R3):
+go to your friend, show or hide their body, co-op messages, supplies. In the menu: D-pad or arrow keys choose, A or
+Enter selects, B or Backspace closes.
+
+Works on **Windows** and on **Linux / SteamOS (Steam Deck)** through Proton. A Windows player and a Linux player
+can play together: the connection goes through Steam either way.
 
 > **This is a test build.** Everything above has been tested with two copies of the game on one PC (a bot as the
 > friend), **not yet by two real players**. Not shared yet: bosses' fights checked by eye, the
@@ -26,12 +31,13 @@ Press **F9** in the game for the co-op menu: go to your friend, show or hide the
 - **Resident Evil Village on Steam**, fully updated.
 - **Third-person mode** (it comes with the Gold Edition / Winters' Expansion). Your friend's character is built
   from the third-person Ethan, so the mode must be **on** in both games.
-- The **.NET 10 runtime** ("`.NET Runtime 10`", Windows x64) from https://dotnet.microsoft.com/download/dotnet/10.0.
-  The installer tells you if it's missing.
+- **Windows only:** the **.NET 10 runtime** ("`.NET Runtime 10`", Windows x64) from
+  https://dotnet.microsoft.com/download/dotnet/10.0. The installer tells you if it's missing. (On Linux / SteamOS
+  the installer puts it inside the game's Proton folder for you.)
 - Each other's **SteamID64**: the 17-digit number starting with `7656119`. You can find it in your Steam
   profile's web address, or on the Account details page in Steam.
 
-## Install (both players)
+## Install on Windows
 
 1. Close the game.
 2. Unzip this folder anywhere.
@@ -44,6 +50,40 @@ Press **F9** in the game for the co-op menu: go to your friend, show or hide the
    If another mod already put a different `dinput8.dll` in the game folder, it asks before replacing it and keeps
    the old one as `dinput8.dll.backup`.
 4. Start the game from Steam. **The first start takes a few minutes longer** while REFramework sets itself up.
+
+## Install on Linux / SteamOS (Steam Deck)
+
+1. Close the game. On a Steam Deck, switch to **Desktop Mode** (Steam button > Power > Switch to Desktop).
+2. Start the game once from Steam and quit at the title screen if you never played it on this machine (this makes
+   the game's Proton folder).
+3. Unzip this folder anywhere, open a terminal in it (Konsole on the Deck: right-click in the folder > Open
+   Terminal Here) and run:
+
+   ```
+   bash install-linux.sh
+   ```
+
+   It does the same as the Windows installer (finds the game in every Steam library, SD card included; downloads
+   REFramework and checks it; copies the mod; asks for your friend's SteamID64). It also downloads the Windows
+   **.NET 10 runtime** from Microsoft (about 35 MB, SHA-512 checked) into the game's own Proton folder
+   (`steamapps/compatdata/1196590/pfx`). Nothing is installed on your Linux system and no `sudo` is needed. It needs
+   `curl` and `python3`, which SteamOS and almost every Linux already have.
+4. **In Steam:** right-click Resident Evil Village > **Properties** > General > **Launch Options**, and paste:
+
+   ```
+   WINEDLLOVERRIDES="dinput8=n,b" %command%
+   ```
+
+   Without this, Proton ignores REFramework and the game starts without the mod.
+5. Start the game from Steam (Game Mode on the Deck is fine). The first start takes a few minutes longer.
+
+To remove it: `bash uninstall-linux.sh`, then clear the launch option.
+
+> **Linux / SteamOS is untested so far.** The installer was tested against a mock Steam library, and the mod's code
+> runs as Windows code inside Proton, the same as on Windows. Whether REFramework's C# add-on (which runs the network
+> part) starts under Proton has not been checked on a real Linux PC or Steam Deck yet. If `coopnet_status.txt`
+> never appears, that is the part that failed: try Proton Experimental (Properties > Compatibility) and send
+> `re2_framework_log.txt`.
 
 ## Play
 
@@ -61,15 +101,18 @@ and SteamID):
 - `reframework\data\coopnet_status.txt`: the connection (`state`, `recv`, `relayStatus`).
 - `re2_framework_log.txt`: REFramework's log, with `[CoopNet]` and `[coop8_...]` lines.
 
+(On Linux / SteamOS the game folder is `steamapps/common/Resident Evil Village BIOHAZARD VILLAGE` in your Steam
+library; in Steam: right-click the game > Manage > Browse local files.)
+
 Things to check:
 
 - **Nothing appears:** check that `recv` in `coopnet_status.txt` goes up. If it stays at 0, check that each of
-  you entered the *other's* SteamID64, then run Install.cmd again to fix it.
+  you entered the *other's* SteamID64, then run the installer again to fix it.
 - **"third-person mode is off"** in the log: switch it on in the game's options.
 
 ## Turn it off
 
-Double-click **Uninstall.cmd**. It removes REFramework's `dinput8.dll` (only if it's the one this installer put
+Windows: double-click **Uninstall.cmd**. Linux / SteamOS: `bash uninstall-linux.sh`. It removes REFramework's `dinput8.dll` (only if it's the one this installer put
 there) and the mod's files. Your saves are never touched.
 
 ## Credits
