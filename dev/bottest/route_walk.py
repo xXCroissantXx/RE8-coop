@@ -207,6 +207,13 @@ def main(argv):
     max_steps = int(args[0]) if args else 40
     stop_boss = "--stop-boss" in argv      # stop as soon as a boss is out (to test boss fights)
     stop_enemy = "--stop-enemy" in argv    # stop as soon as an enemy is out near the players (hit / grab tests)
+    stop_at = None
+    if "--stop-at" in argv:
+        sa = argv[argv.index("--stop-at") + 1]
+        if sa in args:
+            args.remove(sa)
+        f, n = sa.split("=")
+        stop_at = (f, int(n))
     if alive() != 2:
         print("need both copies running"); return 1
     for c in "AB":
@@ -242,6 +249,10 @@ def main(argv):
             fl = flows("A")
             if not fl:
                 issues.append((step, "A doesn't answer")); break
+            # --stop-at FLOW=NODE: stop once that flow is at NODE or later (2026-11-28: to test at the barn siege
+            # while its lycans still fight, instead of pushing past its WaitEmBattleEnd)
+            if stop_at and stop_at[0] in fl and fl[stop_at[0]].isdigit() and int(fl[stop_at[0]]) >= stop_at[1]:
+                print(f"\nSTOP-AT {stop_at[0]} reached {fl[stop_at[0]]}"); break
             # side flows that are under way first (they are the detail inside a main step), then the main flow
             cands = []
             for name, node in sorted(fl.items()):
