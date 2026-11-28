@@ -320,10 +320,15 @@ def main(argv):
                 forced[(flow, cur)] = forced.get((flow, cur), 0) + 3
             if how is None and (scene_running("A") or scene_running("B")):
                 # never push the story on in the middle of a scene (four frozen games, 2026-11-27)
-                settle()
+                st = settle()
                 now_node = wait_node(flow, cur, 5)
                 if now_node != cur:
                     how = "by itself once the scene was over"
+                elif st and "--no-push-in-scene" in argv:
+                    # (2026-11-28) the end-of-village scenes must play out for the castle's handcuff scene to form;
+                    # pushing through a state you play in (the truck, c21e400_01) broke that chain
+                    print(f"STOP {flow} {cur}: {st}; not pushing through a scene", flush=True)
+                    return 0
             # (a scene still running after settle() can't be skipped: a state you play in, like carrying the baby;
             #  pushing through that one has always been fine)
             if how is None:

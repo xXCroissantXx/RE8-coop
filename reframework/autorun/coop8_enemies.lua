@@ -165,7 +165,13 @@ E.spawned = E.spawned or {}
 E.pending_spawn = E.pending_spawn or {}
 E.spawn_applying = E.spawn_applying or {}
 E.spawn_retry = E.spawn_retry or {}
-local SPAWN_RETRY_GAP, SPAWN_RETRIES = 4, 6
+-- (2026-11-28) Why a request is refused: enemies come from a fixed pool per kind (app.SpawnInstancePool, e.g.
+-- "em1240Pool" = 8 lycans). An enemy the story ends while it is still awake is only put back in the pool once the
+-- player is far away (bot B: 4 barn lycans finished by the story kept 4 of the 8 slots, hidden but updating, until
+-- B's player was moved 90 m off; then all 4 went back). Until then the next wave's requests are refused
+-- (get_isLatestRequestFaild). So the request is repeated every 4 s for 2 minutes, and given up once the friend's
+-- game has finished that enemy.
+local SPAWN_RETRY_GAP, SPAWN_RETRIES = 4, 30
 E.presence = E.presence or { sent = 0, applied = 0 }
 local SPAWN_STATE = nil
 local function spawn_state()
@@ -183,8 +189,7 @@ local function spawn_here(id, l, why)
     E.spawn_applying[id] = os.clock()
     local ok = pcall(l.info.call, l.info, "requestSpawn", st, nil)
     E.presence.applied = E.presence.applied + 1
-    -- (2026-11-27 night) requestSpawn can return without the enemy coming out (barn lycan
-    -- c02_1_Barn_01/em1240_SpawnInfo_I_CallFriends, a villager, a goat in Chapter2_1): looked at again and asked again
+    -- requestSpawn can return without the enemy coming out (pool full, see SPAWN_RETRIES): looked at again, asked again
     local r = E.spawn_retry[id]
     if not r then E.spawn_retry[id] = { n = 0, t = os.clock() } else r.t = os.clock() end
     log("brought out here (" .. why .. "): " .. id .. " ok=" .. tostring(ok) .. (r and (" (try " .. (r.n + 1) .. ")") or ""))
@@ -345,6 +350,7 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
     local did = text:match("^edone (%S+)$")
     if did then
         local now = os.clock()
+        E.spawn_retry[did] = nil                -- finished in the friend's game: no more asking for it here
         if not (validate(now) and E.live and E.live[did] and done_here(did, E.live[did], "the friend's game finished it")) then
             E.pending_done[did] = now
         end

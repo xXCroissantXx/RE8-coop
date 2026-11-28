@@ -1,4 +1,4 @@
-"""close_pause.py (dev only): close a copy's open pause menu with one Escape key press.
+"""close_pause.py (dev only): close a copy's open pause menu (or a story-opened map / sub menu) with Escape.
 
     python -I close_pause.py B
 
@@ -12,8 +12,10 @@ sys.path.insert(0, HERE)
 import start_pair as sp
 
 SC_ESC = 0x01
-MENU_DRAWN = ('local m=B.find_all("app.GUIPauseMenu")[1] '
-              'return tostring(m ~= nil and m:call("get_GameObject"):call("get_DrawSelf") == true)')
+# the pause menu, or a menu a story event opened (2026-11-28: the barn's end scene opens the map with
+# GUISubMenu.openEventSubMenu and waits for the player to close it; the bot copy sat on it for minutes)
+MENU_DRAWN = ('local function d(t) local m=B.find_all(t)[1] return m ~= nil and m:call("get_GameObject"):call("get_DrawSelf") == true end '
+              'return tostring(d("app.GUIPauseMenu") or d("app.GUISubMenu"))')
 
 
 def menu_open(c):

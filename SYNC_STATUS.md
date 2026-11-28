@@ -3,7 +3,7 @@
 Kept up to date while testing. "Bot-tested" = checked with two copies of the game on one PC; "owner-tested" = seen
 by a person playing. Evidence and details: `coop-anything/games/resident-evil-village/NOTES.md`.
 
-Last update: 2026-11-28 01:25 (overnight: key items in the inventory shared; village walked past the barn and the lords' meeting with both stories identical at every step).
+Last update: 2026-11-28 11:45 (overnight: key items in the inventory shared; village walked past the barn and the lords' meeting with both stories identical at every step).
 
 ## Shared now
 
@@ -18,7 +18,7 @@ Last update: 2026-11-28 01:25 (overnight: key items in the inventory shared; vil
 | Story props ("gimmicks": curtain, traps, roller, notes...) | `coop8_gimmicks.lua`: `fsm <prop> <state>` | bot-tested |
 | Every saved prop (game's own PropsBehaviorTreeSave list) and every interactable prop: drawers, cabinets, closets, wells, boxes | `fsm`; re-sync `fsmsync` (done states only onto untouched copies) | census: 0 differences left except cutscene actors and crates |
 | Door locks (one-way bolts, key doors): unlocks only | `door ... locked`, re-sync `doorunlock` | 15 locked in each game, 0 different |
-| Enemies brought out | `espawn <spawn point>`; asked again up to 6 times if it doesn't come out | bot-tested, owner + bot (animals, villagers). Known gap: some spawn points refuse a scripted request (`get_isLatestRequestFaild`), e.g. a barn lycan and the farm lycans in the night walk: they never came out in the friend's game (they finished in both) |
+| Enemies brought out | `espawn <spawn point>`; a refused request is asked again every 4 s for 2 minutes, and dropped once the friend's game finished that enemy | bot-tested, owner + bot (animals, villagers, goat). Cause of the misses found 2026-11-28: each enemy kind has a fixed pool (8 lycans); lycans the story ends while awake are only put back once the player is far away, so the next wave can be refused until then |
 | Enemies / animals finished | `edone <spawn point>` (asleep ones; animals awake too) | bot-tested 2026-11-27 |
 | Enemy health and deaths | `ehp` / `ekill` | bot-tested |
 | Enemy movement near the friend | snapshot `e ...` lines, the nearer player's game runs it | bot-tested (standing lycans only) |
@@ -47,13 +47,13 @@ Last update: 2026-11-28 01:25 (overnight: key items in the inventory shared; vil
 | What | Notes so far |
 |---|---|
 | Friend's hit reactions | hit clips (600-981) play on the legs layer and are sent as `wlegs` | bot-tested 2026-11-28: a hit on the bot played clip 644 on its own Ethan and on its body in the other game |
-| Friend being grabbed | a grab drives the body like a ladder (pose stream) | not tested with a real grab yet |
+| Friend being grabbed | a grab drives the body like a ladder (pose stream) | not tested: the bots can't make a lycan attack (siege lycans wait for a story trigger; 2026-11-28 test with one 2 m away) |
 | Enemies that move and attack (lycans chasing) | sharing works for spawn/health/death; moving fights not checked by eye |
 | Bosses (other than Moreau) | Moreau is shared (see above); the others not tested yet: phases, invulnerable forms and vehicle fights may not fit one health number |
 | Merchant (Duke), shop, crafting, upgrades | each player's own (not shared); not looked at |
 | Saving / loading in co-op | saving is blocked in test copies; real saves not planned yet |
 | Climbing DOWN a ladder (bot only) | `Ladder.DownStartEvent(player)` gets the bot on from the top (real climb-on motion); the input that moves it down isn't found (walk + force always climbs up; stick values don't change it; answering the stick-direction vec2 crashed the copy). A real friend's climb down shows on their body through the pose stream |
-| Handcuffed section (castle start) | the bot can't struggle free |
+| Handcuffed section (castle start) | the bots can't reach it: the scene only forms after the cult house is played for real (its steps are player checks; forcing them leaves the scenes out of order and both games stuck in the truck moment). Needs one real run or a castle save |
 
 ## Bot (test helper, not part of the mod)
 
