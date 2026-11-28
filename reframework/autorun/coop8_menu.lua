@@ -1,0 +1,248 @@
+-- coop8_menu.lua: village-coop's in-game co-op menu. Open and close with F9.
+-- Keys: Up / Down choose, Enter (or Right) does it, Backspace or F9 closes. Mouse and pad aren't used.
+-- Look: the game's own mood (night, candle-bronze, old blood, bone-white type) drawn with plain shapes; no art
+-- from the game is used. Design of the menu from Molded Together's coop_menu.lua (RE7), much smaller.
+-- Settings are kept in reframework/data/coop8_menu.json.
+-- It never pauses or holds the game: the friend's game runs on regardless.
+
+local GEN = (coop8_menu_gen or 0) + 1
+coop8_menu_gen = GEN
+local function safe(f, ...) local ok, r = pcall(f, ...) if ok then return r end return nil end
+local ref_log = log
+local function log(msg) if ref_log then pcall(ref_log.info, "[coop8_menu] " .. tostring(msg)) end end
+
+local VERSION = "0.2"
+local OPEN_KEY = 0x78     -- F9
+local SETTINGS_FILE = "coop8_menu.json"
+
+-- colours, 0xAABBGGRR
+local C = {
+    veil = 0xC8050506, panel = 0xF2101112, panel2 = 0xF0161819,
+    bronze = 0xFF5E8EAC, bronze_dim = 0x905E8EAC,
+    blood = 0xFF1A1A86, blood_hi = 0xD0202098,
+    bone = 0xFFCDD9E0, ash = 0xFF7F858A, frost = 0xFFC6B89A, ember = 0xFF4C78D6, red = 0xFF4A4AE0,
+}
+
+local M = coop8_menu_state or { open = false, sel = 1, keys = {}, msg = nil, msg_t = -100 }
+coop8_menu_state = M
+M.open = false
+
+-- Settings ---------------------------------------------------------------------------------------------------------
+local S = { show_body = true, messages = true, shared_supplies = true }
+pcall(function()
+    if not fs.read(SETTINGS_FILE) then return end      -- first run: no file yet (json.load_file logs an error)
+    local t = json.load_file(SETTINGS_FILE)
+    if type(t) == "table" then for k, v in pairs(t) do if S[k] ~= nil and type(v) == type(S[k]) then S[k] = v end end end
+end)
+local function save() pcall(json.dump_file, SETTINGS_FILE, S) end
+local function apply()
+    coop8_ghost_show = S.show_body
+    coop8_ui_messages = S.messages
+    coop8_share_supplies = S.shared_supplies
+end
+apply()
+
+-- Game -------------------------------------------------------------------------------------------------------------
+local function player()
+    local p = sdk.get_managed_singleton("app.PropsManager")
+    return p and safe(p.get_field, p, "<Player>k__BackingField")
+end
+local function my_pos()
+    local go = player()
+    return go and safe(function() return go:call("get_Transform"):call("get_Position") end)
+end
+local function friend(now) return coop8_friend_pos and coop8_friend_pos(now) or nil end
+local function in_scene(now) return coop8_cutscene_running and coop8_cutscene_running(now) or false end
+local function say(text) M.msg, M.msg_t = text, os.clock() end
+
+local function chapter_name()
+    local stm = sdk.get_managed_singleton("app.SceneTransitionManager")
+    local ch = stm and safe(stm.call, stm, "get_CurrentChapter")
+    for name in pairs(coop8_story_flows and coop8_story_flows() or {}) do
+        local a, b = name:match("^c0?(%d+)_(%d)_")
+        if a then return "Chapter " .. a .. "-" .. b end
+        a = name:match("^c0?(%d+)_")
+        if a then return "Chapter " .. a end
+    end
+    return ch and tostring(ch):gsub("Chapter", "Chapter "):gsub("_", "-") or "-"
+end
+local function story_step()
+    for name, node in pairs(coop8_story_flows and coop8_story_flows() or {}) do
+        if name:match("_Main$") then return tostring(node) end
+    end
+    return "-"
+end
+
+local function go_to_friend(now)
+    local s = friend(now)
+    if not s then say("Your friend isn't connected") return end
+    if in_scene(now) then say("Not during a cutscene") return end
+    local go = player()
+    local mc = go and safe(go.call, go, "getComponent(System.Type)", sdk.typeof("app.MoveController"))
+    if not mc then say("Can't move you right now") return end
+    local fx, fz = 2 * (s.qx * s.qz + s.qw * s.qy), 1 - 2 * (s.qx * s.qx + s.qy * s.qy)
+    local l = math.sqrt(fx * fx + fz * fz)
+    if l < 0.01 then fx, fz, l = 0, 1, 1 end
+    local ok = pcall(mc.call, mc, "warp(via.vec3, via.Quaternion)",
+        Vector3f.new(s.px - fx / l * 1.5, s.py, s.pz - fz / l * 1.5), Quaternion.new(s.qw, s.qx, s.qy, s.qz))
+    say(ok and "You're with your friend" or "Couldn't move you")
+    if ok then log("went to the friend") end
+end
+
+-- Items ------------------------------------------------------------------------------------------------------------
+local ITEMS = {
+    { label = function() return "Go to my friend" end, hint = "Puts you just behind your friend. Not during a cutscene.",
+      run = function(now) go_to_friend(now) end },
+    { label = function() return "Friend's body", S.show_body and "Shown" or "Hidden" end,
+      hint = "Their Ethan in your world. It's always hidden in cutscenes.",
+      run = function() S.show_body = not S.show_body apply() save() end },
+    { label = function() return "Co-op messages", S.messages and "On" or "Off" end,
+      hint = "Words on screen about your friend. Being down is always shown.",
+      run = function() S.messages = not S.messages apply() save() end },
+    { label = function() return "Supplies", S.shared_supplies and "One shared world" or "Each your own" end,
+      hint = "Ammo, herbs, scrap: picked up once for both, or once by each of you. Key items go to both.",
+      run = function() S.shared_supplies = not S.shared_supplies apply() save() end },
+    { label = function() return "Close" end, hint = "F9 opens this again.", run = function() M.open = false end },
+}
+
+-- Input ------------------------------------------------------------------------------------------------------------
+local function down(vk) return safe(reframework.is_key_down, reframework, vk) == true end
+local function pressed(vk)
+    local d = down(vk)
+    local was = M.keys[vk]
+    M.keys[vk] = d
+    return d and not was
+end
+
+-- Drawing ----------------------------------------------------------------------------------------------------------
+local fonts = nil
+local function load_fonts(h)
+    if fonts ~= nil then return fonts end
+    fonts = false
+    if not (imgui and imgui.load_font and imgui.push_font) then return fonts end
+    local k = math.max(0.8, math.min(2.2, h / 1080))
+    local ok1, big = pcall(imgui.load_font, nil, math.floor(30 * k))
+    local ok2, body = pcall(imgui.load_font, nil, math.floor(19 * k))
+    local ok3, small = pcall(imgui.load_font, nil, math.floor(15 * k))
+    if ok1 and ok2 and ok3 and big and body and small then fonts = { big = big, body = body, small = small, k = k, t = os.clock() } end
+    return fonts
+end
+local function text(s, x, y, col, size)
+    local f = fonts and os.clock() - fonts.t > 1.0 and fonts[size or "body"] or nil
+    if f then pcall(imgui.push_font, f) end
+    pcall(draw.text, s, x, y, col)
+    if f then pcall(imgui.pop_font) end
+end
+local function text_w(s, size)
+    local f = fonts and os.clock() - fonts.t > 1.0 and fonts[size or "body"] or nil
+    if f and imgui.calc_text_size then
+        pcall(imgui.push_font, f)
+        local v = safe(imgui.calc_text_size, s)
+        pcall(imgui.pop_font)
+        if v and v.x then return v.x end
+    end
+    return #s * 8
+end
+local function spaced(s) return (s:gsub(".", "%0 "):sub(1, -2)) end
+local function rect(x, y, w, h, col) pcall(draw.filled_rect, x, y, w, h, col) end
+local function frame(x, y, w, h, col) pcall(draw.outline_rect, x, y, w, h, col) end
+local function line(x1, y1, x2, y2, col) pcall(draw.line, x1, y1, x2, y2, col) end
+-- a small diamond, the menu's one ornament
+local function diamond(cx, cy, r, col)
+    line(cx - r, cy, cx, cy - r, col) line(cx, cy - r, cx + r, cy, col)
+    line(cx + r, cy, cx, cy + r, col) line(cx, cy + r, cx - r, cy, col)
+end
+local function rule(x, y, w, col)
+    line(x, y, x + w * 0.5 - 12, y, col)
+    line(x + w * 0.5 + 12, y, x + w, y, col)
+    diamond(x + w * 0.5, y, 5, col)
+end
+
+local function draw_menu(now)
+    local size = safe(imgui.get_display_size)
+    local W, H = size and size.x or 1920, size and size.y or 1080
+    load_fonts(H)
+    local k = fonts and fonts.k or (H / 1080)
+    rect(0, 0, W, H, C.veil)
+
+    local pw, ph = math.floor(620 * k), math.floor(500 * k)
+    local x, y = math.floor((W - pw) / 2), math.floor((H - ph) / 2)
+    rect(x, y, pw, ph, C.panel)
+    rect(x + 6 * k, y + 6 * k, pw - 12 * k, ph - 12 * k, C.panel2)
+    frame(x, y, pw, ph, C.bronze_dim)
+    frame(x + 6 * k, y + 6 * k, pw - 12 * k, ph - 12 * k, C.bronze_dim)
+    for _, c in ipairs({ { x, y }, { x + pw, y }, { x, y + ph }, { x + pw, y + ph } }) do diamond(c[1], c[2], 7 * k, C.bronze) end
+
+    local pad = math.floor(46 * k)
+    local cx, cy, cw = x + pad, y + math.floor(34 * k), pw - 2 * pad
+    local title = spaced("CO-OP")
+    text(title, x + (pw - text_w(title, "big")) / 2, cy, C.bone, "big")
+    cy = cy + math.floor(46 * k)
+    local sub = "Village co-op  " .. VERSION
+    text(sub, x + (pw - text_w(sub, "small")) / 2, cy, C.ash, "small")
+    cy = cy + math.floor(30 * k)
+    rule(cx, cy, cw, C.bronze)
+    cy = cy + math.floor(22 * k)
+
+    -- the friend
+    local s = friend(now)
+    local fstate, fcol
+    if not s then fstate, fcol = "not connected", C.ash
+    elseif coop8_revive and coop8_revive.friend_down then fstate, fcol = "DOWN - go to them", C.red
+    else
+        local p = my_pos()
+        local d = p and math.sqrt((s.px - p.x) ^ 2 + (s.py - p.y) ^ 2 + (s.pz - p.z) ^ 2)
+        fstate, fcol = d and string.format("with you, %.0f m away", d) or "connected", C.frost
+    end
+    text("Your friend", cx, cy, C.ash, "body")
+    text(fstate, cx + cw - text_w(fstate, "body"), cy, fcol, "body")
+    cy = cy + math.floor(30 * k)
+    local you = (coop8_revive and coop8_revive.downed) and "down" or "up"
+    text("You", cx, cy, C.ash, "body")
+    text(you, cx + cw - text_w(you, "body"), cy, you == "down" and C.red or C.bone, "body")
+    cy = cy + math.floor(30 * k)
+    local where = chapter_name() .. "   step " .. story_step()
+    text("Story", cx, cy, C.ash, "body")
+    text(where, cx + cw - text_w(where, "body"), cy, C.bone, "body")
+    cy = cy + math.floor(34 * k)
+    rule(cx, cy, cw, C.bronze_dim)
+    cy = cy + math.floor(24 * k)
+
+    -- items
+    local rowh = math.floor(40 * k)
+    for i, it in ipairs(ITEMS) do
+        local label, value = it.label()
+        local sel = i == M.sel
+        if sel then
+            rect(cx - 14 * k, cy - 6 * k, cw + 28 * k, rowh - 4 * k, C.blood_hi)
+            line(cx - 14 * k, cy - 6 * k, cx - 14 * k, cy + rowh - 10 * k, C.bronze)
+            diamond(cx - 2 * k, cy + 11 * k, 4 * k, C.bronze)
+        end
+        text(label, cx + 14 * k, cy, sel and C.bone or C.ash, "body")
+        if value then text(value, cx + cw - text_w(value, "body"), cy, sel and C.bone or C.bronze, "body") end
+        cy = cy + rowh
+    end
+    cy = cy + math.floor(6 * k)
+    local hint = ITEMS[M.sel] and ITEMS[M.sel].hint or ""
+    if M.msg and now - M.msg_t < 3 then text(M.msg, cx, cy, C.ember, "small")
+    else text(hint, cx, cy, C.ash, "small") end
+
+    local keys = "Up / Down   choose        Enter   select        Backspace   close"
+    text(keys, x + (pw - text_w(keys, "small")) / 2, y + ph - math.floor(40 * k), C.bronze_dim, "small")
+end
+
+re.on_frame(function()
+    if coop8_menu_gen ~= GEN then return end
+    local now = os.clock()
+    local ok, err = pcall(function()
+        if pressed(OPEN_KEY) then M.open = not M.open M.sel = 1 end
+        if not M.open then return end
+        if pressed(0x08) then M.open = false return end
+        if pressed(0x26) then M.sel = (M.sel - 2) % #ITEMS + 1 end
+        if pressed(0x28) then M.sel = M.sel % #ITEMS + 1 end
+        if pressed(0x0D) or pressed(0x27) then ITEMS[M.sel].run(now) end
+        if M.open then draw_menu(now) end
+    end)
+    if not ok then log("frame error: " .. tostring(err)) end
+end)
+log("loaded (generation " .. GEN .. "): F9 opens the co-op menu")

@@ -1,0 +1,306 @@
+-- coop8_revive.lua: village-coop, downed and revive. Design from Molded Together's coop_revive.lua (RE7).
+-- In co-op a fatal hit doesn't end your game: you go down (held in place on 1 health, can't die) until your friend
+-- stands next to you for a few seconds, which gets you back up with some health. If you're both down, or nobody
+-- comes within DOWN_LIMIT seconds, it's the game's normal death. Without a friend connected deaths are untouched.
+-- RE8 facts (NOTES.md, 2026-11-27):
+--   * the player's health is an app.DamageController (player updater -> get_playerstatus -> get_damageController,
+--     max 1000); the game asks canDie(DamageInfo) before a hit kills. Answering "no" for our player's controller
+--     keeps them alive (the same hook the bots' god mode uses).
+--   * setHealth(Single, Single) and addManualDamage(GameObject, Single) take floats only.
+-- Events (coop8_ghost.lua's reliable channel):
+--   down        I went down          up        I'm back up          gameover    I died for real
+-- Never SKIPs the hooked method: only its answer is changed.
+
+local GEN = (coop8_revive_gen or 0) + 1
+coop8_revive_gen = GEN
+local function safe(f, ...) local ok, r = pcall(f, ...) if ok then return r end return nil end
+local ref_log = log
+local function log(msg) if ref_log then pcall(ref_log.info, "[coop8_revive] " .. tostring(msg)) end end
+
+local REVIVE_DIST = 2.8     -- m
+local REVIVE_TIME = 3.0     -- s next to you
+local REVIVE_HEALTH = 0.35  -- of max health
+local DOWN_LIMIT = 90       -- s alone before it's a real death
+local DEAD_HOLD = 30        -- s a friend who died for real can't be the one who is "up"
+
+coop8_revive = coop8_revive or {}
+local R = coop8_revive
+R.downed, R.down_t, R.pos, R.near_t = false, 0, nil, nil
+R.friend_down, R.friend_down_t, R.friend_dead_t = false, 0, -1000
+R.allow_death, R.allow_t = false, nil
+R.downs = R.downs or 0
+R.ups = R.ups or 0
+R.msg, R.msg_t = "", -100
+
+local function note(m) R.msg, R.msg_t = m, os.clock() log(m) end
+local function send(text) if coop8_send_event then coop8_send_event(text) log("sent: " .. text) end end
+
+local function player()
+    local p = sdk.get_managed_singleton("app.PropsManager")
+    return p and safe(p.get_field, p, "<Player>k__BackingField")
+end
+-- Our player's damage controller, looked up again whenever the player object changes (loads, retries).
+local dc_for, dc_cached = nil, nil
+local function player_dc()
+    local go = player()
+    if not go then dc_for, dc_cached = nil, nil return nil end
+    local a = safe(go.get_address, go)
+    if a ~= dc_for or dc_cached == nil then
+        dc_for, dc_cached = a, nil
+        local comps = safe(go.call, go, "get_Components")
+        local list = comps and safe(comps.get_elements, comps) or {}
+        for _, c in ipairs(list) do
+            local st = safe(c.call, c, "get_playerstatus")
+            if st then dc_cached = safe(st.call, st, "get_damageController") break end
+        end
+    end
+    return dc_cached
+end
+
+local function player_status()
+    local go = player()
+    local comps = go and safe(go.call, go, "get_Components")
+    for _, c in ipairs(comps and safe(comps.get_elements, comps) or {}) do
+        local st = safe(c.call, c, "get_playerstatus")
+        if st then return st end
+    end
+end
+local function clear_game_over_flag()
+    local st = player_status()
+    if st and safe(st.call, st, "get_isGameOver") == true then pcall(st.call, st, "set_isGameOver", false) end
+end
+
+local function friend_sample(now) return coop8_friend_pos and coop8_friend_pos(now) or nil end
+local function friend_up(now)
+    if R.friend_down then return false end
+    if now - R.friend_dead_t < DEAD_HOLD then return false end
+    return friend_sample(now) ~= nil
+end
+local function should_go_down(now)
+    if coop8_revive_off then return false end       -- dev switch (the bots' god mode sets it)
+    if R.allow_death then return false end
+    if R.downed then return true end                -- already down: no dying while we wait
+    return friend_up(now)                           -- nobody up: the game's own death
+end
+
+local function go_down(now)
+    if R.downed then return end
+    if now - R.friend_down_t > DOWN_LIMIT + 10 then R.friend_down = false end   -- a lost "up" doesn't last forever
+    R.downed, R.down_t, R.near_t = true, now, nil
+    local go = player()
+    local p = go and safe(function() return go:call("get_Transform"):call("get_Position") end)
+    R.pos = p and Vector3f.new(p.x, p.y, p.z) or nil
+    R.downs = R.downs + 1
+    send("down")
+    note("You're down - your friend has to reach you")
+end
+local function get_up(why)
+    R.downed, R.near_t = false, nil
+    local dc = player_dc()
+    local mx = dc and safe(dc.call, dc, "get_maxHealth") or 1000
+    if dc then pcall(dc.call, dc, "setHealth(System.Single, System.Single)", mx * REVIVE_HEALTH, mx + 0.0) end
+    R.ups = R.ups + 1
+    pcall(clear_game_over_flag)
+    send("up")
+    note(why)
+end
+local function die_for_real(why, now)
+    R.downed, R.allow_death, R.allow_t = false, true, now
+    log("real death: " .. why)
+    local go, dc = player(), player_dc()
+    if go and dc then
+        local mx = safe(dc.call, dc, "get_maxHealth") or 1000
+        pcall(dc.call, dc, "setHealth(System.Single, System.Single)", 1.0, mx + 0.0)
+        pcall(dc.call, dc, "addManualDamage(via.GameObject, System.Single)", go, 100000.0)
+    end
+    send("gameover")
+end
+
+-- Stop the death, for our player's controller only (canDie is asked for every character).
+if not coop8_revive_hooked then
+    coop8_revive_hooked = true
+    local m = sdk.find_type_definition("app.DamageController"):get_method("canDie")
+    if m then
+        local mine = false
+        sdk.hook(m, function(args)
+            mine = false
+            pcall(function()
+                local h = coop8_revive_on_can_die
+                if h then mine = h(args) == true end
+            end)
+        end, function(ret)
+            if mine then mine = false return sdk.to_ptr(0) end
+            return ret
+        end)
+    end
+    log("hook on DamageController.canDie: " .. tostring(m ~= nil))
+    -- A scripted kill (the roller trap in the village: game over on 900/1000 health, bots 2026-11-27) doesn't ask
+    -- canDie: it calls app.GameOverManager.requestGameOver() (no arguments, returns nothing). With a friend up it
+    -- is refused and we go down instead.
+end
+if not coop8_revive_hooked_go then
+    coop8_revive_hooked_go = true
+    local gm = sdk.find_type_definition("app.GameOverManager")
+    local rg = gm and gm:get_method("requestGameOver")
+    if rg then
+        sdk.hook(rg, function(args)
+            local refuse = false
+            pcall(function()
+                local h = coop8_revive_on_game_over
+                if h then refuse = h() == true end
+            end)
+            if refuse then return sdk.PreHookResult.SKIP_ORIGINAL end
+        end, function(r) return r end)
+    end
+    log("hook on GameOverManager.requestGameOver: " .. tostring(rg ~= nil))
+end
+coop8_revive_on_game_over = function()
+    local now = os.clock()
+    if not should_go_down(now) then return false end
+    R.gameover_refused = (R.gameover_refused or 0) + 1
+    go_down(now)
+    return true
+end
+-- (the hook is installed once per game run; what it does can be reloaded)
+coop8_revive_on_can_die = function(args)
+    local dc = player_dc()
+    if not dc or sdk.to_int64(args[2]) ~= dc:get_address() then return false end
+    local now = os.clock()
+    if not should_go_down(now) then return false end
+    go_down(now)
+    return true
+end
+
+coop8_event_handlers = coop8_event_handlers or {}
+coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
+    if coop8_revive_gen ~= GEN then return end
+    local now = os.clock()
+    if text == "down" then
+        R.friend_down, R.friend_down_t = true, now
+        note("Your friend is down - stand next to them to get them up")
+        if R.downed then die_for_real("both down", now) end
+    elseif text == "up" then
+        R.friend_down = false
+    elseif text == "gameover" then
+        R.friend_down, R.friend_dead_t = false, now
+        if R.downed then die_for_real("the friend died for real", now) end
+    end
+end
+
+local function frame(now)
+    if R.allow_death then
+        -- the real death is under way; re-arm once the player is alive again (retry / load)
+        local dc = player_dc()
+        if dc and safe(dc.call, dc, "get_isDead") ~= true and now - (R.allow_t or now) > 10 then R.allow_death = false end
+        return
+    end
+    if not R.downed then return end
+    -- A refused game over leaves app.PlayerStatus.isGameOver true (bots, 2026-11-27: that game then never made
+    -- its next chapter change). Put back to false while down and when getting up.
+    clear_game_over_flag()
+    local go, dc = player(), player_dc()
+    if not go or not dc then R.downed = false return end       -- the player is gone (a load): not down any more
+    -- held in place on 1 health
+    local mx = safe(dc.call, dc, "get_maxHealth") or 1000
+    if (safe(dc.call, dc, "get_health") or 0) ~= 1 then pcall(dc.call, dc, "setHealth(System.Single, System.Single)", 1.0, mx + 0.0) end
+    if R.pos then
+        -- put back only when moved off the spot: a warp every frame reset the player's motion (the sitting pose
+        -- never held: layer 0 went back to clip 4 each frame, bot test 2026-11-28)
+        local cur = safe(function() return go:call("get_Transform"):call("get_Position") end)
+        local off = cur and ((cur.x - R.pos.x) ^ 2 + (cur.z - R.pos.z) ^ 2) or 1
+        if off > 0.25 * 0.25 then
+            local mc = safe(go.call, go, "getComponent(System.Type)", sdk.typeof("app.MoveController"))
+            local rot = safe(function() return go:call("get_Transform"):call("get_Rotation") end)
+            if mc and rot then pcall(mc.call, mc, "warp(via.vec3, via.Quaternion)", R.pos, rot) end
+        end
+    end
+    local s = friend_sample(now)
+    if s and not R.friend_down and R.pos and not R.no_revive then     -- (R.no_revive: test switch, off by default)
+        local dx, dy, dz = s.px - R.pos.x, s.py - R.pos.y, s.pz - R.pos.z
+        if dx * dx + dy * dy + dz * dz <= REVIVE_DIST * REVIVE_DIST then
+            R.near_t = R.near_t or now
+            if now - R.near_t >= REVIVE_TIME then get_up("Your friend got you up") return end
+        else R.near_t = nil end
+    else R.near_t = nil end
+    if now - R.down_t > DOWN_LIMIT then die_for_real("nobody came in " .. DOWN_LIMIT .. " s", now) end
+end
+
+-- Down pose (2026-11-28; owner: "in re7 ethan was sitting when he went down"). The player's banks have no plain
+-- sitting clip; Ethan's own fall (bank 0 "Hands" clip 800, Damage_132_Fall_Down) is played, then clip 305
+-- (General_046_Supine_to_Crouch: up from lying on the back) held still on frame R.sit_frame (3), sitting on the
+-- ground. Used for the downed player in their own game (they were only held in place, standing) and for their
+-- body in the friend's game. The body's leg clip lasts 3 s unless asked again, so it is asked every second.
+local DOWN_FALL, DOWN_SIT, FALL_S = 800, 305, 2.4
+R.sit_frame = R.sit_frame or 3         -- the held frame of clip 305: sitting back on the hands, legs out (tested 2026-11-28)
+local DOWN_LOOP = DOWN_SIT
+local function friend_pose(now)
+    if not coop8_ghost_legs then return end
+    if R.friend_down then
+        if not R.fpose_t then R.fpose_t, R.fpose = now, DOWN_FALL end
+        if R.fpose == DOWN_FALL and now - R.fpose_t > FALL_S then R.fpose = DOWN_LOOP end
+        if now - (R.fpose_ask or 0) > 1.0 then
+            R.fpose_ask = now
+            coop8_ghost_legs(R.fpose, 0, R.fpose == DOWN_SIT and R.sit_frame or nil)
+        end
+    elseif R.fpose_t then
+        R.fpose_t, R.fpose, R.fpose_ask = nil, nil, nil
+        coop8_ghost_legs(nil)            -- back to walking with the friend's own movement
+    end
+end
+
+-- Our own body while down: the fall, then sitting (the same clips), on layer 0 of our player's Motion; the game
+-- gets its legs back when we are up.
+local change_m = nil
+for _, m in ipairs(sdk.find_type_definition("via.motion.TreeLayer"):get_methods()) do
+    if m:get_name() == "changeMotion" and #(m:get_param_types() or {}) == 6 then change_m = m end
+end
+-- (Checked 2026-11-28 with a camera from the side: held this way the downed player sits on the ground in their own
+-- game; with the normal camera the sitting body drops below the frame, which first looked like "still standing".)
+-- R.own_down_pose = false switches it off.
+if R.own_down_pose == nil then R.own_down_pose = true end
+local function own_pose(now)
+    if not R.own_down_pose then return end
+    local go = player()
+    local mo = go and safe(go.call, go, "getComponent(System.Type)", sdk.typeof("via.motion.Motion"))
+    local l = mo and safe(mo.call, mo, "getLayer", 0)
+    if not l or not change_m then return end
+    if R.downed then
+        R.own_t = R.own_t or now
+        local clip, hold = DOWN_FALL, nil
+        if now - R.own_t > FALL_S then clip, hold = DOWN_SIT, R.sit_frame end
+        if safe(l.call, l, "get_MotionID") ~= clip then pcall(change_m.call, change_m, l, 0, clip, (hold or 0) + 0.0, 4.0, 2, 0) end
+        if hold then
+            safe(l.call, l, "set_Frame", hold + 0.0) safe(l.call, l, "set_Speed", 0.0)
+        end
+    elseif R.own_t then
+        R.own_t = nil
+        -- back to the idle stance (clip 0, the standing tree): the game didn't put it back by itself, the bot stood
+        -- frozen on the last frame of the sitting clip after getting up (2026-11-28)
+        pcall(change_m.call, change_m, l, 0, 0, 0.0, 10.0, 2, 0)
+        safe(l.call, l, "set_Speed", 1.0)
+    end
+end
+
+re.on_frame(function()
+    if coop8_revive_gen ~= GEN then return end
+    local now = os.clock()
+    local okp, errp = pcall(own_pose, now)
+    if not okp then log("own pose error: " .. tostring(errp)) end
+    local ok, err = pcall(frame, now)
+    if not ok then log("frame error: " .. tostring(err)) end
+    ok, err = pcall(friend_pose, now)
+    if not ok then log("friend pose error: " .. tostring(err)) end
+    -- on-screen words
+    pcall(function()
+        local text = nil
+        if R.downed then
+            local left = math.max(0, DOWN_LIMIT - (now - R.down_t))
+            text = R.near_t and string.format("Your friend is getting you up... %.0f", math.max(0, REVIVE_TIME - (now - R.near_t)))
+                or string.format("You're down - your friend has to reach you (%.0f s)", left)
+        elseif R.friend_down then text = "Your friend is down - stand next to them to get them up"
+        elseif now - R.msg_t < 4 then text = R.msg end
+        if coop8_ui_messages == false and not R.downed then text = nil end   -- co-op menu switch (being down is always shown)
+        if text and draw and draw.text then draw.text(text, 60, 120, R.downed and 0xFF4040FF or 0xFFFFFFFF) end
+    end)
+end)
+log("loaded (generation " .. GEN .. ")")

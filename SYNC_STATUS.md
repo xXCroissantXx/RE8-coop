@@ -1,0 +1,62 @@
+# village-coop: what is shared between the two games
+
+Kept up to date while testing. "Bot-tested" = checked with two copies of the game on one PC; "owner-tested" = seen
+by a person playing. Evidence and details: `coop-anything/games/resident-evil-village/NOTES.md`.
+
+Last update: 2026-11-28 01:25 (overnight: key items in the inventory shared; village walked past the barn and the lords' meeting with both stories identical at every step).
+
+## Shared now
+
+| What | How | Tested |
+|---|---|---|
+| Friend's body (walk / jog / crouch, position, facing) | `coop8_ghost.lua`, samples ~30/s, 0.15 s behind | owner-tested (earlier) |
+| Friend's body hidden in cutscenes | ghost hides while any scene runs | bot-tested |
+| Story steps (all flows of a chapter) | `coop8_story.lua`: `flow <name> <node>`, follower walks node by node | bot-tested, owner + bot 2026-11-27 |
+| Chapter changes | `chapter <from> <to>`; a game left behind follows by itself from the flow names | bot-tested |
+| Cutscene skip | `skip`: one player skips, the friend's same scene skips | bot-tested |
+| Doors (open / ajar / shut, angle) | `coop8_world.lua`: `door ...` | bot-tested, owner + bot (two doors) |
+| Story props ("gimmicks": curtain, traps, roller, notes...) | `coop8_gimmicks.lua`: `fsm <prop> <state>` | bot-tested |
+| Every saved prop (game's own PropsBehaviorTreeSave list) and every interactable prop: drawers, cabinets, closets, wells, boxes | `fsm`; re-sync `fsmsync` (done states only onto untouched copies) | census: 0 differences left except cutscene actors and crates |
+| Door locks (one-way bolts, key doors): unlocks only | `door ... locked`, re-sync `doorunlock` | 15 locked in each game, 0 different |
+| Enemies brought out | `espawn <spawn point>`; asked again up to 6 times if it doesn't come out | bot-tested, owner + bot (animals, villagers). Known gap: some spawn points refuse a scripted request (`get_isLatestRequestFaild`), e.g. a barn lycan and the farm lycans in the night walk: they never came out in the friend's game (they finished in both) |
+| Enemies / animals finished | `edone <spawn point>` (asleep ones; animals awake too) | bot-tested 2026-11-27 |
+| Enemy health and deaths | `ehp` / `ekill` | bot-tested |
+| Enemy movement near the friend | snapshot `e ...` lines, the nearer player's game runs it | bot-tested (standing lycans only) |
+| Going down and getting revived | `coop8_revive.lua`: `down` / `up` / `gameover` | bot-tested once |
+| Catching up after a link restart | `hello` -> every script re-sends its state (`flowsync`, `fsm`, `door`, `espawn`, `edone`) | owner + bot 2026-11-27 (bot caught up 300 -> 700) |
+| Co-op menu (F9) | `coop8_menu.lua` | looked at in the bot window |
+| Friend's gun in hand (model on their body) | `coop8_weapons.lua`: `wequip`; skeleton and effects borrowed from this game's copy of the same gun | owner's game, screenshot 2026-11-27 |
+| Friend's gun sounds (shots, reload, mechanics) at their position | `wsnd <gun> <trigger>` played on this game's copy of that gun's sound container | owner's game: sounds played |
+| Friend's muzzle flash and smoke | `wshot`, the gun copy's own effect manager | owner's game, screenshot |
+| Friend's arms: gun held / aiming | `wpose <clip> <bank type>`, upper-body layer on the friend's body | owner's game, screenshot |
+| Friend's body: aim up/down (spine bend), knife swings, attacks on the legs too | `wpose` / `wlegs` clips with bank type, pitch in the body sample | owner's game, screenshots (aim up, knife, full-body slash) |
+| Friend's gun when this game doesn't own that gun | `wres`: model, skeleton, effects and sound container built from the friend's resource paths | bot test (forced paths) |
+| Interactions seen on the friend's body: doors (reach gesture), pickups, drawers, ladders (full pose incl. fingers) | interactables: `InteractNormal`, `InteractDrawer`, `InteractHold`, `InteractRelease`, `InteractItemGet`, `InteractFile`, `InteractInsight` (snapshot counts `InteractedStartNum/EndNum`) |
+| On-screen goal (objective) | `coop8_goals.lua`, event `goals <seq> <keys>` when the set shown changes; the other game takes away goals the friend doesn't have (`ObjectiveManager.unregisterObjective`) and adds the friend's through their `app.Objective.addObjective()`. Old messages ignored by seq | bot test 2026-11-27: added and removed in one game, mirrored in the other, no bounce |
+| Items lying in the world (`app.Spawn.ItemSpawnInfo` in `*_ItemSet_*` folders) | `coop8_items.lua`, event `ipick <placement> <item> <count>`; re-sync sends every completed placement. Key items (anything outside the ResourceItem folders) go to both inventories, unless already owned (InventoryManager histories). Supplies: F9 "Supplies" = One shared world (default: picked up once, gone for both) or Each your own | bot test 2026-11-27: bot picked a herb, gone in the owner's game; bot's key item added to the owner's inventory |
+| Key items handed over by the story or used up on a lock / puzzle | `coop8_items.lua`: the KeyItem part of the inventory compared every 1 s in play; `ikey + <id> <n>` (friend adds it unless held or ever held), `ikey - <id>` (friend's copy taken out); re-sync sends every key item held | bot-tested 2026-11-27 night: use-up, gain and re-sync each mirrored in the other copy, no bounce |
+| Following the friend between chapters | forward only; never into the chapter a game is in; only in play; 45 s between changes | bot-tested 2026-11-27 (Chapter1 -> 2_7 in one jump) |
+| Cutscenes the friend starts | `coop8_story.lua` replays the friend's scene here: never one this game has played, only within 40 m and 10 s of the friend starting it, skipped after 120 s if still running | bot walks 2026-11-27: shared scenes played once in each game, none twice |
+| Breakable crates | `coop8_gimmicks.lua`, event `crate <name@x,y,z>` when a crate's tree goes to "Broken"; the other game sets its crate's tree to "Broken" (now, or once that crate is placed); re-sync sends every broken crate. The contents are an item placement, shared by `coop8_items.lua` (no double supplies) | bot-tested 2026-11-27: bot's knife break broke the owner's crate 36 ms later; a crate broken before was caught up by re-sync |
+| Boss fight: Moreau (Chapter2_4) | same as enemies: `ehp` health, `ekill` death, AI run by one game (host on ties) | bot-tested 2026-11-28: damage from either game matched in both (22400, 19400), a kill in one killed it in both, same story steps and death scene in both |
+| What the friend carries (the baby at the start of the game) | `coop8_carry.lua`: `wcarry ...` with the carried object's meshes, joint, bank and clip; built on the friend's body (face animated with the body's bank); poses re-sent on re-sync | bot-tested 2026-11-28, screenshots of both games |
+| Going down (revive) | `coop8_revive.lua`: the downed player falls (clip 800) and sits on the ground (clip 305 held on frame 3, like Molded Together's sitting pose in RE7), in their own game and on their body in the friend's game; standing again on `up` | bot-tested 2026-11-28 with screenshots (friend's view and own view) |
+
+## Not shared yet (to do, roughly in order)
+
+| What | Notes so far |
+|---|---|
+| Friend's hit reactions | hit clips (600-981) play on the legs layer and are sent as `wlegs` | bot-tested 2026-11-28: a hit on the bot played clip 644 on its own Ethan and on its body in the other game |
+| Friend being grabbed | a grab drives the body like a ladder (pose stream) | not tested with a real grab yet |
+| Enemies that move and attack (lycans chasing) | sharing works for spawn/health/death; moving fights not checked by eye |
+| Bosses (other than Moreau) | Moreau is shared (see above); the others not tested yet: phases, invulnerable forms and vehicle fights may not fit one health number |
+| Merchant (Duke), shop, crafting, upgrades | each player's own (not shared); not looked at |
+| Saving / loading in co-op | saving is blocked in test copies; real saves not planned yet |
+| Climbing DOWN a ladder (bot only) | `Ladder.DownStartEvent(player)` gets the bot on from the top (real climb-on motion); the input that moves it down isn't found (walk + force always climbs up; stick values don't change it; answering the stick-direction vec2 crashed the copy). A real friend's climb down shows on their body through the pose stream |
+| Handcuffed section (castle start) | the bot can't struggle free |
+
+## Bot (test helper, not part of the mod)
+
+The bot walks after the owner with the game's own walking (input answered in its own game, camera turned toward the
+owner), jogs when far, teleports when 30 m behind, on another floor or stuck 4 s; can't die; muted.
+`dev/bottest/bot_join.py` starts it; `snip/bot_walk.lua` is its brain.

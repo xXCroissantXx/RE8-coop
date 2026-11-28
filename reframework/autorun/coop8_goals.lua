@@ -1,0 +1,139 @@
+-- coop8_goals.lua: village-coop, the on-screen goal ("objective") shared between the two games.
+-- RE8 facts (NOTES.md, 2026-11-27): app.ObjectiveManager.getEnableObjectives() lists the goals shown now
+-- (app.ObjectiveData: ObjectiveID, MessageID = System.Guid). Each goal also exists as an app.Objective component
+-- (objects "Objective_Objective_chp25_010"...) with addObjective() / removeObjective() and the same MessageID.
+-- ObjectiveManager.unregisterObjective(ObjectiveData) takes a goal away; findObjective(Guid) threw from Lua.
+-- Found in a two-bot walk of Chapter2_5: one game kept the chapter's old goal while the other had none (the second
+-- game followed the story by jumps and missed the step that cleared it).
+-- Shared here: when the set of goals shown changes in one game, the other shows the same set: goals the friend
+-- doesn't have are taken away, goals the friend has are added through their app.Objective (once it is loaded).
+-- Event (coop8_ghost.lua's reliable channel):
+--   goals <seq> <key>,<key>...   or   goals <seq> -      key = the goal's MessageID as d1:d2:d3:d4
+--   seq grows with every change (starts at the wall clock, so it keeps growing across a reload); a message older
+--   than the last one applied is ignored (an old "goal added" arrived again after the newer "goals -" in a test).
+-- SAFETY RULE as everywhere: everything is read from the scene again on every look.
+
+local GEN = (coop8_goals_gen or 0) + 1
+coop8_goals_gen = GEN
+local function safe(f, ...) local ok, r = pcall(f, ...) if ok then return r end return nil end
+local ref_log = log
+local function log(msg) if ref_log then pcall(ref_log.info, "[coop8_goals] " .. tostring(msg)) end end
+
+local POLL_EVERY = 1.0
+local APPLY_GUARD = 3.0      -- s: a change we made on the friend's word isn't sent back
+local PENDING_FOR = 120      -- s the friend's set waits for its goals to load here
+
+coop8_goals = { sent = 0, applied = 0, last = nil, want = nil, seq = os.time() * 100, friend_seq = coop8_goals and coop8_goals.friend_seq or -1 }
+local G = coop8_goals
+
+local function find_all(tn)
+    local scene = sdk.call_native_func(sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene")
+    local arr = safe(function() return scene:call("findComponents(System.Type)", sdk.typeof(tn)) end)
+    return arr and safe(arr.get_elements, arr) or nil
+end
+
+local function key(g)
+    if not g then return nil end
+    local a, b, c, d = safe(g.get_field, g, "mData1"), safe(g.get_field, g, "mData2"), safe(g.get_field, g, "mData3"), safe(g.get_field, g, "mData4L")
+    if not a then return nil end
+    return tostring(a) .. ":" .. tostring(b) .. ":" .. tostring(c) .. ":" .. tostring(d)
+end
+
+-- goals shown now: key -> ObjectiveData
+local function shown()
+    local om = sdk.get_managed_singleton("app.ObjectiveManager")
+    local en = om and safe(om.call, om, "getEnableObjectives")
+    local out = {}
+    if not en then return out, om end
+    for i = 0, (safe(en.call, en, "get_Count") or 0) - 1 do
+        local d = safe(en.call, en, "get_Item", i)
+        local k = d and key(safe(d.get_field, d, "MessageID"))
+        if k then out[k] = d end
+    end
+    return out, om
+end
+
+local function as_text(set)
+    local ks = {}
+    for k in pairs(set) do ks[#ks + 1] = k end
+    table.sort(ks)
+    return #ks > 0 and table.concat(ks, ",") or "-"
+end
+
+-- Make this game show the friend's set. Returns true when done. Goals the friend doesn't have are taken away
+-- only on the first try (`remove`): a retry (waiting for the friend's goal to load here) must not take away a goal
+-- this game's own story has added since.
+local function apply(want, remove)
+    local have, om = shown()
+    if not om then return false end
+    local done = true
+    for k, d in pairs(have) do
+        if remove and not want[k] then
+            if pcall(om.call, om, "unregisterObjective", d) then G.applied = G.applied + 1 log("goal " .. k .. " taken away (the friend doesn't have it)") end
+        end
+    end
+    local missing = {}
+    for k in pairs(want) do if not have[k] then missing[k] = true end end
+    if next(missing) then
+        for _, c in ipairs(find_all("app.Objective") or {}) do
+            local k = key(safe(c.get_field, c, "MessageID"))
+            if k and missing[k] then
+                if pcall(c.call, c, "addObjective()") then
+                    missing[k] = nil G.applied = G.applied + 1
+                    log("goal " .. k .. " added (" .. tostring(safe(function() return c:call("get_GameObject"):call("get_Name") end)) .. ")")
+                end
+            end
+        end
+        if next(missing) then done = false end
+    end
+    G.applied_t = os.clock()
+    return done
+end
+
+local last_poll = -100
+re.on_frame(function()
+    if coop8_goals_gen ~= GEN then return end
+    local now = os.clock()
+    if now - last_poll < POLL_EVERY then return end
+    last_poll = now
+    pcall(function()
+        if G.want then
+            local first = not G.want.tried
+            G.want.tried = true
+            if apply(G.want.set, first) or now - G.want.t > PENDING_FOR then G.want = nil end
+        end
+        local text = as_text((shown()))
+        if text ~= G.last then
+            local first = G.last == nil
+            G.last = text
+            local ours = not (G.applied_t and now - G.applied_t < APPLY_GUARD)
+            if not first and ours and coop8_send_event then
+                G.seq = G.seq + 1
+                coop8_send_event("goals " .. G.seq .. " " .. text) G.sent = G.sent + 1
+                log("goals now " .. text .. ", told the friend")
+            end
+        end
+    end)
+end)
+
+coop8_resync_providers = coop8_resync_providers or {}
+coop8_resync_providers[#coop8_resync_providers + 1] = function()
+    if coop8_goals_gen ~= GEN then return nil end
+    G.seq = G.seq + 1
+    return { "goals " .. G.seq .. " " .. as_text((shown())) }
+end
+
+coop8_event_handlers = coop8_event_handlers or {}
+coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
+    if coop8_goals_gen ~= GEN then return end
+    local seq, list = text:match("^goals (%d+) (%S+)$")
+    if not list then return end
+    seq = tonumber(seq)
+    if seq <= G.friend_seq then log("old goals message " .. seq .. " ignored") return end
+    G.friend_seq = seq
+    local set = {}
+    if list ~= "-" then for k in list:gmatch("[^,]+") do set[k] = true end end
+    G.want = { set = set, t = os.clock() }
+end
+
+log("loaded (generation " .. GEN .. ")")

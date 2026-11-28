@@ -1,0 +1,523 @@
+-- coop8_story.lua: village-coop, shared story scenes. Design from Molded Together's coop_story.lua (RE7): when one
+-- game starts a story scene, the others play it too. RE8 facts (NOTES.md, 2026-11-27): scenes are
+-- app.GameEventSetting objects named cNNeNNN_NN; every start goes through
+-- app.GameEventManager.requestPlayEventImpl(String name, Transform, Boolean, GameEventExternalParam), and
+-- requesting a scene by name with (name, nil, false, nil) plays it (c10e050_00 ran 14 s on a bot).
+-- v0: story scenes only (names matching c<digits>e<digits>); interact events (album, music box) are not shared yet.
+
+local GEN = (coop8_story_gen or 0) + 1
+coop8_story_gen = GEN
+local function safe(f, ...) local ok, r = pcall(f, ...) if ok then return r end return nil end
+local ref_log = log
+local function log(msg) if ref_log then pcall(ref_log.info, "[coop8_story] " .. tostring(msg)) end end
+
+-- Friend's scenes are replayed again (2026-11-27, owner: "the world completely shared in one game"), with the guards
+-- the first version lacked (it replayed c21e000_01 into a game already past it, and that scene never ended):
+--   * never a scene this game has played already (any origin; `played_here`, filled by the requestPlayEventImpl hook);
+--   * only while the friend is within REPLAY_NEAR m (both in the same area, as when playing together);
+--   * only within 10 s of the friend starting it, and only once its scene object is loaded here;
+--   * a replayed scene still running after REPLAY_WATCHDOG s is skipped (and the friend's skip ends it anyway).
+local REPLAY_FRIEND_SCENES = true
+local REPLAY_NEAR, REPLAY_WATCHDOG = 40, 120
+coop8_scenes_played_here = coop8_scenes_played_here or {}
+local played_here = coop8_scenes_played_here
+local RESEND_GUARD = 30     -- s: a scene we just played or applied isn't sent / applied again (no echo loops)
+local recent = {}           -- scene name -> os.clock() when we last started it (ours or the friend's)
+local applying = nil        -- the friend's scene we are starting right now (its own request must not be sent back)
+local pending = {}          -- friend's scenes waiting for a moment we can play them
+
+local function is_story_scene(name) return type(name) == "string" and name:match("^c%d+e%d+") ~= nil end
+local function event_managers()
+    local scene = sdk.call_native_func(sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene")
+    local arr = safe(function() return scene:call("findComponents(System.Type)", sdk.typeof("app.GameEventManager")) end)
+    return arr and safe(arr.get_elements, arr) or {}
+end
+local function event_manager() return event_managers()[1] end
+-- Is a scene running here? Every level folder has its own app.GameEventManager (113 in the village chapter), so all
+-- of them are asked (the first one alone said "no" during the church-yard scene, 2026-11-27). Asked at most 5 times
+-- a second; the other scripts use it too.
+-- Enemy pools have event managers too (an enemy's own scripted action, e.g. a lycan's grab): those are not scenes.
+-- A lycan-pool event stuck "running" in the bot's game (folder .../c02_1_CharacterPool/c02_1_AsyncCharacterPool/
+-- em1240Pool, 2026-11-27 12:22) held the bot's following, its story follower and the friend's body as if a cutscene
+-- played. Managers under a "CharacterPool" folder are left out (looked up once per manager, by address).
+local pool_mgr = {}
+local function is_pool_manager(g)
+    local a = safe(g.get_address, g)
+    if a == nil then return false end
+    local v = pool_mgr[a]
+    if v == nil then
+        local go = safe(g.call, g, "get_GameObject")
+        local f = go and safe(go.call, go, "get_Folder")
+        local path = f and safe(f.call, f, "get_Path") or ""
+        v = path:find("CharacterPool", 1, true) ~= nil
+        pool_mgr[a] = v
+    end
+    return v
+end
+local ev_run, ev_run_t = false, -100
+function coop8_event_running(now)
+    now = now or os.clock()
+    if now - ev_run_t < 0.2 then return ev_run end
+    ev_run_t = now
+    ev_run = false
+    for _, g in ipairs(event_managers()) do
+        if safe(g.call, g, "isRunningEvent(System.Boolean)", false) == true and not is_pool_manager(g) then ev_run = true break end
+    end
+    return ev_run
+end
+local function scene_loaded(name)
+    local scene = sdk.call_native_func(sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene")
+    local arr = safe(function() return scene:call("findComponents(System.Type)", sdk.typeof("app.GameEventSetting")) end)
+    for _, c in ipairs(arr and (safe(arr.get_elements, arr) or {}) or {}) do
+        local go = safe(c.call, c, "get_GameObject")
+        if go and safe(go.call, go, "get_Name") == name then return true end
+    end
+    return false
+end
+
+-- Ours: a scene the game starts here goes to the friend.
+local m = sdk.find_type_definition("app.GameEventManager"):get_method("requestPlayEventImpl")
+sdk.hook(m, function(args)
+    if coop8_story_gen ~= GEN then return end
+    local name = safe(function() return sdk.to_managed_object(args[3]):call("ToString") end)
+    if not is_story_scene(name) then return end
+    played_here[name] = os.clock()
+    local now = os.clock()
+    if applying == name then recent[name] = now return end
+    if recent[name] and now - recent[name] < RESEND_GUARD then return end
+    recent[name] = now
+    if coop8_send_event then coop8_send_event("scene " .. name) end
+end, function(r) return r end)
+
+-- Chapter changes (2026-11-27): the in-game change is app.ChapterFolderController.requestChangeChapter_InGame(
+-- String from, String to); a bot went Chapter1 -> Chapter2_1 with it in ~3 s. (SceneTransitionManager's one-argument
+-- requestChangeChapter_InGame only unloads the chapter and left a bot with nothing loaded: never call that one.)
+local applying_chapter = nil
+-- Chapters this game left, and when (2026-11-27 17:17): right after following the friend from Chapter2_5 to 2_7,
+-- a late c02_5_ story step from the friend (its 2_5 flows were still loaded beside 2_7's) made the flow follower
+-- below "follow" back to 2_5; the next jump started from the wrong chapter and the bot's game was left with no
+-- story loaded. A chapter left in the last LEFT_FOR s is never followed back into by a story step.
+coop8_left_chapters = coop8_left_chapters or {}
+-- The chapter this game last went into (any way: its own story, the switcher, following the friend). Never asked
+-- for again (2026-11-27 18:02): at c02_7_Main 400 Chapter2_7 swaps its story out for a moment (c02_7_Main gone,
+-- the village's c02_1_ flows loaded as scenery); the friend's c02_7_ steps then looked like a chapter this game
+-- wasn't in, it asked Chapter2_1 -> Chapter2_7 while standing in 2_7, and crashed (c0000005) 5 ms later.
+coop8_entered_chapter = coop8_entered_chapter or nil
+local LEFT_FOR = 600
+-- Settling (2026-11-27 17:26): a freshly started bot game followed the friend Chapter1 -> 2_5 while it was still
+-- on the "Continue" screen, again a minute later, and 2_5 -> 2_7 25 s after that; it crashed (c0000005) 5 s later.
+-- A chapter is asked for only when this game is really in play (a player, no load running), at least
+-- CHAPTER_GAP s after the last chapter change asked here, and once the chapter asked for last has its story
+-- loaded (or CHAPTER_WAIT s have passed).
+local CHAPTER_GAP, CHAPTER_WAIT = 45, 150
+coop8_last_chapter_ask = coop8_last_chapter_ask or nil     -- { to = name, t = os.clock() }
+-- In play = a placed player, no save load, no scene transition running (the "F to continue" screen after a load
+-- is a transition at MainLoopNo 12 with GUISceneLoading drawn: a player exists there already, so that alone let
+-- a bot follow before it was in the game, 2026-11-27 17:31).
+local function in_play()
+    local pm = sdk.get_managed_singleton("app.PropsManager")
+    local go = pm and safe(pm.get_field, pm, "<Player>k__BackingField")
+    if not go then return false end
+    local v = safe(function() return go:call("get_Transform"):call("get_Position") end)
+    if not v or math.abs(v.x) + math.abs(v.y) + math.abs(v.z) < 0.01 then return false end
+    local H = sdk.find_type_definition("app.SaveLoadHelper")
+    local m = H and H:get_method("IsNowLoad")
+    if m and safe(m.call, m, nil) == true then return false end
+    local stm = sdk.get_managed_singleton("app.SceneTransitionManager")
+    if stm and safe(stm.call, stm, "get_isRunningTransition") == true then return false end
+    local scene = sdk.call_native_func(sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene")
+    local arr = safe(function() return scene:call("findComponents(System.Type)", sdk.typeof("app.GUISceneLoading")) end)
+    for _, c in ipairs(arr and safe(arr.get_elements, arr) or {}) do
+        local g = safe(c.call, c, "get_GameObject")
+        if g and safe(g.call, g, "get_DrawSelf") == true then return false end
+    end
+    return true
+end
+coop8_in_play = in_play                    -- (coop8_items.lua: key items change only while in play)
+local function chapter_settled(now)
+    local last = coop8_last_chapter_ask
+    if not last then return true end
+    if now - last.t < CHAPTER_GAP then return false end
+    if now - last.t > CHAPTER_WAIT then return true end
+    for name in pairs(coop8_story_flows and coop8_story_flows() or {}) do
+        local a, b = name:match("^c0?(%d+)_(%d)_")
+        if not a then a = name:match("^c0?(%d+)_") end
+        if a and ("Chapter" .. a .. (b and ("_" .. b) or "")) == last.to then return true end
+    end
+    return false
+end
+local function left_recently(ch) local t = ch and coop8_left_chapters[ch] return t ~= nil and os.clock() - t < LEFT_FOR end
+local cfc_m = sdk.find_type_definition("app.ChapterFolderController"):get_method("requestChangeChapter_InGame")
+sdk.hook(cfc_m, function(args)
+    if coop8_story_gen ~= GEN then return end
+    local from = safe(function() return sdk.to_managed_object(args[3]):call("ToString") end)
+    local to = safe(function() return sdk.to_managed_object(args[4]):call("ToString") end)
+    if not from or not to then return end
+    if from ~= to then coop8_left_chapters[from] = os.clock() coop8_left_chapters[to] = nil coop8_entered_chapter = to end
+    if applying_chapter == to then return end
+    if coop8_send_event then coop8_send_event("chapter " .. from .. " " .. to) end
+end, function(r) return r end)
+local pending_chapter = nil
+-- Chapter order: "Chapter<major>[_<minor>]" -> a number (Chapter1 = 100, Chapter2_1 = 201, Chapter2_2 = 202...).
+-- Unknown names rank 0.
+function coop8_chapter_rank(name)
+    local a, b = tostring(name):match("^Chapter(%d+)_?(%d*)$")
+    if not a then return 0 end
+    return tonumber(a) * 100 + (tonumber(b) or 0)
+end
+local function find_all_story(tn)
+    local scene = sdk.call_native_func(sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene")
+    local arr = safe(function() return scene:call("findComponents(System.Type)", sdk.typeof(tn)) end)
+    return arr and safe(arr.get_elements, arr) or nil
+end
+
+-- Skipping a scene (2026-11-27). The pause menu's "Skip" is app.EventSystemApp.requestEventSkip() (singleton); a
+-- scene that can't be skipped answers isNoSkipEvent() = true. When one player skips, the friend's game skips too
+-- ("skip"): otherwise the skipper's story runs ahead while the friend still watches, and moving a story flow on in
+-- the middle of a cutscene froze the game (c21e600_00, four times).
+local skip_applying, skip_wanted_t = false, nil
+local function event_system() return sdk.get_managed_singleton("app.EventSystemApp") end
+local function can_skip()
+    local es = event_system()
+    return es ~= nil and safe(es.call, es, "isNoSkipEvent()") ~= true
+end
+-- One skip at a time (2026-11-27 20:20): a skip asked twice within a second (the friend's skip passed on, and another
+-- one asked here) hit a scene that was just ending: the skip's fade-out ("EventSystemApp.requestEventSkip") never
+-- came back in, and the pause menu stayed open and locked (input forbidden "for fade"); only a restart cleared it.
+-- A skip is asked only while a cutscene is really running here, and never twice within SKIP_GAP s.
+local SKIP_GAP = 5.0
+local skip_last_t = -100
+local function skip_here(why)
+    local es = event_system()
+    if not es or safe(es.call, es, "get_isRequestedEventSkip") == true or safe(es.call, es, "isSkipEvent") == true then return false end
+    local now = os.clock()
+    if now - skip_last_t < SKIP_GAP then return false end
+    if not (coop8_event_running and coop8_event_running(now)) or not can_skip() then return false end
+    skip_last_t = now
+    skip_applying = true
+    local ok = pcall(es.call, es, "requestEventSkip")
+    skip_applying = false
+    log("scene skipped here (" .. why .. "), ok=" .. tostring(ok))
+    return ok
+end
+-- A cutscene (a scene that can be skipped), as opposed to a scene you play in (carrying the baby).
+function coop8_cutscene_running(now) return coop8_event_running(now) and can_skip() end
+coop8_skip_scene = function(why)          -- for the bots (a player's own skip goes through the hook below)
+    if not (coop8_event_running(os.clock()) and can_skip()) then return false end
+    local ok = skip_here(why or "asked")
+    if ok and coop8_send_event then coop8_send_event("skip") end
+    return ok
+end
+do
+    local td = sdk.find_type_definition("app.EventSystemApp")
+    local m = td and td:get_method("requestEventSkip")
+    if m then sdk.hook(m, function(args)
+        if coop8_story_gen ~= GEN or skip_applying then return end
+        if coop8_send_event then coop8_send_event("skip") end
+    end, function(r) return r end) end
+end
+
+-- Story flow (2026-11-27). The story is app.LevelFlowManager: one named flow per area or side story ("c01_Main",
+-- "c02_1_Main", "c02_1_BarnMain", ... 73 in the game), each a straight chain of numbered nodes ("300" -> "400" -> ...)
+-- in its app.LevelFlowController's behaviour tree (field FSM). The game moves a flow on with
+-- LevelFlowManager.sendNextNode(flow) and, on loading a save, puts it on a node with
+-- LevelFlowController.changeProgressiveNumber(node, true). The node then sets the flow's number
+-- (requestChangeProgressiveNumber), which switches the numbered level folders (c02_1_Main_550) on and off.
+-- Shared as "flow <name> <node>": the friend's game is moved the same way the game moves itself. (Setting the raw
+-- number instead leaves the tree behind: a bot walk that did so stalled one game and froze the other.)
+local flow_known, flow_t = nil, 0
+local flow_applying = {}     -- flow -> node we moved to on the friend's word (not sent back)
+local flow_pending = {}      -- list of { name, node, t } from the friend, applied in order
+local flow_off, flow_off_t = false, -100
+local function find_all(tn)
+    local scene = sdk.call_native_func(sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene")
+    local arr = safe(function() return scene:call("findComponents(System.Type)", sdk.typeof(tn)) end)
+    return arr and safe(arr.get_elements, arr) or nil
+end
+local function read_flows()
+    local list = find_all("app.LevelFlowController")
+    if not list then return nil end
+    local t = {}
+    for _, c in ipairs(list) do
+        local go = safe(c.call, c, "get_GameObject")
+        local name = go and safe(go.call, go, "get_Name")
+        local bt = safe(c.get_field, c, "FSM")
+        local node = bt and safe(bt.call, bt, "getCurrentNodeName", 0)
+        if name and node and node ~= "" then t[name] = { node = tostring(node), c = c, bt = bt } end
+    end
+    return t
+end
+coop8_story_flows = function()
+    local t, out = read_flows() or {}, {}
+    for k, v in pairs(t) do out[k] = v.node end
+    return out
+end
+local function next_of(bt, node)
+    return safe(function()
+        for _, n in ipairs(bt:get_tree(0):get_tree_object():get_nodes()) do
+            if n:get_full_name() == node then local st = n:get_states() return st[1] and st[1]:get_full_name() end
+        end
+    end)
+end
+local function poll_flow(now)
+    if now - flow_t < 0.25 then return end
+    flow_t = now
+    if now - flow_off_t > 2 then flow_off_t = now local t = fs.read("coop8_noprog.txt") flow_off = t ~= nil and t ~= "" end   -- dev switch
+    if flow_off then flow_known = nil flow_pending = {} return end
+    local cur = read_flows()
+    if not cur then return end
+    if flow_known then
+        for name, f in pairs(cur) do
+            local was = flow_known[name]
+            if was ~= nil and was ~= f.node then
+                local following = false
+                for _, q in ipairs(flow_pending) do if q.name == name then following = true end end
+                if flow_applying[name] == f.node then flow_applying[name] = nil
+                elseif following then      -- a node passed on the way to where the friend is
+                elseif coop8_send_event then coop8_send_event("flow " .. name .. " " .. f.node) log("flow " .. name .. " " .. was .. " -> " .. f.node .. " (sent)") end
+            end
+        end
+    end
+    flow_known = {}
+    for name, f in pairs(cur) do flow_known[name] = f.node end
+    local p = flow_pending[1]
+    if not p then return end
+    local f = cur[p.name]
+    if not f then          -- that flow isn't loaded here (yet): wait a while for a chapter change, then give up
+        -- The friend's story is in a chapter this game never went to: its own chapter start didn't happen (seen
+        -- twice, 2026-11-27: the game that had refused a game over stayed behind, and no "chapter" event came
+        -- because the friend's change didn't go through the hooked call). The flow's name says the chapter
+        -- (c01_ -> Chapter1, c02_1_ -> Chapter2_1, c02_2_ -> Chapter2_2): after 8 s, go there the game's own way.
+        if now - p.t > 8 and not p.ch_tried and not pending_chapter then
+            p.ch_tried = true
+            local a, b = p.name:match("^c0?(%d+)_(%d)_")
+            if not a then a = p.name:match("^c0?(%d+)_") end
+            local to = a and ("Chapter" .. a .. (b and ("_" .. b) or "")) or nil
+            -- A story step only ever pulls this game FORWARD (2026-11-27 17:35): a game that changes chapter by itself
+            -- keeps the old chapter's flows loaded beside the new one's (the owner's game had c02_5_ and c02_7_), so
+            -- its old steps arrive too; following those took the bot from 2_7 back to 2_5. Going back to the hub
+            -- (2_3 -> 2_6) comes through the friend's "chapter" event, not through here.
+            -- Catching up, the latest chapter among the friend's waiting steps is the target (not each one on the way).
+            local function ch_of(n)
+                local qa, qb = n:match("^c0?(%d+)_(%d)_")
+                if not qa then qa = n:match("^c0?(%d+)_") end
+                return qa and ("Chapter" .. qa .. (qb and ("_" .. qb) or "")) or nil
+            end
+            for _, q in ipairs(flow_pending) do
+                local qch = ch_of(q.name)
+                if qch and coop8_chapter_rank(qch) > coop8_chapter_rank(to) then to = qch end
+            end
+            local here = 0
+            for name in pairs(cur) do local c = ch_of(name) if c and coop8_chapter_rank(c) > here then here = coop8_chapter_rank(c) end end
+            if to and to == coop8_entered_chapter then
+                -- (p.ch_tried is set: no second try; the step is applied when the flow is back, or dropped after 60 s)
+                log("flow " .. p.name .. " " .. p.node .. ": " .. to .. " is the chapter this game is in (its story is being swapped); waiting")
+                return
+            end
+            if not to or coop8_chapter_rank(to) <= here then
+                log("flow " .. p.name .. " " .. p.node .. ": a step of " .. tostring(to) .. ", not ahead of this game: dropped")
+                table.remove(flow_pending, 1)
+                return
+            end
+            local arr = to and find_all_story and find_all_story("app.ChapterFolderController") or nil
+            local cfc = arr and arr[1]
+            if cfc and safe(cfc.call, cfc, "existChapterFolder", to) == true and safe(cfc.call, cfc, "checkActive", to) ~= true then
+                log("the friend's story is in " .. to .. " (flow " .. p.name .. "), which isn't loaded here: following")
+                pending_chapter = { from = nil, to = to, t = now }
+                p.t = now          -- the flow gets its 60 s again once the chapter is asked for
+            end
+        end
+        if now - p.t > 60 then table.remove(flow_pending, 1) log("flow " .. p.name .. " " .. p.node .. ": not loaded here after 60 s, dropped") end
+        return
+    end
+    if f.node == p.node then table.remove(flow_pending, 1) return end
+    -- Walk there one node at a time with the game's own "next", as playing would. Putting the tree straight on a
+    -- later node (the load path, changeProgressiveNumber(node, true)) skipped a node's work: bot B froze three times
+    -- at c02_1_Main 1300 -> 1400 when 1350 was skipped (2026-11-27). The jump is only for a node that is not ahead.
+    local ahead, n, hops = false, f.node, 0
+    while n and hops < 40 do
+        n = next_of(f.bt, n)
+        hops = hops + 1
+        if n == p.node then ahead = true break end
+    end
+    if ahead then
+        -- Not in the middle of our own scene: the friend's scene may have ended a moment before ours. After 20 s of
+        -- waiting it is a scene you play in (carrying the baby), and we go on.
+        if coop8_event_running(now) then
+            p.scene_t = p.scene_t or now
+            if can_skip() then
+                -- the friend is past this scene (watched it faster, or skipped it): skip ours, then go on
+                if now - p.scene_t > 3 and now - (p.skip_t or -100) > 5 then p.skip_t = now skip_here("the friend's story is ahead") end
+                if now - p.scene_t < 120 then return end
+            elseif now - p.scene_t < 20 then return end
+        end
+        if p.pushed_from ~= f.node or now - (p.pushed_t or 0) > 5 then      -- once per node; again if nothing moved for 5 s
+            p.pushed_from, p.pushed_t = f.node, now
+            flow_applying[p.name] = next_of(f.bt, f.node)
+            local m = sdk.get_managed_singleton("app.LevelFlowManager")
+            local ok = m and pcall(m.call, m, "sendNextNode", p.name)
+            log("flow " .. p.name .. " " .. f.node .. " -> " .. tostring(flow_applying[p.name]) .. " (friend is on " .. p.node .. "), ok=" .. tostring(ok))
+        end
+        if now - p.t > 90 then table.remove(flow_pending, 1) log("flow " .. p.name .. ": couldn't reach " .. p.node .. " in 90 s, dropped") end
+        return
+    end
+    table.remove(flow_pending, 1)
+    if p.ahead_only then return end         -- a re-sync line for a step we're already past: nothing to do
+    flow_applying[p.name] = p.node
+    local ok = tonumber(p.node) and pcall(f.c.call, f.c, "changeProgressiveNumber", tonumber(p.node), true)
+    log("flow " .. p.name .. " " .. f.node .. " -> " .. p.node .. " (friend's; not ahead of us, jumped), ok=" .. tostring(ok))
+end
+
+-- Re-sync: every story flow that has started here (coop8_ghost.lua asks after a link restart).
+coop8_resync_providers = coop8_resync_providers or {}
+coop8_resync_providers[#coop8_resync_providers + 1] = function()
+    if coop8_story_gen ~= GEN then return nil end
+    local out = {}
+    for name, node in pairs(coop8_story_flows and coop8_story_flows() or {}) do
+        if tostring(node) ~= "0" then out[#out + 1] = "flowsync " .. name .. " " .. tostring(node) end
+    end
+    return out
+end
+
+-- The friend's: play it here when we can.
+coop8_event_handlers = coop8_event_handlers or {}
+coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
+    if coop8_story_gen ~= GEN then return end
+    local from, to = text:match("^chapter (%S+) (%S+)$")
+    if to then log("friend went to " .. to) pending_chapter = { from = from, to = to, t = os.clock() } return end
+    if text == "skip" then skip_wanted_t = os.clock() return end       -- applied in the frame callback
+    local fnm, fnode = text:match("^flow (%S+) (%S+)$")
+    if fnm then flow_pending[#flow_pending + 1] = { name = fnm, node = fnode, t = os.clock() } return end
+    local snm, snode = text:match("^flowsync (%S+) (%S+)$")
+    if snm then flow_pending[#flow_pending + 1] = { name = snm, node = snode, t = os.clock(), ahead_only = true } return end
+    local name = text:match("^scene (%S+)$")
+    if not name then return end
+    -- Since story steps are shared (flow ...), each game starts a step's scenes itself. Playing the friend's scene
+    -- here as well was by then only harmful: it replayed c21e000_01 on a game that was already past it, and that
+    -- scene then never ended there (bots, 2026-11-27 07:53). Kept behind a switch for scenes that only an
+    -- interaction starts; off until those are looked at one by one.
+    if not REPLAY_FRIEND_SCENES then log("friend started " .. name .. " (not replayed here)") return end
+    if played_here[name] then log("friend started " .. name .. " (played here already, not again)") return end
+    local fs_ = coop8_friend_pos and coop8_friend_pos(os.clock())
+    local me = safe(function()
+        local pm = sdk.get_managed_singleton("app.PropsManager")
+        return pm:get_field("<Player>k__BackingField"):call("get_Transform"):call("get_Position")
+    end)
+    if not (fs_ and me) or (fs_.px - me.x) ^ 2 + (fs_.pz - me.z) ^ 2 > REPLAY_NEAR * REPLAY_NEAR then
+        log("friend started " .. name .. " (too far away to share it, not replayed)") return
+    end
+    log("friend started " .. name)
+    -- Played a moment later: when the scene comes with a story step, our own game starts it itself once the step
+    -- arrives (then it is in `recent` and this copy is dropped) - asking twice played it twice (bot walk 2026-11-27).
+    pending[#pending + 1] = { name = name, t = os.clock(), ready = os.clock() + 1.5 }
+end
+
+re.on_frame(function()
+    if coop8_story_gen ~= GEN then return end
+    if skip_wanted_t then
+        local nowk = os.clock()
+        if nowk - skip_wanted_t > 15 then skip_wanted_t = nil
+        elseif coop8_event_running(nowk) and can_skip() then skip_wanted_t = nil skip_here("the friend skipped it") end
+    end
+    local okf, errf = pcall(poll_flow, os.clock())
+    if not okf then log("flow poll error: " .. tostring(errf)) end
+    if pending_chapter then
+        local pc = pending_chapter
+        local stm = sdk.get_managed_singleton("app.SceneTransitionManager")
+        local cur = stm and safe(stm.call, stm, "get_CurrentChapter")
+        local scene = sdk.call_native_func(sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene")
+        local arr = safe(function() return scene:call("findComponents(System.Type)", sdk.typeof("app.ChapterFolderController")) end)
+        local cfc = arr and (safe(arr.get_elements, arr) or {})[1]
+        local gem = event_manager()
+        -- our own cutscene is still running and the friend has left the chapter: skip ours (never change under it)
+        if coop8_event_running(os.clock()) and can_skip() and os.clock() - (pc.skip_t or -100) > 5 then
+            pc.skip_t = os.clock()
+            skip_here("the friend changed chapter")
+        end
+        if cfc and not coop8_event_running(os.clock())
+            and not safe(cfc.call, cfc, "get_isRunningInGameChapterJump")
+            and in_play() and chapter_settled(os.clock()) then
+            pending_chapter = nil
+            applying_chapter = pc.to
+            -- "from" must be the chapter that is really loaded here. SceneTransitionManager.get_CurrentChapter is
+            -- not kept up by this kind of change (it still said Chapter1 in a game standing in Chapter2_1): asking
+            -- for Chapter1 -> Chapter2_2 from there crashed the game (bot B, 2026-11-27 11:24). The loaded story
+            -- flows say where we are (c02_1_... = Chapter2_1); then the friend's "from"; the manager's word last.
+            local mine = nil
+            for name in pairs(coop8_story_flows and coop8_story_flows() or {}) do
+                local a, b = name:match("^c0?(%d+)_(%d)_")
+                if not a then a = name:match("^c0?(%d+)_") end
+                local ch = a and ("Chapter" .. a .. (b and ("_" .. b) or "")) or nil
+                if ch and safe(cfc.call, cfc, "checkActive", ch) == true then mine = ch break end
+            end
+            if not mine and pc.from and safe(cfc.call, cfc, "checkActive", pc.from) == true then mine = pc.from end
+            cur = mine or cur
+            if cur == pc.to or pc.to == coop8_entered_chapter then applying_chapter = nil log("already in " .. pc.to) return end
+            -- Forward only (2026-11-27 14:17): during a fast-forward the owner's game had just reached Chapter2_1 while
+            -- the bot's was still in Chapter1; a late c01_Main step from the bot made the owner's game "follow" back
+            -- to Chapter1 mid-load, and it crashed (c0000005). A game never goes back to an earlier chapter here.
+            -- (Only the main number counts: Chapter2_6 is a hub the side chapters 2_3, 2_4... are entered from and
+            -- come back to, so 2_6 -> 2_3 is forward in play; 2_1 -> 1 was the crash.)
+            if math.floor(coop8_chapter_rank(pc.to) / 100) < math.floor(coop8_chapter_rank(cur) / 100) then
+                applying_chapter = nil
+                log("not following the friend back to " .. pc.to .. " (we are in " .. tostring(cur) .. ")")
+                return
+            end
+            local ok = pcall(cfc.call, cfc, "requestChangeChapter_InGame", tostring(cur or pc.from), pc.to)
+            applying_chapter = nil
+            pending = {}      -- scenes of the chapter we left
+            if ok then coop8_last_chapter_ask = { to = pc.to, t = os.clock() } end
+            if ok and cur and cur ~= pc.to then coop8_left_chapters[cur] = os.clock() coop8_left_chapters[pc.to] = nil end
+            -- story steps still waiting for flows of other chapters are stale now
+            for i = #flow_pending, 1, -1 do
+                local fa, fb = flow_pending[i].name:match("^c0?(%d+)_(%d)_")
+                if not fa then fa = flow_pending[i].name:match("^c0?(%d+)_") end
+                local fch = fa and ("Chapter" .. fa .. (fb and ("_" .. fb) or "")) or nil
+                if fch and fch ~= pc.to then table.remove(flow_pending, i) end
+            end
+            log("followed the friend to " .. pc.to .. " (from " .. tostring(cur) .. "), ok=" .. tostring(ok))
+        elseif os.clock() - pc.t > 120 + CHAPTER_WAIT then
+            pending_chapter = nil
+            log("couldn't follow the friend to " .. pc.to .. " in 120 s")
+        end
+        return
+    end
+    if #pending == 0 then return end
+    local p = pending[1]
+    local now = os.clock()
+    if p.ready and now < p.ready then return end
+    if played_here[p.name] and played_here[p.name] > p.t - 2 then
+        log(p.name .. ": this game played it itself meanwhile, not replayed") table.remove(pending, 1) return
+    end
+    if recent[p.name] and now - recent[p.name] < RESEND_GUARD then
+        log(p.name .. ": already played here just now, not played again") table.remove(pending, 1) return
+    end
+    local gem = event_manager()
+    if not gem then return end
+    if coop8_event_running(now) then return end   -- wait for our current scene
+    if not scene_loaded(p.name) then
+        if now - p.t > 10 then log(p.name .. ": not loaded here within 10 s, dropped") table.remove(pending, 1) end
+        return
+    end
+    table.remove(pending, 1)
+    applying = p.name
+    local ok, err = pcall(gem.call, gem, "requestPlayEventImpl", p.name, nil, false, nil)
+    applying = nil
+    recent[p.name] = now
+    log(p.name .. ": played here for the friend, ok=" .. tostring(ok) .. (ok and "" or (" " .. tostring(err))))
+    if ok then coop8_replay_watch = { name = p.name, t = now } end
+end)
+-- watchdog for replayed scenes
+re.on_frame(function()
+    if coop8_story_gen ~= GEN then return end
+    local w = coop8_replay_watch
+    if not w then return end
+    local now = os.clock()
+    if not coop8_event_running(now) and now - w.t > 5 then coop8_replay_watch = nil return end
+    if now - w.t > REPLAY_WATCHDOG then
+        coop8_replay_watch = nil
+        local ok = coop8_skip_scene and coop8_skip_scene("a replayed scene ran " .. REPLAY_WATCHDOG .. " s")
+        log(w.name .. ": replayed scene still running after " .. REPLAY_WATCHDOG .. " s, skip asked: " .. tostring(ok))
+    end
+end)
+log("loaded (generation " .. GEN .. ")")

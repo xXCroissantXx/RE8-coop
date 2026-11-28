@@ -1,0 +1,15 @@
+# built release (attached to GitHub releases instead)
+dist/
+# backups, crash dumps and copies of game folders
+dev/backups/
+dev/backup_*
+dev/owner_game_test_tools_backup/
+*.dmp
+# test run output (logs carry local paths) and dumped game data
+*.log
+dev/bottest/results/
+dev/bottest/catalog/
+__pycache__/
+# old copies
+*.bak
+*.bak[0-9]

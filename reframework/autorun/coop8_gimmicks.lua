@@ -1,0 +1,349 @@
+-- coop8_gimmicks.lua: village-coop, shared level props ("story gimmicks": a curtain that gets pulled, a trap that
+-- drops, a roller that starts, a note that has been read...).
+-- RE8 facts (NOTES.md, 2026-11-27): the story sets and checks the state of level props through app.FsmStateSet /
+-- app.FsmStateCheck. Each has a list of app.FsmStateManager.FsmStateData (component app.RegisterFsmStateSet /
+-- app.RegisterFsmStateCheck, field "parameter"): Target = the prop's GameObject, BT = its behaviour tree, whose
+-- current node is the prop's state ("Before" / "Down", "Init" / "Roll" / "End", "TextOff" / "TextOn"...).
+-- Many of those are set by a trigger zone that only the player who walked there fires, so the friend's game never
+-- got them: in Luiza's house the curtain wasn't pulled and props were missing in the friend's cutscene (owner,
+-- 2026-11-27).
+-- Shared here: the state of every prop the story sets or checks, for props only (objects named sm<digits>_...,
+-- the game's set models). The story's own helper trees are left alone: moving those is moving the story, which
+-- coop8_story.lua does the safe way.
+-- Event (coop8_ghost.lua's reliable channel):
+--   fsm <id> <state>          id = "<object name>@<x>,<y>,<z>" (props don't move)
+-- SAFETY RULE as everywhere: the prop list is read from the scene again on every look; nothing cached is touched.
+
+local GEN = (coop8_gimmicks_gen or 0) + 1
+coop8_gimmicks_gen = GEN
+local function safe(f, ...) local ok, r = pcall(f, ...) if ok then return r end return nil end
+local ref_log = log
+local function log(msg) if ref_log then pcall(ref_log.info, "[coop8_gimmicks] " .. tostring(msg)) end end
+
+local POLL_EVERY = 0.5      -- s between looks
+local APPLY_GUARD = 3.0     -- s: a state we set on the friend's word isn't sent back
+
+coop8_gimmicks = { known = {}, pending = {}, applying = {}, sent = 0, applied = 0, props = 0 }
+local G = coop8_gimmicks
+
+local function find_all(tn)
+    local scene = sdk.call_native_func(sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene")
+    local arr = safe(function() return scene:call("findComponents(System.Type)", sdk.typeof(tn)) end)
+    return arr and safe(arr.get_elements, arr) or nil
+end
+
+-- Interactable props (2026-11-27): a drawer the bot opened stayed shut in the owner's game - its state isn't set by
+-- the story, so the list above never had it (sm82_028_Wooddrawer_00_Open: "Open_Pause" in one game, "Default_Close"
+-- in the other). Every set model (sm<digits>_...) that has an interaction under it (InteractNormal: drawers,
+-- cabinets, boxes, toilets, wells...) is shared too. Found by walking up from each interaction to the first set
+-- model with a behaviour tree; remembered by id (the interaction object goes away once a drawer is open), and the
+-- object is looked up again by name and position on every read.
+G.inter = G.inter or {}            -- id -> true (props with an interaction)
+G.flips = G.flips or {}
+G.muted = G.muted or {}
+-- Saved props (2026-11-27): the game marks the props whose state belongs to the save with app.PropsBehaviorTreeSave
+-- (46 in the house area of the bot's game; 200 set models have a tree, ~100 of them weren't shared). Those are world
+-- state by the game's own word, so all of them are shared. Cutscene actors (names with c<nn>e<nnn>) are left out:
+-- their trees run only while their scene plays.
+G.saved = G.saved or {}
+local inter_t = -100
+local function find_interactables(now)
+    if now - inter_t < 3 then return end
+    inter_t = now
+    -- Breakable item boxes (crates, app.PropsBreakItemBoxParam) are left out of the state sharing here: they have
+    -- their own below ("crate"), which breaks them the way the game does.
+    G.crates = G.crates or {}
+    for _, c in ipairs(find_all("app.PropsBreakItemBoxParam") or {}) do
+        pcall(function()
+            local go = c:call("get_GameObject")
+            local p = go:call("get_Transform"):call("get_Position")
+            G.crates[string.format("%s@%.1f,%.1f,%.1f", go:call("get_Name"):gsub("%s", "_"), p.x, p.y, p.z)] = true
+        end)
+    end
+    for _, c in ipairs(find_all("app.PropsBehaviorTreeSave") or {}) do
+        pcall(function()
+            local go = c:call("get_GameObject")
+            local name = go:call("get_Name")
+            if not name:match("^sm%d+_") or name:match("c%d+e%d+") then return end
+            if not go:call("getComponent(System.Type)", sdk.typeof("via.behaviortree.BehaviorTree")) then return end
+            local p = go:call("get_Transform"):call("get_Position")
+            G.saved[string.format("%s@%.1f,%.1f,%.1f", name:gsub("%s", "_"), p.x, p.y, p.z)] = true
+        end)
+    end
+    for _, tn in ipairs({ "app.InteractNormal", "app.InteractHold" }) do
+        for _, c in ipairs(find_all(tn) or {}) do
+            pcall(function()
+                local tr = c:call("get_GameObject"):call("get_Transform")
+                for _ = 1, 4 do
+                    tr = tr and tr:call("get_Parent")
+                    local go = tr and tr:call("get_GameObject")
+                    local name = go and go:call("get_Name")
+                    if name and name:match("^sm%d+_") then
+                        local bt = go:call("getComponent(System.Type)", sdk.typeof("via.behaviortree.BehaviorTree"))
+                        if bt then
+                            local p = tr:call("get_Position")
+                            G.inter[string.format("%s@%.1f,%.1f,%.1f", name:gsub("%s", "_"), p.x, p.y, p.z)] = true
+                        end
+                        break
+                    end
+                end
+            end)
+        end
+    end
+end
+
+-- Every prop the story sets or checks right now: id -> { bt, state }. nil when the scene can't be read.
+local function read_props()
+    local out, n = {}, 0
+    -- the interactable and saved ones first (any set model with a tree whose id is in G.inter or G.saved)
+    if next(G.inter) or next(G.saved) then
+        for _, bt in ipairs(find_all("via.behaviortree.BehaviorTree") or {}) do
+            pcall(function()
+                local go = bt:call("get_GameObject")
+                local name = go:call("get_Name")
+                if not name:match("^sm%d+_") then return end
+                local p = go:call("get_Transform"):call("get_Position")
+                local id = string.format("%s@%.1f,%.1f,%.1f", name:gsub("%s", "_"), p.x, p.y, p.z)
+                if (G.inter[id] or G.saved[id]) and not G.crates[id] and not out[id] and (bt:call("getTreeCount") or 0) > 0 then
+                    local st = bt:call("getCurrentNodeName", 0)
+                    if st and st ~= "" then out[id] = { bt = bt, state = tostring(st), go = go } n = n + 1 end
+                end
+            end)
+        end
+    end
+    for _, tn in ipairs({ "app.RegisterFsmStateSet", "app.RegisterFsmStateCheck" }) do
+        local list = find_all(tn)
+        if not list then return nil end
+        for _, c in ipairs(list) do
+            local params = safe(c.get_field, c, "parameter")
+            local cnt = params and safe(params.call, params, "get_Count") or 0
+            for i = 0, cnt - 1 do
+                local d = safe(params.call, params, "get_Item", i)
+                -- TargetObj is a GameObjectRef: read here it gives the live object, or nil once the prop is gone.
+                -- (The data's cached "Target" field can still point at a destroyed object: get_Name on it threw
+                -- 15,000 game exceptions in ten minutes, 2026-11-27.)
+                local tgt = d and safe(d.get_field, d, "TargetObj")
+                local name = tgt and safe(tgt.call, tgt, "get_Name")
+                if name and name:match("^sm%d+_") then
+                    local p = safe(function() return tgt:call("get_Transform"):call("get_Position") end)
+                    local bt = safe(tgt.call, tgt, "getComponent(System.Type)", sdk.typeof("via.behaviortree.BehaviorTree"))
+                    if p and bt then
+                        local id = string.format("%s@%.1f,%.1f,%.1f", name:gsub("%s", "_"), p.x, p.y, p.z)
+                        if not out[id] then
+                            -- a prop whose tree isn't loaded yet throws on getCurrentNodeName (450 game exceptions
+                            -- in one house walk): ask how many trees it has first
+                            local nt = safe(bt.call, bt, "getTreeCount") or 0
+                            local st = nt > 0 and safe(bt.call, bt, "getCurrentNodeName", 0) or nil
+                            if st and st ~= "" then out[id] = { bt = bt, state = tostring(st) } n = n + 1 end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    G.props = n
+    return out
+end
+coop8_gimmick_states = function()
+    local t, out = read_props() or {}, {}
+    for id, p in pairs(t) do out[id] = p.state end
+    return out
+end
+
+local function set_state(p, id, state, why)
+    if p.state == state then return end
+    if safe(p.bt.call, p.bt, "hasNode(System.String)", state) ~= true then log(id .. ": no state " .. state .. " here") return end
+    G.applying[id] = { state = state, t = os.clock() }
+    local ok = pcall(p.bt.call, p.bt, "setCurrentNode(System.String, System.UInt32, via.behaviortree.SetNodeInfo)", state, 0, nil)
+    G.applied = G.applied + 1
+    log(id .. ": " .. p.state .. " -> " .. state .. " (" .. why .. "), ok=" .. tostring(ok))
+end
+
+-- Item pickups (2026-11-27): in third person picking something up plays no body animation at all (the bot's
+-- forced pickup: start/end counts went 0 -> 1, nothing on any motion layer). So the friend sees a reach: we send
+-- where we picked something up, their game plays the hand gesture on our body (coop8_ghost_gesture).
+--   wpick <x> <y> <z>
+G.pick_counts = G.pick_counts or {}
+local pick_t = 0
+function poll_pickups(now)
+    if now - pick_t < 0.25 then return end
+    pick_t = now
+    local seen = {}
+    for _, c in ipairs(find_all("app.InteractItemGet") or {}) do
+        pcall(function()
+            local a = c:get_address()
+            local n = c:call("GetStartInteractNum") or 0
+            local was = G.pick_counts[a]
+            seen[a] = n
+            if was and n > was and coop8_send_event then
+                local p = c:call("get_GameObject"):call("get_Transform"):call("get_Position")
+                coop8_send_event(string.format("wpick %.2f %.2f %.2f", p.x, p.y, p.z))
+            end
+        end)
+    end
+    G.pick_counts = seen
+end
+local function friend_near(x, y, z, r)
+    local s = coop8_friend_pos and coop8_friend_pos(os.clock())
+    return s and (s.px - x) ^ 2 + (s.pz - z) ^ 2 < r * r and math.abs(s.py - y) < 2.5
+end
+
+local poll_t = 0
+local function poll(now)
+    if now - poll_t < POLL_EVERY then return end
+    poll_t = now
+    pcall(find_interactables, now)
+    pcall(poll_pickups, now)
+    local cur = read_props()
+    if not cur then return end
+    for id, p in pairs(cur) do
+        local was = G.known[id]
+        local ap = G.applying[id]
+        if ap and now - ap.t > APPLY_GUARD then G.applying[id] = nil ap = nil end
+        if was ~= nil and was ~= p.state and not ap and not G.muted[id] then
+            local h = G.flips[id] or {}
+            h[#h + 1] = now
+            while #h > 0 and now - h[1] > 30 do table.remove(h, 1) end
+            G.flips[id] = h
+            if #h > 5 then G.muted[id] = true log(id .. ": changes by itself (" .. #h .. " times in 30 s), not shared") end
+        end
+        if was ~= nil and was ~= p.state and not ap and not G.muted[id] then
+            if coop8_send_event then coop8_send_event("fsm " .. id .. " " .. p.state:gsub("%s", "_")) G.sent = G.sent + 1 end
+            G.mine = G.mine or {}
+            G.mine[id] = p.state:gsub("%s", "_")
+        end
+        local want = G.pending[id]          -- the friend set it before the prop was loaded here
+        if want then G.pending[id] = nil set_state(p, id, want, "friend's, from before it loaded here") end
+    end
+    local known = {}
+    for id, p in pairs(cur) do known[id] = p.state end
+    G.known = known
+end
+
+coop8_resync_providers = coop8_resync_providers or {}
+-- A state that looks untouched (closed, initial, default...) versus one that looks done (open, broken, ended...):
+-- after a link restart, each game sends its props in a done-looking state, and the other applies them only where its
+-- own copy still looks untouched (2026-11-27: a closet opened and a crate broken before interactables were shared
+-- stayed "Open_PE"/"Broken" in the owner's game and "Close_PE"/"Init" in the bot's).
+local function untouched(st)
+    st = tostring(st)
+    -- done-looking words first ("Closet_00_Open_PE" is open, though "Closet" contains "Close", 2026-11-27)
+    if st:find("Open") or st:find("Broken") or st:find("Break") or st:find("End") or st:find("Burn") and not st:find("NoBurn")
+        or st:find("Down") or st:find("After") or st:find("Used") or st:find("Get") or st:find("Clear") then return false end
+    return st:find("Init") or st:find("Default") or st:find("Close[_%s]") or st:find("Close$") or st:find("Before")
+        or st:find("Wait") or st:find("Idle") or st:find("Lock") or st:find("Off") or st:find("Normal") or st:find("NoPlay")
+        or st:find("NoBurn") or st == "0"
+end
+coop8_gimmick_untouched = untouched
+coop8_resync_providers[#coop8_resync_providers + 1] = function()
+    if coop8_gimmicks_gen ~= GEN then return nil end
+    local out = {}
+    for id, p in pairs(read_props() or {}) do
+        if not G.muted[id] and not untouched(p.state) then out[#out + 1] = "fsmsync " .. id .. " " .. p.state:gsub("%s", "_") end
+    end
+    return out
+end
+
+coop8_event_handlers = coop8_event_handlers or {}
+coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
+    if coop8_gimmicks_gen ~= GEN then return end
+    local px, py, pz = text:match("^wpick (%S+) (%S+) (%S+)$")
+    if px then
+        if coop8_ghost_gesture and friend_near(tonumber(px), tonumber(py), tonumber(pz), 2.5) then pcall(coop8_ghost_gesture, 3160, 1.0) end
+        return
+    end
+    local sid, sstate = text:match("^fsmsync (%S+) (%S+)$")
+    if sid then
+        local cur = read_props()
+        local p = cur and cur[sid]
+        if p and p.state ~= sstate and untouched(p.state) and not G.muted[sid] then set_state(p, sid, sstate, "friend's, re-sync")
+        elseif not p then G.pending[sid] = sstate end
+        return
+    end
+    local id, state = text:match("^fsm (%S+) (%S+)$")
+    if not id then return end
+    -- the friend opened / closed something they stand at: their body reaches for it
+    if G.inter[id] and coop8_ghost_gesture then
+        local x, y, z = id:match("@(%-?[%d%.]+),(%-?[%d%.]+),(%-?[%d%.]+)$")
+        if x and friend_near(tonumber(x), tonumber(y), tonumber(z), 2.5) then pcall(coop8_ghost_gesture, 3160, 1.0) end
+    end
+    local cur = read_props()
+    local p = cur and cur[id]
+    if p then set_state(p, id, state, "friend's") else G.pending[id] = state end
+end
+
+-- Crates (2026-11-27, two bots in the village, crates sm83_015 at 58.1,-34.4,131.2 and 63.1,-33.1,121.0).
+-- A real knife break: the crate's behaviour tree goes Init -> "Broken" and its actions run
+-- PropsOrder.PropsSuccessGimmickSet(false), PropsBreakSet(true,false,false,false), PropsSuccessGimmickSet(true),
+-- then PropsConfigure.OnPropsBreak; the InteractNormal child switches off and a "<name>_PhysicsWoodbox_00_Break"
+-- child with the pieces appears. Calling those PropsOrder methods from a script left the tree on "Init"; setting
+-- the tree to "Broken" (BehaviorTree.setCurrentNode("Broken", 0, nil)) broke the crate like the knife did.
+-- What's inside is an ordinary item placement (st10_ItemSet_ResourceItem_..., the same one in both games), so it
+-- comes out in both and coop8_items.lua shares who picks it up: nothing is handed out twice.
+--   crate <name@x,y,z>       one game broke it; the other breaks its own (now, or when that crate is placed)
+local CRATE_PENDING_FOR = 1800
+G.crate_state, G.crate_pending, G.crate_applying = G.crate_state or {}, G.crate_pending or {}, {}
+local function crates_now()
+    local out = {}
+    for _, c in ipairs(find_all("app.PropsBreakItemBoxParam") or {}) do
+        pcall(function()
+            local go = c:call("get_GameObject")
+            local p = go:call("get_Transform"):call("get_Position")
+            if math.abs(p.x) + math.abs(p.y) + math.abs(p.z) < 0.01 then return end       -- not placed (pooled)
+            local bt = go:call("getComponent(System.Type)", sdk.typeof("via.behaviortree.BehaviorTree"))
+            if not bt then return end
+            local id = string.format("%s@%.1f,%.1f,%.1f", go:call("get_Name"):gsub("%s", "_"), p.x, p.y, p.z)
+            out[id] = { bt = bt, node = safe(bt.call, bt, "getCurrentNodeName", 0) }
+        end)
+    end
+    return out
+end
+local function break_crate(id, c, why)
+    if c.node == "Broken" then return true end
+    if safe(c.bt.call, c.bt, "hasNode(System.String)", "Broken") ~= true then log("crate " .. id .. ": no Broken node, left alone") return true end
+    G.crate_applying[id] = os.clock()
+    local ok = pcall(c.bt.call, c.bt, "setCurrentNode(System.String, System.UInt32, via.behaviortree.SetNodeInfo)", "Broken", 0, nil)
+    log("crate " .. id .. ": broken here too (" .. why .. "), ok=" .. tostring(ok))
+    return ok
+end
+local crate_t = 0
+local function poll_crates(now)
+    if now - crate_t < 0.5 then return end
+    crate_t = now
+    local cur = crates_now()
+    for id, c in pairs(cur) do
+        local was = G.crate_state[id]
+        G.crate_state[id] = c.node
+        local mine = not (G.crate_applying[id] and now - G.crate_applying[id] < 5)
+        if c.node == "Broken" and was and was ~= "Broken" and mine and coop8_send_event then
+            coop8_send_event("crate " .. id)
+            log("crate " .. id .. " broken here, told the friend")
+        end
+        local p = G.crate_pending[id]
+        if p then
+            if now - p > CRATE_PENDING_FOR or break_crate(id, c, "friend's, waited for it") then G.crate_pending[id] = nil end
+        end
+    end
+end
+coop8_resync_providers[#coop8_resync_providers + 1] = function()
+    if coop8_gimmicks_gen ~= GEN then return nil end
+    local out = {}
+    for id, c in pairs(crates_now()) do if c.node == "Broken" then out[#out + 1] = "crate " .. id end end
+    return out
+end
+coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
+    if coop8_gimmicks_gen ~= GEN then return end
+    local id = text:match("^crate (%S+)$")
+    if not id then return end
+    local c = crates_now()[id]
+    if not (c and break_crate(id, c, "friend's")) then G.crate_pending[id] = os.clock() end
+end
+
+re.on_frame(function()
+    if coop8_gimmicks_gen ~= GEN then return end
+    local ok, err = pcall(poll, os.clock())
+    if not ok then log("poll error: " .. tostring(err)) end
+    ok, err = pcall(poll_crates, os.clock())
+    if not ok then log("crate poll error: " .. tostring(err)) end
+end)
+log("loaded (generation " .. GEN .. ")")

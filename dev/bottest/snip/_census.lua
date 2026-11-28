@@ -1,0 +1,1 @@
+local s = {} for _, c in ipairs(B.find_all("app.GameEventSetting")) do local n = tostring(c:call("get_GameObject"):call("get_Name")) if n:match("^c%d+e") then s[#s+1] = n end end table.sort(s) return B.state() .. "\nscenes: " .. table.concat(s, " ") .. "\n" .. B.census()
