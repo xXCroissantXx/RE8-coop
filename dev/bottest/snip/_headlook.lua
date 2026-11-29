@@ -1,0 +1,11 @@
+-- dev only, read-only: the friend's body: its upper spine's place from its hips and its head joint's rotation, both
+-- in the body's own frame ("sx sy sz | hw hx hy hz")
+local root = coop8_ghost_body()
+local tr = root:call("get_Transform")
+local q = tr:call("get_Rotation")
+local inv = Quaternion.new(q.w, -q.x, -q.y, -q.z)
+local hip = tr:call("getJointByName", "Hip"):call("get_Position")
+local sp = tr:call("getJointByName", "Spine_2"):call("get_Position")
+local d = inv * Vector3f.new(sp.x - hip.x, sp.y - hip.y, sp.z - hip.z)
+local h = inv * tr:call("getJointByName", "Head"):call("get_Rotation")
+return string.format("%.4f %.4f %.4f | %.5f %.5f %.5f %.5f", d.x, d.y, d.z, h.w, h.x, h.y, h.z)

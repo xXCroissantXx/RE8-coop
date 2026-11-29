@@ -534,18 +534,22 @@ local function send_state(player, now)
             coop8_snap_text = string.format("seq %d\nt %.3f\n", coop8_snap_seq, now) .. table.concat(lines, "\n") .. (#lines > 0 and "\n" or "") .. "end\n"
         end
     end
-    -- Look pitch (radians, up positive) from the camera we see through (first or third person): its -Z is where it
-    -- looks. Sent in the sample's lookPitch slot; the friend bends our body's spine by it while we hold a gun.
-    local pitch = 0
+    -- Where we look, from the camera we see through (first or third person; its -Z is where it looks): pitch
+    -- (radians, up positive) and yaw from our body's facing (radians, from its +Z toward its +X; CoopNet's "camera
+    -- relative to body"). Sent in the sample's lookYaw / lookPitch slots (lookYaw was always 0 before 2026-11-29);
+    -- the friend's body turns its head by them, or bends its spine while we aim (apply_look).
+    local pitch, yaw = 0, 0
     pcall(function()
         local c = sdk.get_primary_camera()
-        local cq = c:call("get_GameObject"):call("get_Transform"):call("get_Rotation")
-        local fy = -(2 * (cq.y * cq.z - cq.w * cq.x))
-        pitch = math.asin(math.max(-1, math.min(1, fy)))
+        local fwd = c:call("get_GameObject"):call("get_Transform"):call("get_Rotation") * Vector3f.new(0, 0, -1)
+        pitch = math.asin(math.max(-1, math.min(1, fwd.y)))
+        local v = Quaternion.new(q.w, -q.x, -q.y, -q.z) * fwd
+        if math.abs(v.x) + math.abs(v.z) > 1e-4 then yaw = math.atan(v.x, v.z) end
     end)
     if coop8_test_pitch then pitch = coop8_test_pitch end     -- bot tests only (a bot's camera won't tilt when set)
-    fs.write("coopnet_tx.txt", string.format("S %d %.4f %.4f %.4f %.4f %.5f %.5f %.5f %.5f %d %d %.3f 0 %.4f\nA %d\n",
-        seq, now, p.x, p.y, p.z, q.x, q.y, q.z, q.w, flags, 1, now % 1000, pitch, coop8_ev_ack or 0) .. (coop8_snap_text or ""))
+    if coop8_test_yaw then yaw = coop8_test_yaw end
+    fs.write("coopnet_tx.txt", string.format("S %d %.4f %.4f %.4f %.4f %.5f %.5f %.5f %.5f %d %d %.3f %.4f %.4f\nA %d\n",
+        seq, now, p.x, p.y, p.z, q.x, q.y, q.z, q.w, flags, 1, now % 1000, yaw, pitch, coop8_ev_ack or 0) .. (coop8_snap_text or ""))
     return true
 end
 
@@ -711,7 +715,7 @@ local function read_rx(now)
             if #f >= 14 and f[1] > last_seq then
                 last_seq, last_t = f[1], f[2]
                 local s = { seq = f[1], t = f[2], px = f[3], py = f[4], pz = f[5], qx = f[6], qy = f[7], qz = f[8], qw = f[9],
-                    pitch = f[14] or 0,
+                    yaw = f[13] or 0, pitch = f[14] or 0,
                     flags = math.floor(f[10]) }
                 local o = now - s.t
                 if offset == nil or o < offset then offset = o end
@@ -931,42 +935,46 @@ log("loaded (generation " .. GEN .. ")")
 -- into its parent's space. Nothing accumulates (the base is the animation's fresh pose every frame).
 local BEND = { { "Spine_0", 0.25 }, { "Spine_1", 0.3 }, { "Spine_2", 0.3 }, { "Neck_0", 0.15 } }
 coop8_ghost_pitch_sign = coop8_ghost_pitch_sign or -1     -- measured with the bot (see NOTES.md)
+-- (2026-11-29) Only while the friend AIMS, and about the body's side axis. Owner: "when the player moves the mouse up
+-- the body leans left and when they move it down the body leans right" - the bend turned about the front-to-back axis
+-- (bot A, the friend's pitch 0.8: head 0.28 m to the side) and ran whenever a weapon was in hand, so a third-person
+-- friend's camera (~19 degrees down while just walking: bot A sent -0.33) kept both bodies leaning. A third-person
+-- body doesn't follow the camera when it isn't aiming either. Aim poses (both lists): ReadyToAim 2100, AimIdle 2101,
+-- AimToReady 2102, AimIdleSp 2106, AimMove 2130, the knife's aimed stab 2152, AimAttack / AttackLToAim 2153.
+local AIM_POSES = { [2100] = true, [2101] = true, [2102] = true, [2106] = true, [2130] = true, [2152] = true, [2153] = true }
+-- The axes are the BODY's own (model space): Motion.getWorldRotation, the parent rotation the turn is taken into, is
+-- relative to the body (bot A 2026-11-29: the hip reads ~identity while the joint's real world rotation carries the
+-- body's facing). The axis used to be built from the body's world rotation, so it was right only for a body facing
+-- world +Z: facing 90 degrees off, "pitch" became a sideways tilt (the lean, which way depending on where the friend
+-- faced - and why a test on 2026-11-27 picked the wrong axis). Side axis = model +X, up axis = model +Y.
+-- Not aiming, the friend's look turns only the HEAD, like a third-person player's own (owner: "the body shouldn't move
+-- when the character moves their mouse only the head like in the native third person mode"): Neck_1 and Head by
+-- the friend's look yaw / pitch (from their body, CoopNet's lookYaw / lookPitch), up to LOOK_YAW_MAX / LOOK_PITCH_MAX;
+-- a look further round than LOOK_BEHIND (the camera in front, looking back at them) lets the head go back to rest.
+local LOOK = { { "Neck_1", 0.45 }, { "Head", 0.55 } }
+local LOOK_YAW_MAX, LOOK_PITCH_MAX, LOOK_BEHIND = 1.2, 0.6, 1.75
 local bend = { list = nil, pitch = 0, err = false }
+local look = { list = nil, yaw = 0, pitch = 0 }
 local function qm(a, b)
     return { w = a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z, x = a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
         y = a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x, z = a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w }
 end
-local function apply_bend()
-    if coop8_ghost_gen ~= GEN or G.state ~= "ready" or not G.shown or not G.motion then bend.list = nil return end
-    if coop8_ghost_pose_active and coop8_ghost_pose_active() then return end
-    local s = coop8_friend_last
-    local want = (G.upper_clip and s and s.pitch) or 0
-    want = math.max(-1.1, math.min(1.1, want))
-    bend.pitch = bend.pitch + (want - bend.pitch) * 0.35
-    if math.abs(bend.pitch) < 0.01 then return end
+local function joints_of(spec, what)
     local m, tr = G.motion, G.rtr
-    if bend.list == nil then
-        bend.list = {}
-        for _, e in ipairs(BEND) do
-            local j = tr:call("getJointByName", e[1])
-            local idx = j and m:call("getJointIndexByNameHash", j:call("get_NameHash"))
-            if j and idx and idx >= 0 then bend.list[#bend.list + 1] = { j = j, idx = idx, share = e[2] } end
-        end
-        log("aim bend: " .. #bend.list .. " joints")
+    local list = {}
+    for _, e in ipairs(spec) do
+        local j = tr:call("getJointByName", e[1])
+        local idx = j and m:call("getJointIndexByNameHash", j:call("get_NameHash"))
+        if j and idx and idx >= 0 then list[#list + 1] = { j = j, idx = idx, share = e[2] } end
     end
-    local rq = tr:call("get_Rotation")
-    -- The axis to bend about. The root's local X turned out to be the body's front-to-back axis here (bending about
-    -- it leaned the bot sideways, either sign, 2026-11-27), so the side-to-side axis is the root's local Z.
-    local rx, ry, rz
-    if coop8_ghost_bend_axis == "x" then
-        rx, ry, rz = 1 - 2 * (rq.y * rq.y + rq.z * rq.z), 2 * (rq.x * rq.y + rq.w * rq.z), 2 * (rq.x * rq.z - rq.w * rq.y)
-    else
-        rx, ry, rz = 2 * (rq.x * rq.z + rq.w * rq.y), 2 * (rq.y * rq.z - rq.w * rq.x), 1 - 2 * (rq.x * rq.x + rq.y * rq.y)
-    end
-    for _, e in ipairs(bend.list) do
-        local ang = coop8_ghost_pitch_sign * bend.pitch * e.share
-        local sh = math.sin(ang / 2)
-        local D = { w = math.cos(ang / 2), x = rx * sh, y = ry * sh, z = rz * sh }
+    log(what .. ": " .. #list .. " joints")
+    return list
+end
+-- turn each joint of list by its share of D(share) (a model-space rotation), taken into its parent's space
+local function turn(list, D_of)
+    local m = G.motion
+    for _, e in ipairs(list) do
+        local D = D_of(e.share)
         local pw = m:call("getWorldRotation", m:call("getParentJointIndex", e.idx))
         local al = m:call("getCalculatedLocalRotation", e.idx)
         local P = { w = pw.w, x = pw.x, y = pw.y, z = pw.z }
@@ -974,7 +982,41 @@ local function apply_bend()
         e.j:call("set_LocalRotation", Quaternion.new(n.w, n.x, n.y, n.z))
     end
 end
-coop8_ghost_bend_state = function() return bend end
+local function about(ax, ay, az, ang)
+    local sh = math.sin(ang / 2)
+    return { w = math.cos(ang / 2), x = ax * sh, y = ay * sh, z = az * sh }
+end
+local function apply_bend()
+    if coop8_ghost_gen ~= GEN or G.state ~= "ready" or not G.shown or not G.motion then bend.list, look.list = nil, nil return end
+    if coop8_ghost_pose_active and coop8_ghost_pose_active() then return end
+    local s = coop8_friend_last
+    local aiming = G.upper_clip ~= nil and AIM_POSES[G.upper_clip] == true
+    -- aiming: the spine, by the look pitch, about the body's side axis
+    local want = (aiming and s and s.pitch) or 0
+    want = math.max(-1.1, math.min(1.1, want))
+    bend.pitch = bend.pitch + (want - bend.pitch) * 0.35
+    if math.abs(bend.pitch) >= 0.01 then
+        bend.list = bend.list or joints_of(BEND, "aim bend")
+        local sx, sz = 1, 0
+        if coop8_ghost_bend_axis == "z" then sx, sz = 0, 1 end
+        turn(bend.list, function(share) return about(sx, 0, sz, coop8_ghost_pitch_sign * bend.pitch * share) end)
+    end
+    -- not aiming: the head, by the look yaw and pitch
+    local hy, hp = 0, 0
+    if not aiming and s and math.abs(s.yaw or 0) <= LOOK_BEHIND then
+        hy = math.max(-LOOK_YAW_MAX, math.min(LOOK_YAW_MAX, s.yaw or 0))
+        hp = math.max(-LOOK_PITCH_MAX, math.min(LOOK_PITCH_MAX, s.pitch or 0))
+    end
+    look.yaw = look.yaw + (hy - look.yaw) * 0.25
+    look.pitch = look.pitch + (hp - look.pitch) * 0.25
+    if math.abs(look.yaw) + math.abs(look.pitch) >= 0.01 then
+        look.list = look.list or joints_of(LOOK, "head look")
+        turn(look.list, function(share)
+            return qm(about(0, 1, 0, look.yaw * share), about(1, 0, 0, coop8_ghost_pitch_sign * look.pitch * share))
+        end)
+    end
+end
+coop8_ghost_bend_state = function() return bend, look end
 re.on_pre_application_entry("PrepareRendering", function()
     if coop8_ghost_gen ~= GEN then return end
     local ok, err = pcall(apply_bend)
