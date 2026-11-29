@@ -198,7 +198,14 @@ local function in_play()
     end
     return true
 end
-coop8_in_play = in_play                    -- (coop8_items.lua: key items change only while in play)
+-- For the other scripts (coop8_items.lua: key items change only while in play; coop8_join.lua asks every frame).
+-- in_play scans the scene for loading screens (~0.2 ms), so their answer is at most 0.2 s old (2026-11-28, profile).
+local play_t, play_v = -1, false
+coop8_in_play = function()
+    local now = os.clock()
+    if now - play_t >= 0.2 then play_t, play_v = now, in_play() end
+    return play_v
+end
 -- Settled (2026-11-28): in play without a break for SETTLE_IN_PLAY s, and no chapter change asked here in the last
 -- SETTLE_AFTER_CHAPTER s. Things from the friend that change this game's world (enemies brought out or finished,
 -- key items) wait for it. Bot B crashed (c0000005) 2.5 s after bringing out 10 of the friend's enemies in one frame,

@@ -130,6 +130,11 @@ def prepare(only=None):
             f.write("bot run: saving blocked\n")
         cfg = {"mode": "udp", "bindHost": "127.0.0.1", "localPort": info["port"], "peerHost": "127.0.0.1",
                "peerPort": info["peer"], "sendHz": 30, "peerSteamId": "", "steamChannel": 7}
+        # a bad connection on the test link (CoopNet.cs udpSim): COOP8_UDPSIM="<latency ms>,<jitter ms>,<loss %>"
+        sim = os.environ.get("COOP8_UDPSIM", "")
+        if sim:
+            lat, jit, loss = (float(x) for x in sim.split(","))
+            cfg.update({"udpSim": True, "simLatencyMs": lat, "simJitterMs": jit, "simLossPct": loss})
         with open(os.path.join(data, "coopnet_config.json"), "w", encoding="utf-8") as f:
             json.dump(cfg, f, indent=2)
         set_fw_config(info["dir"])

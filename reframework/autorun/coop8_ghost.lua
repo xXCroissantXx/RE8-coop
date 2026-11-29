@@ -432,6 +432,7 @@ local function send_state(player, now)
     if coop8_test_pitch then pitch = coop8_test_pitch end     -- bot tests only (a bot's camera won't tilt when set)
     fs.write("coopnet_tx.txt", string.format("S %d %.4f %.4f %.4f %.4f %.5f %.5f %.5f %.5f %d %d %.3f 0 %.4f\nA %d\n",
         seq, now, p.x, p.y, p.z, q.x, q.y, q.z, q.w, flags, 1, now % 1000, pitch, coop8_ev_ack or 0) .. (coop8_snap_text or ""))
+    return true
 end
 
 local buf = {}          -- friend samples, oldest first: {seq, t, px..qw, flags, recv}
@@ -600,6 +601,7 @@ end
 local prev = nil
 local status_t = 0
 local now_err_t = -1
+local RX_HZ, rx_t = 30, -1
 re.on_frame(function()
     if coop8_ghost_gen ~= GEN then return end
     local ok, err = pcall(function()
@@ -609,8 +611,14 @@ re.on_frame(function()
             if G.state ~= "none" then destroy_ghost() end
             return
         end
-        send_state(player, now)
-        read_rx(now)
+        -- (2026-11-28, profile) Opening a file costs ~0.7 ms here (fs.read or io.open alike), the most expensive
+        -- thing the mod did: coopnet_rx.txt was read every frame. It is read RX_HZ times a second (the friend sends
+        -- SEND_HZ), and not on a frame that has just written coopnet_tx.txt unless a read is overdue.
+        local wrote = send_state(player, now)
+        if now - rx_t >= 1 / RX_HZ and (not wrote or now - rx_t >= 2 / RX_HZ) then
+            rx_t = now
+            read_rx(now)
+        end
 
         if G.state == "none" then
             if not player_is_tps(player) then

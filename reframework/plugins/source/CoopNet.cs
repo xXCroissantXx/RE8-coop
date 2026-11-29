@@ -87,6 +87,9 @@ public class CoopNet
         public double simLatencyMs { get; set; } = 80;
         public double simJitterMs { get; set; } = 30;
         public double simLossPct { get; set; } = 5;
+        // village-coop (dev, 2026-11-28): the same trouble on the "udp" link between two test copies, so the real
+        // two-game sync can be tested on a bad connection. Off by default; never used in "steam" mode.
+        public bool udpSim { get; set; } = false;
     }
 
     // Fake remote player ----------------------------------------------------------
@@ -1409,7 +1412,72 @@ public class CoopNet
             catch (SocketException) { if (!s_running) return; continue; }
             catch (ObjectDisposedException) { return; }
 
-            OnPacket(data, from.ToString());
+            if (s_cfg.udpSim) SimEnqueue(data, from.ToString());
+            else OnPacket(data, from.ToString());
+        }
+    }
+
+    // village-coop (dev, 2026-11-28): a bad connection on the "udp" test link (config udpSim, with simLatencyMs,
+    // simJitterMs, simLossPct). Like Steam: events and party lines (Steam's reliable channel in real play) are
+    // never lost, arrive in order, and each simulated loss costs them a resend delay; samples and snapshots
+    // (unreliable) are dropped at simLossPct and arrive after latency +/- jitter, possibly out of order.
+    static readonly object s_simLock = new object();
+    static readonly List<(double at, byte[] data, string from)> s_simQ = new List<(double, byte[], string)>();
+    static readonly Random s_simRng = new Random();
+    static readonly Stopwatch s_simClock = Stopwatch.StartNew();
+    static double s_simLastReliable;
+    static Thread s_simThread;
+    static void SimEnqueue(byte[] data, string from)
+    {
+        double now = s_simClock.Elapsed.TotalSeconds;
+        double lat = s_cfg.simLatencyMs / 1000.0, jit = s_cfg.simJitterMs / 1000.0;
+        bool reliable = IsEvent(data) || (data.Length >= 4 && data[0] == PartyMagic[0] && data[1] == PartyMagic[1]
+            && data[2] == PartyMagic[2] && data[3] == PartyMagic[3]);
+        lock (s_simLock)
+        {
+            double at;
+            if (reliable)
+            {
+                at = now + lat;
+                for (int k = 0; k < 5 && s_simRng.NextDouble() * 100 < s_cfg.simLossPct; k++) at += Math.Max(0.2, 2 * lat);
+                at = Math.Max(at, s_simLastReliable + 1e-6);      // in order
+                s_simLastReliable = at;
+            }
+            else
+            {
+                if (s_simRng.NextDouble() * 100 < s_cfg.simLossPct) return;
+                at = now + Math.Max(0, lat + (s_simRng.NextDouble() * 2 - 1) * jit);
+            }
+            s_simQ.Add((at, data, from));
+            if (s_simThread == null)
+            {
+                s_simThread = new Thread(SimLoop) { IsBackground = true, Name = "CoopNet.Sim" };
+                s_simThread.Start();
+                API.LogInfo($"[CoopNet] udp link simulation on: {s_cfg.simLatencyMs} ms +/- {s_cfg.simJitterMs} ms, {s_cfg.simLossPct} percent loss");
+            }
+        }
+    }
+    static void SimLoop()
+    {
+        var due = new List<(double at, byte[] data, string from)>();
+        while (s_running)
+        {
+            double now = s_simClock.Elapsed.TotalSeconds;
+            lock (s_simLock)
+            {
+                for (int i = s_simQ.Count - 1; i >= 0; i--)
+                    if (s_simQ[i].at <= now) { due.Add(s_simQ[i]); s_simQ.RemoveAt(i); }
+            }
+            if (due.Count > 0)
+            {
+                due.Sort((a, b) => a.at.CompareTo(b.at));
+                foreach (var d in due)
+                {
+                    try { OnPacket(d.data, d.from); } catch (Exception e) { API.LogWarning("[CoopNet] sim delivery: " + e.Message); }
+                }
+                due.Clear();
+            }
+            Thread.Sleep(1);
         }
     }
 

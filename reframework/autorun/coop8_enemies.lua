@@ -602,6 +602,12 @@ end
 re.on_frame(function()
     if coop8_enemies_gen ~= GEN then return end
     local now = os.clock()
+    -- (2026-11-28, profile) The scene scan in validate costs ~0.45 ms in the village (138 spawn points), so it runs
+    -- only on a frame where something below will touch an enemy: puppets move every frame, the rest is timed.
+    -- The event handlers and the snapshot provider validate for themselves.
+    local due = next(E.puppets) ~= nil or now - poll_t >= POLL_EVERY or now - presence_t >= 0.25
+        or (now - free_t >= FREE_EVERY and next(E.spawn_retry) ~= nil)
+    if not due then return end
     local okv, v = pcall(validate, now)
     if not okv then log("validate error: " .. tostring(v)) return end
     if not v then return end

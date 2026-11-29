@@ -92,3 +92,21 @@ owner), jogs when far, teleports when 30 m behind, on another floor or stuck 4 s
 | Host / guest for the whole session | Built: roles last through drops under 30 s; enemy ties follow the host. |
 | Loading safety | The friend's enemies, key items and the joiner's catch-up wait until the game has been in play 6 s and no chapter change for 10 s (a burst of 10 spawns while loading crashed a copy). |
 | Short drop (game or link frozen 1 min, host moves on) | Bot-tested: the friend catches the missed step and is back beside the host 14 s after returning. |
+| Bad connection (150 ms lag, +/- 50 ms jitter, 5 percent loss) | Bot-tested with CoopNet's link simulation (`udpSim` in the config, dev only): short drop back as guest 18 s after returning; long catch-up from a Chapter 1 save over 33 s after reaching the host's chapter, 2 m from the host. Lag can make both games say hello twice: the joiner asks for everything twice (harmless). |
+| Long session (90 min, bad connection) | Bot-tested: 8 drops (5 short, 3 long restarts), every join finished as guest beside the host, no mod errors, no crash; game and Lua memory flat (Lua 3 MB). |
+
+## Performance (2026-11-28)
+
+Measured in a bot copy by timing every callback of the shipped scripts (`dev/bottest/profile.py`), Chapter 1:
+
+| | Before | After |
+|---|---|---|
+| Whole mod, per frame | 2.2 ms | 0.66 ms |
+| coop8_ghost (link files) | 1.45 ms | 0.40 ms |
+| coop8_enemies (scene scan) | 0.29 ms | 0.025 ms |
+| coop8_join (in-play check) | 0.26 ms | 0.013 ms |
+
+- Opening a file costs about 0.7 ms in REFramework (`fs.read` and `io.open` alike), so the link's files are the main cost. coopnet_rx.txt is now read 30 times a second (the friend sends 30), not every frame, and not in a frame that just wrote coopnet_tx.txt. A held-open handle would read in 0.007 ms, but it would block CoopNet's atomic file replace.
+- The enemy scene scan (the safety check against destroyed enemies) runs only on frames where something touches an enemy. While the friend moves enemies here, that is still every frame.
+- `coop8_in_play()` for the other scripts is cached for 0.2 s (it scans the scene for loading screens).
+- The bot copies also run the dev bridge (two file reads, 20 times a second), so a bot copy is slower than a player's game.
