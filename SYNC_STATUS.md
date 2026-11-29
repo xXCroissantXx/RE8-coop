@@ -154,3 +154,25 @@ friend's body is built from the third-person Ethan's files.
 - Bot harness: in first person, bot B's walking script opened the pause menu during a story scene (gone with the
   walker off). `rejoin.py` now takes `--fps` / `--tps`, the starter waits for the loading transition to end, and
   `winshot.py` takes screenshots with no extra packages.
+
+## Game menus (2026-11-29, measured in bot B)
+
+Facts for the in-game "Co-op" line (docs/superpowers/plans/2026-11-29-coop-in-game-menus.md, Task 1).
+
+* **Main menu** (`app.GUIMainMenu`): its `selectMenuList` (List of `app.MenuManagerUserData.Unit.Item`, 6 entries)
+  drives the `via.gui.ScrollList` (`ItemCount` / `ItemMax` 6). A 7th line: `selectMenuList.Add(<the Options item>)`,
+  `ItemMax` 7, `ItemCount` 7, then the game's own `setupScrollList()` writes the texts; line 7's `m_name` Text then
+  gets `set_Message("Co-op")`. `set_ItemCount` without `setupScrollList` leaves every line reading "New Game", and
+  `setupScrollList` doesn't set `ItemCount` from the list.
+* **Deciding:** the game's `updateInput` calls the handler of `selectMenuList[SelectedIndex]` (here `onOption`) for a
+  mouse click (selection change and handler in the same frame), Enter or the pad's confirm. A pre-hook on `onOption`
+  (void) that sees `SelectedIndex` 6 runs the co-op page and skips the game's Options; other lines run as before. (A
+  7th line the list knows nothing about runs no handler at all.)
+* **Re-shown:** after a dialog or sub-menu closes, the game runs `setupScrollList` again: line 7 reads "Options" and the
+  help line Options' help until they are set again.
+* **Help line:** the `GUIGuide` GUI, `/main/c_guide/description/m_text` (via.gui.Text).
+* **Pause menu** (`app.GUIPauseMenu`): 6 SelectItems (`si_list`, `item1`..`item5`), `ItemCount` / `ItemMax` 5,
+  `item5` hidden (one spare line); `MouseSelectType` 0 (main menu: 1). No `selectMenuList`: it reads
+  `getMenuData()`. Handlers `onRestart`, `onOption`, `onKeyHelp`, `onRecord`, `onPhotoMode`, `onQuit` (void).
+* **Main menu without a save loaded:** the game's player is the menu's own Ethan (`pl9000`, folder `MainMenu`); the
+  mod doesn't count that as play (`coop8_menu_player`).
