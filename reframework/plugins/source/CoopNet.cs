@@ -437,6 +437,86 @@ public class CoopNet
         static readonly HashSet<ulong> s_p2pPeers = new HashSet<ulong>();
         static byte[] s_p2pBuf = new byte[64 * 1024];
 
+        // village-coop v0.80 (2026-11-29): Steam lobbies for co-op sessions. re8.exe asks for SteamMatchMaking009 and
+        // SteamUtils009 (strings in re8.exe) and the game's steam_api64.dll has their flat wrappers. A call's answer
+        // is polled (IsAPICallCompleted / GetAPICallResult), so no Steam callbacks are needed.
+        [DllImport(Dll)] static extern ulong SteamAPI_ISteamMatchmaking_CreateLobby(IntPtr self, int type, int maxMembers);
+        [DllImport(Dll)] static extern ulong SteamAPI_ISteamMatchmaking_JoinLobby(IntPtr self, ulong lobby);
+        [DllImport(Dll)] static extern void SteamAPI_ISteamMatchmaking_LeaveLobby(IntPtr self, ulong lobby);
+        [DllImport(Dll)] static extern ulong SteamAPI_ISteamMatchmaking_RequestLobbyList(IntPtr self);
+        [DllImport(Dll)] static extern void SteamAPI_ISteamMatchmaking_AddRequestLobbyListStringFilter(IntPtr self, byte[] key, byte[] value, int comparison);
+        [DllImport(Dll)] static extern void SteamAPI_ISteamMatchmaking_AddRequestLobbyListFilterSlotsAvailable(IntPtr self, int slots);
+        [DllImport(Dll)] static extern void SteamAPI_ISteamMatchmaking_AddRequestLobbyListDistanceFilter(IntPtr self, int filter);
+        [DllImport(Dll)] static extern void SteamAPI_ISteamMatchmaking_AddRequestLobbyListResultCountFilter(IntPtr self, int max);
+        [DllImport(Dll)] static extern ulong SteamAPI_ISteamMatchmaking_GetLobbyByIndex(IntPtr self, int index);
+        [DllImport(Dll)] static extern IntPtr SteamAPI_ISteamMatchmaking_GetLobbyData(IntPtr self, ulong lobby, byte[] key);
+        [DllImport(Dll)] [return: MarshalAs(UnmanagedType.I1)]
+        static extern bool SteamAPI_ISteamMatchmaking_SetLobbyData(IntPtr self, ulong lobby, byte[] key, byte[] value);
+        [DllImport(Dll)] static extern ulong SteamAPI_ISteamMatchmaking_GetLobbyOwner(IntPtr self, ulong lobby);
+        [DllImport(Dll)] static extern int SteamAPI_ISteamMatchmaking_GetNumLobbyMembers(IntPtr self, ulong lobby);
+        [DllImport(Dll)] static extern ulong SteamAPI_ISteamMatchmaking_GetLobbyMemberByIndex(IntPtr self, ulong lobby, int index);
+        [DllImport(Dll)] [return: MarshalAs(UnmanagedType.I1)]
+        static extern bool SteamAPI_ISteamMatchmaking_InviteUserToLobby(IntPtr self, ulong lobby, ulong invitee);
+        [DllImport(Dll)] [return: MarshalAs(UnmanagedType.I1)]
+        static extern bool SteamAPI_ISteamUtils_IsAPICallCompleted(IntPtr self, ulong call, [MarshalAs(UnmanagedType.I1)] out bool failed);
+        [DllImport(Dll)] [return: MarshalAs(UnmanagedType.I1)]
+        static extern bool SteamAPI_ISteamUtils_GetAPICallResult(IntPtr self, ulong call, IntPtr result, int size, int callbackId,
+            [MarshalAs(UnmanagedType.I1)] out bool failed);
+        static IntPtr s_mm, s_mmUtils;
+        public static bool LobbiesReady => s_mm != IntPtr.Zero && s_mmUtils != IntPtr.Zero;
+
+        public static void InitLobbies()
+        {
+            try
+            {
+                int hUser = SteamAPI_GetHSteamUser();
+                s_mm = SteamInternal_FindOrCreateUserInterface(hUser, Utf8z("SteamMatchMaking009"));
+                s_mmUtils = SteamInternal_FindOrCreateUserInterface(0, Utf8z("SteamUtils009"));      // utils need no user
+                if (s_mmUtils == IntPtr.Zero) s_mmUtils = SteamInternal_FindOrCreateUserInterface(hUser, Utf8z("SteamUtils009"));
+                API.LogInfo($"[CoopNet] session: Steam lobbies {(LobbiesReady ? "ready" : "unavailable")} (matchmaking {s_mm != IntPtr.Zero}, utils {s_mmUtils != IntPtr.Zero})");
+            }
+            catch (Exception e) { API.LogWarning("[CoopNet] session: no Steam lobbies: " + e.Message); }
+        }
+        public static ulong CreateLobby(int type, int max) => SteamAPI_ISteamMatchmaking_CreateLobby(s_mm, type, max);
+        public static ulong JoinLobby(ulong lobby) => SteamAPI_ISteamMatchmaking_JoinLobby(s_mm, lobby);
+        public static void LeaveLobby(ulong lobby) => SteamAPI_ISteamMatchmaking_LeaveLobby(s_mm, lobby);
+        public static ulong RequestLobbyList(string version)
+        {
+            SteamAPI_ISteamMatchmaking_AddRequestLobbyListStringFilter(s_mm, Utf8z("coop8"), Utf8z("1"), 0);   // 0 = equal
+            SteamAPI_ISteamMatchmaking_AddRequestLobbyListStringFilter(s_mm, Utf8z("ver"), Utf8z(version), 0);
+            SteamAPI_ISteamMatchmaking_AddRequestLobbyListFilterSlotsAvailable(s_mm, 1);
+            SteamAPI_ISteamMatchmaking_AddRequestLobbyListDistanceFilter(s_mm, 3);                             // worldwide
+            SteamAPI_ISteamMatchmaking_AddRequestLobbyListResultCountFilter(s_mm, 20);
+            return SteamAPI_ISteamMatchmaking_RequestLobbyList(s_mm);
+        }
+        public static ulong GetLobbyByIndex(int i) => SteamAPI_ISteamMatchmaking_GetLobbyByIndex(s_mm, i);
+        public static string GetLobbyData(ulong lobby, string key) =>
+            Marshal.PtrToStringUTF8(SteamAPI_ISteamMatchmaking_GetLobbyData(s_mm, lobby, Utf8z(key))) ?? "";
+        public static bool SetLobbyData(ulong lobby, string key, string value) =>
+            SteamAPI_ISteamMatchmaking_SetLobbyData(s_mm, lobby, Utf8z(key), Utf8z(value));
+        public static ulong GetLobbyOwner(ulong lobby) => SteamAPI_ISteamMatchmaking_GetLobbyOwner(s_mm, lobby);
+        public static int GetNumLobbyMembers(ulong lobby) => SteamAPI_ISteamMatchmaking_GetNumLobbyMembers(s_mm, lobby);
+        public static ulong GetLobbyMemberByIndex(ulong lobby, int i) => SteamAPI_ISteamMatchmaking_GetLobbyMemberByIndex(s_mm, lobby, i);
+        public static bool InviteUserToLobby(ulong lobby, ulong who) => SteamAPI_ISteamMatchmaking_InviteUserToLobby(s_mm, lobby, who);
+        // false while Steam is still working on the call; then failed and the result struct's bytes
+        public static bool TryCallResult(ulong call, int callbackId, int size, out bool failed, out byte[] data)
+        {
+            data = null;
+            bool done = SteamAPI_ISteamUtils_IsAPICallCompleted(s_mmUtils, call, out failed);
+            if (!done && !failed) return false;
+            if (failed) return true;
+            var buf = Marshal.AllocHGlobal(Math.Max(size, 8));
+            try
+            {
+                bool ok = SteamAPI_ISteamUtils_GetAPICallResult(s_mmUtils, call, buf, size, callbackId, out bool f2);
+                failed = !ok || f2;
+                data = new byte[size];
+                Marshal.Copy(buf, data, 0, size);
+            }
+            finally { Marshal.FreeHGlobal(buf); }
+            return true;
+        }
+
         const int FriendFlagImmediate = 4;   // k_EFriendFlagImmediate: regular friends
         const uint Re7AppId = 1196590;   // village-coop: Resident Evil Village (Steam app 1196590); name kept to keep the diff small
 
@@ -505,7 +585,7 @@ public class CoopNet
         static string Presence(ulong id, string key) =>
             Marshal.PtrToStringUTF8(SteamAPI_ISteamFriends_GetFriendRichPresence(s_friends, id, Utf8z(key))) ?? "";
 
-        public struct Friend { public ulong Id; public string Name, CoopVersion; public bool InRe7, InvitesMe, HostsLobby; }
+        public struct Friend { public ulong Id; public string Name, CoopVersion, Lobby; public bool InRe7, InvitesMe, HostsLobby; }
 
         static readonly HashSet<ulong> s_presenceAsked = new HashSet<ulong>();
 
@@ -523,14 +603,15 @@ public class CoopNet
                 // FriendGameInfo_t starts with the CGameID; its low 24 bits are the app id.
                 bool inRe7 = SteamAPI_ISteamFriends_GetFriendGamePlayed(s_friends, id, s_gameInfo) &&
                              ((ulong)Marshal.ReadInt64(s_gameInfo) & 0xFFFFFF) == Re7AppId;
-                var f = new Friend { Id = id, InRe7 = inRe7, CoopVersion = "", Name =
+                var f = new Friend { Id = id, InRe7 = inRe7, CoopVersion = "", Lobby = "", Name =
                     Marshal.PtrToStringUTF8(SteamAPI_ISteamFriends_GetFriendPersonaName(s_friends, id)) ?? "?" };
                 if (inRe7)
                 {
                     if (s_presenceAsked.Add(id)) SteamAPI_ISteamFriends_RequestFriendRichPresence(s_friends, id);
                     f.CoopVersion = Presence(id, "coop_re8");
                     f.InvitesMe = Array.IndexOf(Presence(id, "coop_re8_to").Split(','), SelfId.ToString(Inv)) >= 0;
-                    f.HostsLobby = Presence(id, "coop_re8_lobby") != "";   // v0.40: the in-game co-op menu
+                    f.Lobby = Presence(id, "coop_re8_lobby");   // v0.80: "<lobby> <type> <members> <mode> <chapter>"
+                    f.HostsLobby = f.Lobby != "";
                 }
                 list.Add(f);
             }
@@ -660,7 +741,7 @@ public class CoopNet
         public float LookYaw, LookPitch;   // camera relative to body, radians
     }
 
-    const string Version = "0.70";
+    const string Version = "0.80";   // v0.80 (2026-11-29): Steam lobby sessions; a session lists only its own version
     const int PacketSize = 64;
     static readonly byte[] Magic = { (byte)'R', (byte)'8', (byte)'C', (byte)'2' };
     const int KeepSamples = 32;
@@ -701,6 +782,11 @@ public class CoopNet
             catch (Exception e) { API.LogWarning("[CoopNet] Steam unavailable: " + e.Message); }
             if (s_steamReady) BackupSaves("launch");   // a fresh copy every time the mod starts
             if (s_steamReady) Steam.SetPresence("coop_re8", Version);   // friends' Connect lists show us
+            if (s_steamReady) { Steam.SetPresence("coop_re8_lobby", ""); Steam.InitLobbies(); }   // no session left from a crash
+            s_session = new CoopSession(new SteamLobby(), Version, () => s_sessionClock.Elapsed.TotalSeconds);
+            foreach (var stale in new[] { "coopnet_sessions.txt", "coopnet_invites.txt" })
+                try { File.Delete(Path.Combine(s_dataDir, stale)); } catch (IOException) { }
+            WriteSessionFiles();
 
             if (IsSteam)
             {
@@ -743,6 +829,7 @@ public class CoopNet
         try { s_sock?.Close(); } catch { }
         s_recvThread?.Join(1000);
         s_ioThread?.Join(1000);
+        try { if (s_session != null && s_session.Active) s_session.Leave(null); } catch (Exception) { }   // our lobby goes with us
         try { if (s_timerRaised) timeEndPeriod(1); } catch (Exception) { }
         if (s_steamReady) { Steam.SetPresence("coop_re8", ""); Steam.SetPresence("coop_re8_to", ""); Steam.SetPresence("coop_re8_lobby", ""); }
         if (IsSteam) Steam.Shutdown();
@@ -817,6 +904,9 @@ public class CoopNet
     }
     static void OnParty(string text)
     {
+        // v0.80: a session is two players, the lobby's: nobody is added from party lists then (a stranger in a public
+        // session must never be linked to, or learn, the host's configured friends)
+        if (s_session != null && s_session.Active) return;
         bool changed = false;
         foreach (var part in text.Split(','))
         {
@@ -846,6 +936,24 @@ public class CoopNet
         try { cmd = File.ReadAllText(path).Trim(); File.Delete(path); }
         catch (IOException) { return; }
         var parts = cmd.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length >= 2 && parts[0] == "session")
+        {
+            // v0.80: Steam lobby sessions (CoopSession)
+            s_lastCommand = s_session != null ? s_session.Command(cmd.Substring("session ".Length)) : "session: not ready";
+            API.LogInfo("[CoopNet] " + s_lastCommand);
+            ApplySessionLink();
+            WriteSessionFiles();
+            WriteStatus("running");
+            return;
+        }
+        // joining a friend by hand, adding, removing or leaving co-op ends a session first
+        if (parts.Length >= 1 && (parts[0] == "steam" || parts[0] == "steamadd" || parts[0] == "steamremove" || parts[0] == "steamleave")
+            && s_session != null && s_session.Active)
+        {
+            s_session.Leave(null);
+            ApplySessionLink();
+            WriteSessionFiles();
+        }
         if (parts.Length == 2 && parts[0] == "steam" && s_steamReady &&
             ulong.TryParse(parts[1], NumberStyles.None, Inv, out var id) && id > 76561197960265728UL)
         {
@@ -1632,6 +1740,12 @@ public class CoopNet
             {
                 PumpTx(txPath);
                 PollCommand();
+                if (s_session != null)
+                {
+                    s_session.Tick();
+                    ApplySessionLink();
+                    WriteSessionFiles();
+                }
                 if (IsSteam) Steam.Poll(onSteam);
                 if (s_cfg.mode == "bot") { Bot.Tick(s_cfg, DeliverBot); s_sent++; }
                 PumpEventsOut(evOutPath);
@@ -1804,7 +1918,10 @@ public class CoopNet
     static void WriteFriends()
     {
         var sb = new StringBuilder();
-        foreach (var f in Steam.Friends())
+        var friends = Steam.Friends();
+        s_friendsCache = friends;            // v0.80: the session's friends (SteamLobby.Friends), on this same thread
+        if (s_session != null) WriteFileAtomic("coopnet_invites.txt", s_session.InvitesText());
+        foreach (var f in friends)
         {
             var flags = (f.InRe7 ? "R" : "") + (f.CoopVersion != "" ? "C" : "") + (f.InvitesMe ? "I" : "") + (f.HostsLobby ? "L" : "");
             var name = f.Name.Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ');
@@ -1814,6 +1931,96 @@ public class CoopNet
         var path = Path.Combine(s_dataDir, "coopnet_friends.txt");
         File.WriteAllText(path + ".tmp", sb.ToString());
         File.Move(path + ".tmp", path, true);
+    }
+
+    // Sessions (v0.80) ------------------------------------------------------------------------------------------------
+    static CoopSession s_session;
+    static readonly Stopwatch s_sessionClock = Stopwatch.StartNew();
+    static int s_sessionWritten = -1, s_findWritten = -1;
+    static bool s_sessionLinked;                     // the slots follow the session (not the configured friends)
+    static List<Steam.Friend> s_friendsCache = new List<Steam.Friend>();
+
+    // While a session is on, CoopNet links only to its other member (the host to the member, the guest to the
+    // owner); party lists are ignored (OnParty) and nothing is saved to coopnet_config.json. When it ends, the
+    // configured friends come back. Only in "steam" mode (the test copies link over "udp"; their lobbies still work).
+    static void ApplySessionLink()
+    {
+        if (s_session == null || !IsSteam || !s_steamReady) return;
+        if (s_session.Active)
+        {
+            ulong want = s_session.LinkPeer;
+            if (s_sessionLinked && s_slot[1] == want && s_slot[2] == 0 && s_slot[3] == 0) return;
+            s_sessionLinked = true;
+            s_slot[1] = want; s_slot[2] = 0; s_slot[3] = 0;
+            s_peerSteam = want;
+            Steam.SetPeers(new[] { want });
+            lock (s_lock) for (int i = 1; i <= MaxSlots; i++) { s_rx[i].Clear(); s_rxDirty[i] = true; s_snapLast[i] = null; }
+            API.LogInfo("[CoopNet] session: linked to " + (want == 0 ? "nobody yet" : want.ToString(Inv)));
+        }
+        else if (s_sessionLinked)
+        {
+            s_sessionLinked = false;
+            RebuildSlots();
+            lock (s_lock) for (int i = 1; i <= MaxSlots; i++) { s_rx[i].Clear(); s_rxDirty[i] = true; s_snapLast[i] = null; }
+            API.LogInfo("[CoopNet] session over: back to the configured friends (" + PeerText + ")");
+        }
+    }
+
+    static void WriteSessionFiles()
+    {
+        if (s_session == null) return;
+        try
+        {
+            if (s_session.Changes != s_sessionWritten)
+            {
+                s_sessionWritten = s_session.Changes;
+                var text = s_session.StateText();
+                WriteFileAtomic("coopnet_session.txt", text);
+                API.LogInfo("[CoopNet] session: " + text.Replace("\n", " ").Trim());
+            }
+            if (s_session.FindChanges != s_findWritten)
+            {
+                s_findWritten = s_session.FindChanges;
+                WriteFileAtomic("coopnet_sessions.txt", s_session.SessionsText());
+            }
+        }
+        catch (IOException) { s_sessionWritten = s_findWritten = -1; }      // tried again next pass
+    }
+
+    static void WriteFileAtomic(string name, string text)
+    {
+        var path = Path.Combine(s_dataDir, name);
+        File.WriteAllText(path + ".tmp", text);
+        File.Move(path + ".tmp", path, true);
+    }
+
+    // ILobbySteam over the game's steam_api64.dll.
+    sealed class SteamLobby : ILobbySteam
+    {
+        public bool Ready => s_steamReady && Steam.LobbiesReady;
+        public ulong SelfId => Steam.SelfId;
+        public string SelfName => Steam.SelfName;
+        public ulong CreateLobby(int type, int maxMembers) => Steam.CreateLobby(type, maxMembers);
+        public ulong JoinLobby(ulong lobby) => Steam.JoinLobby(lobby);
+        public void LeaveLobby(ulong lobby) => Steam.LeaveLobby(lobby);
+        public ulong RequestLobbyList(string version) => Steam.RequestLobbyList(version);
+        public ulong GetLobbyByIndex(int index) => Steam.GetLobbyByIndex(index);
+        public string GetLobbyData(ulong lobby, string key) => Steam.GetLobbyData(lobby, key);
+        public bool SetLobbyData(ulong lobby, string key, string value) => Steam.SetLobbyData(lobby, key, value);
+        public ulong GetLobbyOwner(ulong lobby) => Steam.GetLobbyOwner(lobby);
+        public int GetNumLobbyMembers(ulong lobby) => Steam.GetNumLobbyMembers(lobby);
+        public ulong GetLobbyMemberByIndex(ulong lobby, int index) => Steam.GetLobbyMemberByIndex(lobby, index);
+        public bool InviteUserToLobby(ulong lobby, ulong invitee) => Steam.InviteUserToLobby(lobby, invitee);
+        public bool TryCallResult(ulong call, int callbackId, int size, out bool failed, out byte[] data) =>
+            Steam.TryCallResult(call, callbackId, size, out failed, out data);
+        public void SetPresence(string key, string value) => Steam.SetPresence(key, value);
+        public IReadOnlyList<LobbyFriend> Friends()
+        {
+            var list = new List<LobbyFriend>();
+            foreach (var f in s_friendsCache) list.Add(new LobbyFriend(f.Id, f.Name, f.CoopVersion, f.Lobby, f.InvitesMe));
+            return list;
+        }
+        public string PersonaName(ulong id) => Steam.PeerName(id);
     }
 
     static void WriteStatusSafe(string text)
@@ -1876,5 +2083,374 @@ public class CoopNet
         s.Bank = r.ReadUInt32(); s.Id = r.ReadUInt32(); s.Frame = r.ReadSingle();
         s.LookYaw = r.ReadSingle(); s.LookPitch = r.ReadSingle();
         return true;
+    }
+}
+
+// Sessions (v0.80, 2026-11-29) ----------------------------------------------------------------------------------
+// A host opens a Steam lobby for two: Public (anyone with the mod finds it), Friends only (the host's Steam friends
+// find it) or Invite only (nobody finds it; the host invites friends). The lobby's owner is the session's host.
+// Lua sends "session ..." lines (coopnet_command.txt) and reads coopnet_session.txt, coopnet_sessions.txt and
+// coopnet_invites.txt; CoopNet links only to the session's other member while a session is on (ApplySessionLink).
+
+// A Steam friend as a session sees them: their mod version ("coop_re8" presence) and hosted lobby ("coop_re8_lobby":
+// "<lobby> <type> <members> <mode> <chapter>"), and whether they invite us ("coop_re8_to" holds our id).
+internal readonly struct LobbyFriend
+{
+    public readonly ulong Id;
+    public readonly string Name, Version, Lobby;
+    public readonly bool InvitesMe;
+    public LobbyFriend(ulong id, string name, string version, string lobby, bool invitesMe)
+    { Id = id; Name = name ?? ""; Version = version ?? ""; Lobby = lobby ?? ""; InvitesMe = invitesMe; }
+}
+
+// The Steam calls a session needs: the game's steam_api64.dll in game (CoopNet.SteamLobby), a fake in dev/cstest.
+internal interface ILobbySteam
+{
+    bool Ready { get; }
+    ulong SelfId { get; }
+    string SelfName { get; }
+    ulong CreateLobby(int type, int maxMembers);      // a SteamAPICall_t; 0 = refused
+    ulong JoinLobby(ulong lobby);
+    void LeaveLobby(ulong lobby);
+    ulong RequestLobbyList(string version);           // with the filters: coop8 = 1, ver, a free slot, worldwide
+    ulong GetLobbyByIndex(int index);
+    string GetLobbyData(ulong lobby, string key);
+    bool SetLobbyData(ulong lobby, string key, string value);
+    ulong GetLobbyOwner(ulong lobby);
+    int GetNumLobbyMembers(ulong lobby);
+    ulong GetLobbyMemberByIndex(ulong lobby, int index);
+    bool InviteUserToLobby(ulong lobby, ulong invitee);
+    bool TryCallResult(ulong call, int callbackId, int size, out bool failed, out byte[] data);   // false: still running
+    void SetPresence(string key, string value);
+    IReadOnlyList<LobbyFriend> Friends();
+    string PersonaName(ulong id);
+}
+
+// One session at a time. Everything runs on CoopNet's IO thread (commands and Tick).
+internal sealed class CoopSession
+{
+    const double Timeout = 15;                 // s for Steam to answer a call
+    const double MembersEvery = 1.0;           // s between reads of the member list
+    const double OrphanFor = 120;              // s to watch a call we gave up on (its lobby is left if it comes)
+    const int CbLobbyEnter = 504, CbLobbyMatchList = 510, CbLobbyCreated = 513;   // Steam callback ids
+    static readonly string[] TypeNames = { "invite", "friends", "public" };       // = Steam lobby types 0 / 1 / 2
+    static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
+
+    readonly ILobbySteam _s;
+    readonly string _ver;
+    readonly Func<double> _now;
+    string _state = "none", _type = "-", _error = "-";
+    ulong _lobby, _owner, _peer;
+    int _members;
+    ulong _call;
+    bool _callIsCreate;
+    double _callAt, _membersAt = -1000;
+    readonly List<(ulong call, int cb, double at)> _orphans = new List<(ulong, int, double)>();
+    readonly List<ulong> _invited = new List<ulong>();
+    string _mode = "-", _chapter = "-";
+    ulong _findCall;
+    double _findAt;
+    string _find = "none";
+    long _findTime;
+    int _findRaw;
+    readonly List<(ulong lobby, string row)> _found = new List<(ulong, string)>();
+
+    public int Changes { get; private set; }        // grows whenever StateText() changes
+    public int FindChanges { get; private set; }    // grows whenever the found list changes
+
+    public CoopSession(ILobbySteam steam, string version, Func<double> clock) { _s = steam; _ver = version; _now = clock; }
+
+    public string State => _state;
+    public bool Active => _state == "creating" || _state == "hosting" || _state == "joining" || _state == "joined";
+    // whom CoopNet links to: the host the member, the guest the owner
+    public ulong LinkPeer => _state == "hosting" ? _peer : _state == "joined" ? _owner : 0;
+
+    // A lobby's Steam id: universe 1 (public), account type 8 (chat).
+    public static bool IsLobbyId(ulong id) => (id >> 56) == 1 && ((id >> 52) & 0xF) == 8;
+    static string Clean(string s)
+    {
+        s = (s ?? "").Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ').Trim();
+        return s == "" ? "-" : s;
+    }
+    static long UnixNow() => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+
+    // "host public", "leave", "find", "join <lobby>", "invite <SteamID64>", "data chapter|mode <value...>"
+    public string Command(string args)
+    {
+        var a = (args ?? "").Trim();
+        int sp = a.IndexOf(' ');
+        string verb = sp < 0 ? a : a.Substring(0, sp), rest = sp < 0 ? "" : a.Substring(sp + 1).Trim();
+        switch (verb)
+        {
+            case "host": return Host(rest);
+            case "leave": End("none", null); return "session: left";
+            case "find": return Find();
+            case "join": return Join(rest);
+            case "invite": return Invite(rest);
+            case "data": return Data(rest);
+            default: return "session: unknown command '" + a + "'";
+        }
+    }
+
+    string Host(string type)
+    {
+        int t = Array.IndexOf(TypeNames, type);
+        if (t < 0) return "session: host public|friends|invite";
+        if (Active) End("none", null);
+        if (!_s.Ready) { End("failed", "Steam isn't running"); return "session: " + _error; }
+        ulong call = _s.CreateLobby(t, 2);
+        if (call == 0) { End("failed", "Steam said no"); return "session: " + _error; }
+        _state = "creating"; _type = TypeNames[t]; _error = "-";
+        _call = call; _callIsCreate = true; _callAt = _now();
+        Changes++;
+        return "session: opening a session (" + _type + ")";
+    }
+
+    string Join(string arg)
+    {
+        if (!ulong.TryParse(arg, NumberStyles.None, Inv, out var lobby) || !IsLobbyId(lobby))
+        { End("failed", "not a session"); return "session: " + _error; }
+        if (Active) End("none", null);
+        if (!_s.Ready) { End("failed", "Steam isn't running"); return "session: " + _error; }
+        ulong call = _s.JoinLobby(lobby);
+        if (call == 0) { End("failed", "Steam said no"); return "session: " + _error; }
+        _state = "joining"; _type = "-"; _error = "-";
+        _lobby = lobby; _owner = 0; _peer = 0; _members = 0;
+        _call = call; _callIsCreate = false; _callAt = _now();
+        Changes++;
+        return "session: joining " + lobby.ToString(Inv);
+    }
+
+    string Find()
+    {
+        _found.Clear(); _findRaw = 0; _findTime = UnixNow();
+        _findCall = _s.Ready ? _s.RequestLobbyList(_ver) : 0;
+        _find = _findCall != 0 ? "searching" : "failed";
+        _findAt = _now();
+        FindChanges++;
+        return "session: " + (_find == "searching" ? "searching" : "can't search (Steam isn't running)");
+    }
+
+    string Invite(string arg)
+    {
+        if (_state != "hosting") return "session: not hosting";
+        if (!ulong.TryParse(arg, NumberStyles.None, Inv, out var who) || who == 0) return "session: invite <SteamID64>";
+        _s.InviteUserToLobby(_lobby, who);
+        if (!_invited.Contains(who)) _invited.Add(who);
+        _s.SetPresence("coop_re8_to", string.Join(",", _invited.ConvertAll(x => x.ToString(Inv))));
+        return "session: invited " + who.ToString(Inv);
+    }
+
+    string Data(string rest)
+    {
+        int sp = rest.IndexOf(' ');
+        string key = sp < 0 ? rest : rest.Substring(0, sp), val = Clean(sp < 0 ? "" : rest.Substring(sp + 1));
+        if (key == "chapter") _chapter = val;
+        else if (key == "mode") _mode = val;
+        else return "session: data chapter|mode <value>";
+        if (_state == "hosting") { _s.SetLobbyData(_lobby, key, val); Presence(); }
+        return "session: " + key + " " + val;
+    }
+
+    void Presence() =>
+        _s.SetPresence("coop_re8_lobby", $"{_lobby.ToString(Inv)} {_type} {Math.Max(1, _members)} {_mode} {_chapter}");
+
+    // Leaves whatever session there is; state "none" (you left, the host left) or "failed" (with why).
+    void End(string state, string error)
+    {
+        if (_call != 0) _orphans.Add((_call, _callIsCreate ? CbLobbyCreated : CbLobbyEnter, _now()));
+        _call = 0;
+        if ((_state == "hosting" || _state == "joined") && _lobby != 0) _s.LeaveLobby(_lobby);
+        if (_state == "hosting" || _state == "creating") { _s.SetPresence("coop_re8_lobby", ""); _s.SetPresence("coop_re8_to", ""); }
+        _invited.Clear();
+        _lobby = _owner = _peer = 0;
+        _members = 0;
+        _state = state; _type = "-"; _error = error ?? "-";
+        Changes++;
+    }
+    public void Leave(string error) => End("none", error);
+
+    public void Tick()
+    {
+        double now = _now();
+        for (int i = _orphans.Count - 1; i >= 0; i--)
+        {
+            var o = _orphans[i];
+            if (_s.TryCallResult(o.call, o.cb, o.cb == CbLobbyCreated ? 16 : 24, out bool of, out byte[] od))
+            {
+                _orphans.RemoveAt(i);
+                ulong got = 0;
+                if (!of && od != null && o.cb == CbLobbyCreated && BitConverter.ToInt32(od, 0) == 1) got = BitConverter.ToUInt64(od, 8);
+                if (!of && od != null && o.cb == CbLobbyEnter && BitConverter.ToUInt32(od, 16) == 1) got = BitConverter.ToUInt64(od, 0);
+                if (got != 0 && got != _lobby) _s.LeaveLobby(got);
+            }
+            else if (now - o.at > OrphanFor) _orphans.RemoveAt(i);
+        }
+        if (_call != 0)
+        {
+            bool create = _callIsCreate;
+            if (_s.TryCallResult(_call, create ? CbLobbyCreated : CbLobbyEnter, create ? 16 : 24, out bool failed, out byte[] data))
+            {
+                _call = 0;
+                if (create) Created(failed, data); else Entered(failed, data);
+            }
+            else if (now - _callAt > Timeout || now < _callAt) End("failed", "no answer from Steam");
+        }
+        if (_findCall != 0)
+        {
+            if (_s.TryCallResult(_findCall, CbLobbyMatchList, 4, out bool ff, out byte[] fd))
+            {
+                _findCall = 0;
+                if (ff || fd == null || fd.Length < 4) _find = "failed";
+                else { Found((int)BitConverter.ToUInt32(fd, 0)); _find = "done"; }
+                _findTime = UnixNow();
+                FindChanges++;
+            }
+            else if (now - _findAt > Timeout || now < _findAt) { _findCall = 0; _find = "failed"; FindChanges++; }
+        }
+        if ((_state == "hosting" || _state == "joined") && (now - _membersAt >= MembersEvery || now < _membersAt))
+        {
+            _membersAt = now;
+            ReadMembers();
+        }
+    }
+
+    void Created(bool failed, byte[] data)
+    {
+        if (failed || data == null || data.Length < 16) { End("failed", "Steam couldn't open it"); return; }
+        int result = BitConverter.ToInt32(data, 0);
+        ulong lobby = BitConverter.ToUInt64(data, 8);
+        if (result != 1 || lobby == 0) { End("failed", "Steam said no (" + result.ToString(Inv) + ")"); return; }
+        _lobby = lobby; _owner = _s.SelfId; _peer = 0;
+        _s.SetLobbyData(lobby, "coop8", "1");
+        _s.SetLobbyData(lobby, "ver", _ver);
+        _s.SetLobbyData(lobby, "host", Clean(_s.SelfName));
+        _s.SetLobbyData(lobby, "hostid", _s.SelfId.ToString(Inv));
+        _s.SetLobbyData(lobby, "type", _type);
+        _s.SetLobbyData(lobby, "chapter", _chapter);
+        _s.SetLobbyData(lobby, "mode", _mode);
+        _state = "hosting";
+        _s.SetPresence("coop_re8_to", "");
+        _membersAt = _now();
+        ReadMembers();
+        Presence();
+        Changes++;
+    }
+
+    void Entered(bool failed, byte[] data)
+    {
+        if (failed || data == null || data.Length < 20) { End("failed", "couldn't join"); return; }
+        ulong lobby = BitConverter.ToUInt64(data, 0);
+        uint resp = BitConverter.ToUInt32(data, 16);
+        if (resp != 1)
+        {
+            End("failed", resp == 2 ? "the session is gone" : resp == 3 ? "not allowed (invite only?)" : resp == 4 ? "the session is full"
+                : "couldn't join (" + resp.ToString(Inv) + ")");
+            return;
+        }
+        if (lobby != 0) _lobby = lobby;
+        if (_s.GetLobbyData(_lobby, "coop8") != "1" || _s.GetLobbyData(_lobby, "ver") != _ver)
+        {
+            _s.LeaveLobby(_lobby);
+            _lobby = 0;
+            End("failed", "another version of the mod");
+            return;
+        }
+        _owner = _s.GetLobbyOwner(_lobby);
+        var t = _s.GetLobbyData(_lobby, "type");
+        _type = Array.IndexOf(TypeNames, t) >= 0 ? t : "-";
+        _state = "joined";
+        _membersAt = _now();
+        ReadMembers();
+        Changes++;
+    }
+
+    void ReadMembers()
+    {
+        int n = _s.GetNumLobbyMembers(_lobby);
+        var list = new List<ulong>();
+        for (int i = 0; i < n; i++) { ulong m = _s.GetLobbyMemberByIndex(_lobby, i); if (m != 0) list.Add(m); }
+        if (_state == "joined" && n > 0)
+        {
+            ulong owner = _s.GetLobbyOwner(_lobby);
+            // the host left (Steam hands the lobby to the one left, us) or quit
+            if (owner == _s.SelfId || !list.Contains(_owner)) { End("none", "the host left"); return; }
+        }
+        ulong peer = 0;
+        foreach (var m in list) if (m != _s.SelfId) { peer = m; break; }
+        if (n == _members && peer == _peer) return;
+        _members = n; _peer = peer;
+        if (_state == "hosting") Presence();
+        Changes++;
+    }
+
+    void Found(int count)
+    {
+        _findRaw = count;
+        _found.Clear();
+        string self = _s.SelfId.ToString(Inv);
+        for (int i = 0; i < count; i++)
+        {
+            ulong l = _s.GetLobbyByIndex(i);
+            if (l == 0 || l == _lobby) continue;
+            if (_s.GetLobbyData(l, "coop8") != "1" || _s.GetLobbyData(l, "ver") != _ver) continue;
+            string host = _s.GetLobbyData(l, "hostid");
+            if (host == self) continue;                               // our own (two copies on one Steam account)
+            _found.Add((l, $"{l.ToString(Inv)}\tpublic\t{Clean(host)}\t{Math.Max(1, _s.GetNumLobbyMembers(l))}/2\t" +
+                $"{Clean(_s.GetLobbyData(l, "mode"))}\t{Clean(_s.GetLobbyData(l, "chapter"))}\t{Clean(_s.GetLobbyData(l, "host"))}\n"));
+        }
+    }
+
+    // "<lobby> <type> <members> <mode> <chapter...>" (a friend's coop_re8_lobby presence)
+    static bool TryParsePresence(string s, out ulong lobby, out string type, out string members, out string mode, out string chapter)
+    {
+        lobby = 0; type = "-"; members = "1"; mode = "-"; chapter = "-";
+        var p = (s ?? "").Split(new[] { ' ' }, 5, StringSplitOptions.RemoveEmptyEntries);
+        if (p.Length < 2 || !ulong.TryParse(p[0], NumberStyles.None, Inv, out lobby) || !IsLobbyId(lobby)) return false;
+        if (Array.IndexOf(TypeNames, p[1]) < 0) return false;
+        type = p[1];
+        if (p.Length > 2 && int.TryParse(p[2], NumberStyles.None, Inv, out int m)) members = Math.Max(1, Math.Min(2, m)).ToString(Inv);
+        if (p.Length > 3) mode = Clean(p[3]);
+        if (p.Length > 4) chapter = Clean(p[4]);
+        return true;
+    }
+
+    public string StateText()
+    {
+        string ownerName = _owner == 0 ? "-" : _owner == _s.SelfId ? _s.SelfName : _s.PersonaName(_owner);
+        ulong peer = LinkPeer;
+        return $"state={_state}\ntype={_type}\nlobby={(_lobby == 0 ? "-" : _lobby.ToString(Inv))}\n" +
+               $"owner={(_owner == 0 ? "-" : _owner.ToString(Inv))}\nownerName={Clean(ownerName)}\n" +
+               $"peer={(peer == 0 ? "-" : peer.ToString(Inv))}\nmembers={_members.ToString(Inv)}\nerror={Clean(_error)}\n";
+    }
+
+    // Friends' sessions first (from their presence; Invite only ones only through "Invites"), then public ones.
+    public string SessionsText()
+    {
+        var sb = new StringBuilder();
+        sb.Append($"find={_find} {_findTime.ToString(Inv)} raw={_findRaw.ToString(Inv)}\n");
+        if (_find == "none" || _find == "failed") return sb.ToString();
+        var listed = new HashSet<ulong>();
+        foreach (var f in _s.Friends())
+        {
+            if (f.Version != _ver || !TryParsePresence(f.Lobby, out ulong l, out string type, out string members, out string mode, out string chapter)) continue;
+            if (type == "invite" || l == _lobby || !listed.Add(l)) continue;
+            sb.Append($"{l.ToString(Inv)}\tfriend\t{f.Id.ToString(Inv)}\t{members}/2\t{mode}\t{chapter}\t{Clean(f.Name)}\n");
+        }
+        foreach (var row in _found) if (listed.Add(row.lobby)) sb.Append(row.row);
+        return sb.ToString();
+    }
+
+    public string InvitesText()
+    {
+        var sb = new StringBuilder();
+        foreach (var f in _s.Friends())
+        {
+            if (!f.InvitesMe || f.Version != _ver) continue;
+            // (no "out _" discards: REFramework's game types include a namespace "_", CS0118 in game)
+            if (!TryParsePresence(f.Lobby, out ulong l, out string type, out string members, out string mode, out string chapter) || l == _lobby) continue;
+            sb.Append($"{l.ToString(Inv)}\t{f.Id.ToString(Inv)}\t{mode}\t{chapter}\t{Clean(f.Name)}\n");
+        }
+        return sb.ToString();
     }
 }
