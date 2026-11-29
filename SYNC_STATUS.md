@@ -180,8 +180,9 @@ Facts for the in-game "Co-op" line (docs/superpowers/plans/2026-11-29-coop-in-ga
 ## Sessions and the Co-op line (v0.4, 2026-11-29)
 
 * **Co-op line** in the game's main menu (coop8_gamemenu.lua): shown in the game's own list; the real mouse and keys
-  on a bot window: Co-op opens the page, a click or Enter runs a line, Esc / Backspace / pad B go back
-  (t_gamemenu_input.py 5/5); the game's own entries stay in place (t_gamemenu_stress, 250 cycles).
+  on a bot window: Co-op opens the page, a click or Enter runs a line, Esc goes back (t_gamemenu_input.py 5/5;
+  Backspace and the pad's B are read the same way, not tried with keys); the game's own entries stay in place
+  (t_gamemenu_stress, 250 cycles).
 * **Sessions** (CoopNet.cs CoopSession, coop8_lobby.lua): Steam lobbies for two, Public / Friends only / Invite only.
   On the real Steam with one account (bot A): hosting Invite only and Public, the session data, leaving, Steam's
   public list returning our own lobby through the mod's filters (and not listing it), a bad join failing

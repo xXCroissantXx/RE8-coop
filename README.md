@@ -31,7 +31,8 @@ menu (mouse, keyboard or controller). There you can:
 - **Invite a friend**, **Leave session**, **Join a friend** (as before, without a session).
 
 No SteamID is needed for sessions. A Public session shows your Steam name and chapter to anyone with the mod; Leave
-session ends it.
+session ends it. While you host (or are in) a session, only the two of you in it are linked: a friend you entered in
+the installer joins through the session too (Invite a friend).
 
 In play, press **F9** for the co-op menu (on a controller or Steam Deck: press **both sticks in**, L3 + R3): go to your
 friend, show or hide their body, co-op messages, supplies, and **Session** (the same session lines). In the menu:
