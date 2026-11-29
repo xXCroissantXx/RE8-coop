@@ -21,7 +21,12 @@ Enter selects, B or Backspace closes.
 
 **Drop in, drop out:** either of you can start, quit and come back at any time. The one who comes in later joins
 the other: their game goes to your chapter, takes your story, doors, enemies and key items, and puts them next to
-you. Nothing from the joiner's save moves your game. To join without typing a SteamID: **F9 > Join a friend** lists
+you. Nothing from the joiner's save moves your game.
+
+**Host and guest:** whoever was playing first is the **host**; the one who joins is the **guest** (if you both start
+together, the game picks one). The guest follows the host's objectives: the goal on the guest's screen is always
+the host's. Story steps, doors, enemies and items are still shared both ways, so either of you can open the way.
+If the host leaves, the guest carries on alone, and whoever comes next joins them. F9 shows who leads. To join without typing a SteamID: **F9 > Join a friend** lists
 your Steam friends who are playing with the mod. **F9 > Leave co-op** stops sharing; your game keeps going.
 
 Works on **Windows** and on **Linux / SteamOS (Steam Deck)** through Proton. A Windows player and a Linux player

@@ -32,6 +32,7 @@ local STORY_LIMIT = 600       -- s to catch up with the story in the host's chap
 local ASK_ROUNDS = 3          -- times to ask for everything again while still behind
 local NEAR = 12               -- m: nearer than this to the host, no move at the end
 local ASK_AGAIN, ASK_LIMIT = 10, 60   -- s: ask the host for its state again / give up
+local LEAVE_AFTER = 30        -- s without the friend: they left, the roles end
 
 local J = coop8_join_state or { alone = 0, together = 0, role = nil, phase = nil }
 coop8_join_state = J
@@ -42,17 +43,23 @@ function coop8_join_alone() return J.alone end
 function coop8_join_role() return J.role end
 
 -- What a joiner may send: only the join talk (and the enemy tie-break number, which carries no state).
-local ALLOW = { "^hello", "^join", "^erank " }
+local ALLOW = { "^hello", "^join", "^erank ", "^goalsask$" }
 function coop8_join_allows(text)
     if coop8_join_gen ~= GEN or J.role ~= "joiner" then return true end
     for _, p in ipairs(ALLOW) do if tostring(text):find(p) then return true end end
     return false
 end
 
+-- The join is over; the joiner stays the GUEST for the rest of the session (2026-11-28, owner: "the joined guest
+-- follows the current host's objectives"): coop8_goals.lua shows the host's goals in the guest's game, and enemy
+-- ties go to the host (coop8_enemies.lua). Everything else is shared both ways.
 local function finish(why)
-    if J.role == "joiner" and coop8_send_event then coop8_send_event("joindone") end
-    J.role, J.phase = nil, nil
-    log("join over: " .. why)
+    if J.role == "joiner" then
+        if coop8_send_event then coop8_send_event("joindone") end
+        J.role = "guest"
+    end
+    J.phase = nil
+    log("join over: " .. why .. " (now " .. tostring(J.role) .. ")")
 end
 
 -- The friend's hello: who is host?
@@ -69,9 +76,20 @@ function coop8_join_on_hello(friend_alone)
         J.role, J.phase, J.t = "host", nil, now
         say("Your friend is joining you", string.format("we played alone %.0f s, the friend %.0f s", mine, friend_alone))
     else
-        if J.role then log("tie (" .. string.format("%.0f / %.0f s", mine, friend_alone) .. "): no host, sharing both ways") end
-        J.role, J.phase = nil, nil
+        -- a tie: the roles we already have stay (a link that dropped for a moment); with none yet, the enemy
+        -- tie-break numbers pick the host (see pick_by_rank)
+        log("tie (" .. string.format("%.0f / %.0f s", mine, friend_alone) .. "): " .. (J.role and ("staying " .. J.role) or "host picked by draw"))
     end
+end
+-- Both started together (or an older version): the numbers both games drew for enemy ties (coop8_enemies.lua,
+-- "erank") pick the host, the same way on both sides.
+local function pick_by_rank()
+    local fr = coop8_enemies and coop8_enemies.friend_rank
+    if not fr or not coop8_enemy_rank or fr == coop8_enemy_rank then return end
+    J.role = coop8_enemy_rank < fr and "host" or "guest"
+    log("host picked by draw: this game is the " .. J.role)
+    if J.role == "guest" and coop8_send_event then coop8_send_event("goalsask") end
+    say(J.role == "host" and "You're the host: your friend follows your objectives" or "Your friend is the host: you follow their objectives")
 end
 
 coop8_event_handlers = coop8_event_handlers or {}
@@ -91,8 +109,8 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
         return
     end
     if text == "joindone" then
-        if J.role == "host" then J.role = nil end
-        say("Your friend has joined you")
+        J.role = "host"
+        say("Your friend has joined you and follows your objectives")
     end
 end
 
@@ -180,11 +198,17 @@ re.on_frame(function()
         local here = coop8_friend_pos and coop8_friend_pos(now) ~= nil
         local playing = coop8_in_play and coop8_in_play()
         if here then
+            J.gone_t = nil
             J.together = J.together + dt
             if J.together > TOGETHER_RESET then J.alone = 0 end
+            if not J.role and J.together > 5 then pick_by_rank() end
         else
-            if J.together > 0 and J.role then
+            -- the roles last through a short drop; after LEAVE_AFTER s the friend has left: whoever comes next
+            -- is a guest of whoever is here
+            J.gone_t = J.gone_t or now
+            if J.role and now - J.gone_t > LEAVE_AFTER then
                 log("the friend left (" .. tostring(J.role) .. ", " .. tostring(J.phase) .. ")")
+                if J.role == "guest" or J.role == "joiner" then say("The host left: you're on your own") end
                 J.role, J.phase = nil, nil
             end
             J.together = 0

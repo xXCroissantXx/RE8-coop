@@ -53,6 +53,9 @@ if not coop8_enemy_rank then
 end
 E.friend_rank = nil
 local function is_host()
+    -- the session's host (coop8_join.lua) leads ties too, so one game leads both the objectives and the enemies
+    local role = coop8_join_role and coop8_join_role()
+    if role == "host" then return true elseif role == "guest" or role == "joiner" then return false end
     if not E.friend_rank then return true end
     if E.friend_rank == coop8_enemy_rank then return false end     -- (equal: both wait for a redraw; never both host)
     return coop8_enemy_rank < E.friend_rank

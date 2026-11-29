@@ -90,6 +90,15 @@ local function apply(want, remove)
     return done
 end
 
+-- Host and guest (2026-11-28, owner: "the joined guest follows the current host's objectives"). coop8_join.lua says
+-- which this game is. The HOST's goals are the session's: the guest shows them, never sends its own, and when its
+-- own story changes them anyway (it walks into a trigger first) they are put back to the host's set within
+-- FOLLOW_EVERY s. The host ignores the guest's goals. No roles (alone, or the first seconds together): both ways.
+local FOLLOW_EVERY = 5
+local function role() return coop8_join_role and coop8_join_role() or nil end
+local function following() local r = role() return r == "guest" or r == "joiner" end
+coop8_goals_following = following
+
 local last_poll = -100
 re.on_frame(function()
     if coop8_goals_gen ~= GEN then return end
@@ -103,10 +112,24 @@ re.on_frame(function()
             if apply(G.want.set, first) or now - G.want.t > PENDING_FOR then G.want = nil end
         end
         local text = as_text((shown()))
+        -- a guest without the host's set yet asks for it (every 10 s until it comes)
+        if following() and not G.host_set and now - (G.ask_t or -100) > 10 and coop8_friend_pos and coop8_friend_pos(now) then
+            G.ask_t = now
+            pcall(coop8_send_event, "goalsask")
+            log("asked the host for its goals")
+        end
+        -- the guest's goals drifted from the host's: back to the host's (taking away the guest's own)
+        if following() and G.host_set and not G.want and text ~= as_text(G.host_set)
+            and not (G.applied_t and now - G.applied_t < APPLY_GUARD) and now - (G.follow_t or -100) > FOLLOW_EVERY then
+            G.follow_t = now
+            G.want = { set = G.host_set, t = now }
+            log("goals here (" .. text .. ") differ from the host's (" .. as_text(G.host_set) .. "): following the host")
+        end
         if text ~= G.last then
             local first = G.last == nil
             G.last = text
             local ours = not (G.applied_t and now - G.applied_t < APPLY_GUARD)
+            if following() then ours = false end         -- a guest never sends its goals
             if not first and ours and coop8_send_event then
                 G.seq = G.seq + 1
                 coop8_send_event("goals " .. G.seq .. " " .. text) G.sent = G.sent + 1
@@ -119,6 +142,7 @@ end)
 coop8_resync_providers = coop8_resync_providers or {}
 coop8_resync_providers[#coop8_resync_providers + 1] = function()
     if coop8_goals_gen ~= GEN then return nil end
+    if following() then return nil end                   -- a guest's goals are the host's
     G.seq = G.seq + 1
     return { "goals " .. G.seq .. " " .. as_text((shown())) }
 end
@@ -126,13 +150,23 @@ end
 coop8_event_handlers = coop8_event_handlers or {}
 coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
     if coop8_goals_gen ~= GEN then return end
+    if text == "goalsask" then                           -- a new guest wants the host's goals now
+        if not following() and coop8_send_event then
+            G.seq = G.seq + 1
+            coop8_send_event("goals " .. G.seq .. " " .. as_text((shown())))
+            log("the guest asked for our goals: sent")
+        end
+        return
+    end
     local seq, list = text:match("^goals (%d+) (%S+)$")
     if not list then return end
     seq = tonumber(seq)
+    if role() == "host" then log("the guest's goals (" .. list .. ") not taken: the host leads") return end
     if seq <= G.friend_seq then log("old goals message " .. seq .. " ignored") return end
     G.friend_seq = seq
     local set = {}
     if list ~= "-" then for k in list:gmatch("[^,]+") do set[k] = true end end
+    G.host_set = set                                     -- the friend's (host's, when we follow) latest set
     G.want = { set = set, t = os.clock() }
 end
 

@@ -88,3 +88,5 @@ owner), jogs when far, teleports when 30 m behind, on another floor or stuck 4 s
 | Joiner ends next to the host | Bot-tested (2 m). |
 | F9 > Join a friend / Leave co-op | Built; needs two Steam accounts to test. |
 | Key items from the friend | Now queued until in play (a key item added while loading crashed a copy). |
+| Guest follows the host's objectives | Bot-tested both ways: the guest's own goal change is undone in ~10 s and never reaches the host; the host's new goal shows on the guest in ~5 s. |
+| Host / guest for the whole session | Built: roles last through drops under 30 s; enemy ties follow the host. |
