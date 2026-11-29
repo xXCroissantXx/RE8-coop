@@ -427,6 +427,9 @@ end
 -- the clips can't tell; this flag can. The component is looked up again when the player object changes.
 local crouch_c = { addr = nil, ht = nil }
 function coop8_ghost_crouching(player)
+    -- only in play: while a save loads the component isn't ready and asking threw a NullReferenceException 30 times
+    -- a second into the log (bot A, 2026-11-29)
+    if coop8_in_play and not coop8_in_play() then return false end
     local a = player and safe(player.get_address, player)
     if not a then return false end
     if crouch_c.addr ~= a then

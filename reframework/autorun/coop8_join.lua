@@ -38,6 +38,7 @@ local J = coop8_join_state or { alone = 0, together = 0, role = nil, phase = nil
 coop8_join_state = J
 J.msg, J.msg_t = J.msg, J.msg_t or -100
 local function say(text, why) J.msg, J.msg_t = text, os.clock() log(text .. (why and (" (" .. why .. ")") or "")) end
+function coop8_join_say(text) if coop8_join_gen == GEN then say(text) end end     -- for the other scripts' messages
 
 function coop8_join_alone() return J.alone end
 function coop8_join_role() return J.role end
@@ -103,6 +104,11 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
         if J.role == "joiner" and J.phase == "wait_chapter" then J.phase_check = true end
         return
     end
+    local behind = text:match("^joinbehind (%S+)$")
+    if behind then
+        say("Your friend's game is in an earlier chapter (" .. behind .. "). They need a save from your chapter, or to play on to it, to join.")
+        return
+    end
     local ahead = text:match("^joinahead (%S+)$")
     if ahead then
         say("Your friend's game is in a later chapter (" .. ahead .. "). They need a save from your chapter to join.")
@@ -135,13 +141,23 @@ local function joiner_step(now)
             if coop8_send_event then coop8_send_event("joinsync") end
             log("in the friend's chapter (" .. mine .. "): asked for everything again")
         elseif coop8_chapter_rank(J.host_chapter) > coop8_chapter_rank(mine) then
-            J.phase, J.t = "chapter", now
-            say("Going to your friend's chapter (" .. J.host_chapter .. ")...")
-            if coop8_story_follow_chapter then coop8_story_follow_chapter(J.host_chapter) end
+            -- (2026-11-29) no jump into the host's later chapter: the scripted chapter change loads the story but
+            -- not the map (bot B: a grey world next to the host). Like a joiner who is ahead: a save from there.
+            J.phase = "behind"
+            say("Your friend is in a later chapter (" .. J.host_chapter .. "). Load a save from there, or play on to it, to play together.")
+            if coop8_send_event then coop8_send_event("joinbehind " .. mine) end
         else
             J.phase = "ahead"
             say("Your friend is in an earlier chapter (" .. J.host_chapter .. "). Load a save from there to play together.")
             if coop8_send_event then coop8_send_event("joinahead " .. mine) end
+        end
+    elseif J.phase == "behind" then
+        -- played on into the host's chapter by itself (with its map): now the usual catch-up
+        local mine = coop8_current_chapter and coop8_current_chapter()
+        if mine and mine == J.host_chapter and coop8_settled and coop8_settled(now) then
+            J.phase, J.t, J.quiet_t = "story", now, nil
+            if coop8_send_event then coop8_send_event("joinsync") end
+            log("reached the friend's chapter by playing on (" .. mine .. "): asked for everything again")
         end
     elseif J.phase == "chapter" then
         local mine = coop8_current_chapter and coop8_current_chapter()

@@ -271,12 +271,22 @@ local pending_chapter = nil
 -- its own chapter change before following. A game really behind follows as before. Pure, for the tests.
 local own_step_t = nil
 local OWN_EDGE, OWN_WAIT = 30, 60
+local CHAPTER_JUMPS = false          -- scripted chapter changes (they leave the map unloaded: see the pending block)
+local told_chapters = {}
 function coop8_story_follow_decision(own_age, pending_age)
     if own_age ~= nil and own_age < OWN_EDGE and pending_age < OWN_WAIT then return "wait" end
     return "follow"
 end
 -- Chapter order: "Chapter<major>[_<minor>]" -> a number (Chapter1 = 100, Chapter2_1 = 201, Chapter2_2 = 202...).
 -- Unknown names rank 0.
+-- Following the friend into a chapter: forward only (2026-11-29, bot A: a game in Chapter2_2 followed its friend
+-- back to Chapter2_1 0.5 s after loading and crashed, c0000005; the old check compared only the main number). The
+-- only backward moves are the hub Chapter2_6 into its side chapters 2_3 / 2_4 / 2_5, entered from it in play. Pure.
+local HUB_SIDES = { Chapter2_6 = { Chapter2_3 = true, Chapter2_4 = true, Chapter2_5 = true } }
+function coop8_story_chapter_follow_allowed(cur, to)
+    if coop8_chapter_rank(to) > coop8_chapter_rank(cur) then return true end
+    return HUB_SIDES[tostring(cur)] ~= nil and HUB_SIDES[tostring(cur)][tostring(to)] == true
+end
 function coop8_chapter_rank(name)
     local a, b = tostring(name):match("^Chapter(%d+)_?(%d*)$")
     if not a then return 0 end
@@ -591,9 +601,23 @@ re.on_frame(function()
             pc.skip_t = os.clock()
             skip_here("the friend changed chapter")
         end
-        if pc.to == coop8_entered_chapter then           -- our own chapter change came (the map with it)
+        if coop8_current_chapter and coop8_current_chapter() == pc.to then      -- our own chapter change came (the map with it)
             pending_chapter = nil
             log("reached " .. pc.to .. " ourselves")
+            return
+        end
+        -- (2026-11-29) No scripted chapter changes: requestChangeChapter_InGame loads the new chapter's story but not
+        -- its map (bot B next to the friend: a grey world with one torch; the owner's vineyard in the playtest). The
+        -- player is told once and plays on; the story sharing keeps running (nothing pending blocks it) and our game
+        -- gets there itself, map and all.
+        if not CHAPTER_JUMPS then
+            pending_chapter = nil
+            if not told_chapters[pc.to] then
+                told_chapters[pc.to] = true
+                local msg = "Your friend went on to " .. pc.to .. ": play on to catch up"
+                log(msg)
+                if coop8_join_say then pcall(coop8_join_say, msg) end
+            end
             return
         end
         local decision = coop8_story_follow_decision(own_step_t and (os.clock() - own_step_t) or nil, os.clock() - pc.t)
@@ -603,7 +627,7 @@ re.on_frame(function()
         end
         if decision == "follow" and cfc and not coop8_event_running(os.clock())
             and not safe(cfc.call, cfc, "get_isRunningInGameChapterJump")
-            and in_play() and chapter_settled(os.clock()) then
+            and in_play() and chapter_settled(os.clock()) and coop8_settled(os.clock()) then
             pending_chapter = nil
             applying_chapter = pc.to
             -- "from" must be the chapter that is really loaded here. SceneTransitionManager.get_CurrentChapter is
@@ -625,7 +649,7 @@ re.on_frame(function()
             -- to Chapter1 mid-load, and it crashed (c0000005). A game never goes back to an earlier chapter here.
             -- (Only the main number counts: Chapter2_6 is a hub the side chapters 2_3, 2_4... are entered from and
             -- come back to, so 2_6 -> 2_3 is forward in play; 2_1 -> 1 was the crash.)
-            if math.floor(coop8_chapter_rank(pc.to) / 100) < math.floor(coop8_chapter_rank(cur) / 100) then
+            if not coop8_story_chapter_follow_allowed(cur, pc.to) then
                 applying_chapter = nil
                 log("not following the friend back to " .. pc.to .. " (we are in " .. tostring(cur) .. ")")
                 return
