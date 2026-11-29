@@ -12,7 +12,7 @@ Last update: 2026-11-28 11:45 (overnight: key items in the inventory shared; vil
 | Friend's body (walk / jog / crouch, position, facing) | `coop8_ghost.lua`, samples ~30/s, 0.15 s behind | owner-tested (earlier) |
 | Friend's body hidden in cutscenes | ghost hides while any scene runs | bot-tested |
 | Story steps (all flows of a chapter) | `coop8_story.lua`: `flow <name> <node>`, follower walks node by node | bot-tested, owner + bot 2026-11-27 |
-| Chapter changes | `chapter <from> <to>`; a game left behind follows by itself from the flow names | bot-tested |
+| Chapter changes | `chapter <from> <to>`. Since 2026-11-29 no game jumps chapters by script (the scripted change loads the story but not the map: playtest, a grey world); a game behind is told to play on, and follows the friend's story once it gets there itself | bot-tested 2026-11-29 (`t_no_chapter_jump`, `t_chapter_back`, `t_chapter_wait`) |
 | Cutscene skip | `skip`: one player skips, the friend's same scene skips | bot-tested |
 | Doors (open / ajar / shut, angle) | `coop8_world.lua`: `door ...` | bot-tested, owner + bot (two doors) |
 | Story props ("gimmicks": curtain, traps, roller, notes...) | `coop8_gimmicks.lua`: `fsm <prop> <state>` | bot-tested |
@@ -29,15 +29,19 @@ Last update: 2026-11-28 11:45 (overnight: key items in the inventory shared; vil
 | Friend's gun sounds (shots, reload, mechanics) at their position | `wsnd <gun> <trigger>` played on this game's copy of that gun's sound container | owner's game: sounds played |
 | Friend's muzzle flash and smoke | `wshot`, the gun copy's own effect manager | owner's game, screenshot |
 | Friend's arms: gun held / aiming | `wpose <clip> <bank type>`, upper-body layer on the friend's body | owner's game, screenshot |
-| Friend's body: aim up/down (spine bend), knife swings, attacks on the legs too | `wpose` / `wlegs` clips with bank type, pitch in the body sample | owner's game, screenshots (aim up, knife, full-body slash) |
+| Friend's body: aim up/down (spine bend), knife swings, attacks on the legs too | `wpose` / `wlegs` clips with bank type, pitch in the body sample. Since 2026-11-29 the spine bends only while aiming, about the body's own side axis (it tipped sideways before); a first-person stab goes out as the third-person stab (AimAttackC 2152), left / right slashes as 2150 / 2151 | owner's game, screenshots; `t_bend.py`, `t_fp_guard`; owner checked the stab and the lean on the bots 2026-11-29 |
+| Friend's head looks where they look; friend blinks | Look yaw and pitch from the friend's body in the sample (`lookYaw` was always 0 before); not aiming, only Neck_1 / Head turn (like the game's third person). Eyelids blink between the places read on third-person Ethan's face, every 2-5 s | `t_headlook.py`, `t_blink` (both ways) |
+| Friend's body's mesh parts (hood, jacket, hand) | `gparts <mesh>:<off parts> ...` from a third-person game; a first-person game used to show every part (the hood through the jacket) | `t_ghost_parts`, screenshots before / after |
 | Friend's gun when this game doesn't own that gun | `wres`: model, skeleton, effects and sound container built from the friend's resource paths | bot test (forced paths) |
 | Interactions seen on the friend's body: doors (reach gesture), pickups, drawers, ladders (full pose incl. fingers) | interactables: `InteractNormal`, `InteractDrawer`, `InteractHold`, `InteractRelease`, `InteractItemGet`, `InteractFile`, `InteractInsight` (snapshot counts `InteractedStartNum/EndNum`) |
 | On-screen goal (objective) | `coop8_goals.lua`, event `goals <seq> <keys>` when the set shown changes; the other game takes away goals the friend doesn't have (`ObjectiveManager.unregisterObjective`) and adds the friend's through their `app.Objective.addObjective()`. Old messages ignored by seq | bot test 2026-11-27: added and removed in one game, mirrored in the other, no bounce |
 | Items lying in the world (`app.Spawn.ItemSpawnInfo` in `*_ItemSet_*` folders) | `coop8_items.lua`, event `ipick <placement> <item> <count>`; re-sync sends every completed placement. Key items (anything outside the ResourceItem folders) go to both inventories, unless already owned (InventoryManager histories). Supplies: F9 "Supplies" = One shared world (default: picked up once, gone for both) or Each your own | bot test 2026-11-27: bot picked a herb, gone in the owner's game; bot's key item added to the owner's inventory |
 | Key items handed over by the story or used up on a lock / puzzle | `coop8_items.lua`: the KeyItem part of the inventory compared every 1 s in play; `ikey + <id> <n>` (friend adds it unless held or ever held), `ikey - <id>` (friend's copy taken out); re-sync sends every key item held | bot-tested 2026-11-27 night: use-up, gain and re-sync each mirrored in the other copy, no bounce |
-| Following the friend between chapters | forward only; never into the chapter a game is in; only in play; 45 s between changes | bot-tested 2026-11-27 (Chapter1 -> 2_7 in one jump) |
-| Cutscenes the friend starts | `coop8_story.lua` replays the friend's scene here: never one this game has played, only within 40 m and 10 s of the friend starting it, skipped after 120 s if still running | bot walks 2026-11-27: shared scenes played once in each game, none twice |
-| Breakable crates | `coop8_gimmicks.lua`, event `crate <name@x,y,z>` when a crate's tree goes to "Broken"; the other game sets its crate's tree to "Broken" (now, or once that crate is placed); re-sync sends every broken crate. The contents are an item placement, shared by `coop8_items.lua` (no double supplies) | bot-tested 2026-11-27: bot's knife break broke the owner's crate 36 ms later; a crate broken before was caught up by re-sync |
+| Following the friend between chapters | by playing on only (see Chapter changes); forward only | bot-tested 2026-11-29 |
+| Cutscenes the friend starts | `coop8_story.lua` replays the friend's scene here: never one this game has played; since 2026-11-29 always (no distance limit), the player pulled to the friend and this game's story caught up first, never into another chapter's scene; skipped after 120 s if still running | `t_scene_rule` (the decision; not walked through again) |
+| Breakable crates | `coop8_gimmicks.lua`, event `crate <name@x,y,z>` when the LIVE crate's tree goes to "Broken" (crates are pool objects: a stale copy can stand on the same spot); the other game breaks its live crate the knife's way (`PhysicsRigidbody.startBreak`: pieces, drop, spot finished), now or once it is live; re-sync sends every crate broken this session. The drop is an item placement, shared by `coop8_items.lua` | bot-tested 2026-11-29 (`t_crate_live`: send, receive, what's drawn; spot stays finished after leaving and coming back) |
+| Key items placed in puzzles (the village gate's crests) | `useslot <gate@x,y,z/slot>`: an item-use slot (`app.ItemUseCheckParam` under a set model) reached Success, the other game runs RemoveItem -> Success; `prog <gate@x,y,z/picture> <n>`: the crest picture's progress. With every slot placed the gate opens by its own flow (colliders switched). Forward only; re-sync | `t_useslot`, `t_pe_noback`, walk test through the gate; owner walked both bots through 2026-11-29 |
+| Catching up after one game loads a save | that game says hello once settled, the friend answers with its whole state (forward only) | bot B reloaded an older save: the gate the friend had opened opened again by itself |
 | Boss fight: Moreau (Chapter2_4) | same as enemies: `ehp` health, `ekill` death, AI run by one game (host on ties) | bot-tested 2026-11-28: damage from either game matched in both (22400, 19400), a kill in one killed it in both, same story steps and death scene in both |
 | What the friend carries (the baby at the start of the game) | `coop8_carry.lua`: `wcarry ...` with the carried object's meshes, joint, bank and clip; built on the friend's body (face animated with the body's bank); poses re-sent on re-sync | bot-tested 2026-11-28, screenshots of both games |
 | Going down (revive) | `coop8_revive.lua`: the downed player falls (clip 800) and sits on the ground (clip 305 held on frame 3, like Molded Together's sitting pose in RE7), in their own game and on their body in the friend's game; standing again on `up` | bot-tested 2026-11-28 with screenshots (friend's view and own view) |
@@ -54,6 +58,8 @@ Last update: 2026-11-28 11:45 (overnight: key items in the inventory shared; vil
 | Saving / loading in co-op | saving is blocked in test copies; real saves not planned yet |
 | Climbing DOWN a ladder (bot only) | `Ladder.DownStartEvent(player)` gets the bot on from the top (real climb-on motion); the input that moves it down isn't found (walk + force always climbs up; stick values don't change it; answering the stick-direction vec2 crashed the copy). A real friend's climb down shows on their body through the pose stream |
 | Handcuffed section (castle start) | the bots can't reach it: the scene only forms after the cult house is played for real (its steps are player checks; forcing them leaves the scenes out of order and both games stuck in the truck moment). Needs one real run or a castle save |
+| Hanging item cages (`sm83_207`, `PropsSpawnInfo_ItemBoxHangingCage`) | no behaviour tree; not shared (not reported yet) |
+| Third-person-only cutscenes for a first-person player | not possible safely: the third-person world (`DLCRoot_GE/DLC05/.../ChapterTPS`) isn't loaded in a first-person game |
 
 ## Bot (test helper, not part of the mod)
 
@@ -83,7 +89,7 @@ owner), jogs when far, teleports when 30 m behind, on another floor or stuck 4 s
 |---|---|
 | Host / joiner picked automatically | Bot-tested: right on both sides in 3 runs. |
 | Joiner's save never moves the host | Bot-tested: the joiner's story/chapter/door/item events are held while joining. |
-| Joiner follows the host's chapter | Bot-tested: Chapter1 -> Chapter2_1. A joiner ahead of the host gets a message (not tested). |
+| Joiner follows the host's chapter | Since 2026-11-29 by playing on, not by a scripted jump (maps didn't load). A joiner behind or ahead gets a message; one that was ahead and loads a save from the host's chapter goes on with the join (before, it stayed a joiner for good, all it sent held back: bot A, 1.5 h; `t_join_ahead`). A joiner's own body / weapon lines go out during the join (`t_join_allows`). |
 | Joiner catches up the story | Bot-tested from a Chapter 1 save to c02_1_Main 1800: main flow caught up, no crash. Re-run with all fixes: Chapter 1 save -> host's c02_1_Main 1800 in about 2.5 min from load, join over 33 s after reaching the chapter, 2 m from the host, no crash. |
 | Joiner ends next to the host | Bot-tested (2 m). |
 | F9 > Join a friend / Leave co-op | Built; needs two Steam accounts to test. |
@@ -138,11 +144,13 @@ friend's body is built from the third-person Ethan's files.
   - The clip-name mapping, read from B's real handgun and knife lists, gave the expected slot for all 23 clips
     checked.
   - Chapter sharing works across modes: a chapter jump took both games to Chapter2_2.
-- **Not checked by eye yet:** a first-person player walking, aiming and shooting, seen from the other game. The bot
-  copies' save leaves both games in a held story event, where the player can't aim. Also unchecked: the gun's
-  position in the friend's hand when they play in first person (it is sent as an offset from the hand joint, which may
-  differ between the two skeletons), and crouching with a gun in first person (no crouch clip plays then, so the body
-  may stand).
+- **After the playtest (2026-11-29):** first person plays weapon clips on layers 1 and 2 (not 0); they are read there
+  (`t_fp_live`), crouch comes from the game's own flag (`t_crouch_live`), the knife stab / slashes map to third
+  person's (owner checked on the bots), and a third-person game sends its body's mesh parts so a first-person game
+  draws the hood right (`t_ghost_parts`, screenshots). See `dev/playtest_2026-11-29.md`.
+- **Still unchecked:** the gun's position in the friend's hand when they play in first person (sent as an offset from
+  the hand joint, which may differ between the two skeletons), and a crouched first-person knife attack (shows as the
+  standing one).
 - Bot harness: in first person, bot B's walking script opened the pause menu during a story scene (gone with the
   walker off). `rejoin.py` now takes `--fps` / `--tps`, the starter waits for the loading transition to end, and
   `winshot.py` takes screenshots with no extra packages.

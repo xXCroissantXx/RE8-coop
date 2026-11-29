@@ -5,12 +5,14 @@ friend each run your own game; the mod keeps the two games one world.
 
 What is shared:
 
-- **Your friend's Ethan** in your world: walking, crouching, aiming up and down, gun in hand (with its shots,
-  sounds and muzzle flash, even for a gun you don't own), knife swings, opening doors, picking things up, climbing
-  ladders.
+- **Your friend's Ethan** in your world: walking, crouching, looking around (the head, like the game's own third
+  person), blinking, aiming up and down, gun in hand (with its shots, sounds and muzzle flash, even for a gun you
+  don't own), knife slashes and stabs, blocking, opening doors, picking things up, climbing ladders. Each of you
+  plays in first or third person, as you like.
 - **The story**: story steps, chapter changes (both games go to the same chapter), cutscenes (shown to both;
   a skip skips for both), the on-screen goal.
-- **The world**: doors and their locks, drawers, cabinets and story props, breakable crates, enemies (who's out,
+- **The world**: doors and their locks, drawers, cabinets and story props, key items placed in puzzles (the crests
+  in the village gate), breakable crates and barricades, enemies (who's out,
   their health, who's dead), and items lying around. Key items go to both of you. Supplies (ammo, herbs, scrap) are picked up
   once for both by default; the co-op menu switches that to "each your own".
 - **Going down and getting back up** instead of an instant game over.
@@ -20,8 +22,10 @@ go to your friend, show or hide their body, co-op messages, supplies. In the men
 Enter selects, B or Backspace closes.
 
 **Drop in, drop out:** either of you can start, quit and come back at any time. The one who comes in later joins
-the other: their game goes to your chapter, takes your story, doors, enemies and key items, and puts them next to
-you. Nothing from the joiner's save moves your game.
+the other **in the same chapter**: if their save is in an earlier chapter they're asked to play on to yours, if it's
+in a later one to load a save from yours (the join then goes on by itself). In your chapter their game takes your
+story, doors, enemies and key items, and puts them next to you. Nothing from the joiner's save moves your game. If
+either of you loads a save later, the other's world is sent again, so you both stay in the same world.
 
 **Host and guest:** whoever was playing first is the **host**; the one who joins is the **guest** (if you both start
 together, the game picks one). The guest follows the host's objectives: the goal on the guest's screen is always
@@ -33,8 +37,9 @@ Works on **Windows** and on **Linux / SteamOS (Steam Deck)** through Proton. A W
 can play together: the connection goes through Steam either way.
 
 > **This is a test build.** Everything above has been tested with two copies of the game on one PC (a bot as the
-> friend), **not yet by two real players**. Not shared yet: bosses' fights checked by eye, the
-> merchant and upgrades (each your own), saving (each game saves its own).
+> friend), and in one playtest by two real players (2026-11-29, one in first person, one in third), whose fixes are
+> in this build. Not shared yet: bosses' fights checked by eye, the merchant and upgrades (each your own), saving
+> (each game saves its own), hanging item cages. A first-person player doesn't get the third-person-only cutscenes.
 
 ## What you both need
 
