@@ -110,6 +110,7 @@ end
 
 -- Ghost body ------------------------------------------------------------------------------------------------
 local G = { objs = {}, state = "none" }   -- none -> building -> waiting_clip -> ready (shown or hidden)
+G.friend_parts = nil        -- the friend's own body's mesh parts ("gparts"), kept across rebuilds
 
 local function destroy_ghost()
     for _, go in ipairs(G.objs) do pcall(go.call, go, "destroy", go) end
@@ -162,12 +163,69 @@ local function add(go, tn)
     c = c:add_ref(); safe(c.call, c, ".ctor()")
     return c
 end
+-- Mesh parts (playtest 2026-11-29: the friend, in first person, saw the owner's hood poking through the jacket).
+-- Third-person Ethan has some parts of his meshes switched off (bot A in third person, Chapter2_2: UpperBody 3, 4,
+-- 6, 10; LowerBody 4, 5, 6; LHand 0, 2, 3 - the left hand's follow the story). The body was copying them from our own
+-- player, which a first-person game doesn't have, so it showed every part. Now a third-person game sends its body's
+-- parts ("gparts"), and the friend's body takes them; failing that, our own third-person player's; failing that,
+-- those read on bot A. (Changing parts on the shown body didn't black the frame in RE8, bot B 2026-11-29.)
+--   gparts <key>:<off parts>,... ...      key = the mesh's number (1201 = ch01_1201_UpperBody), e.g. "1201:3,4,6,10 1220:"
+local PART_SPAN = 64       -- parts looked at per mesh (getPartsEnableCount says 256, a capacity; Ethan's are below 11)
+local PARTS_FALLBACK = { ["1201"] = { 3, 4, 6, 10 }, ["1202"] = { 4, 5, 6 }, ["1260"] = { 0, 2, 3 } }
+local function mesh_key(path) return path and path:match("/(%d%d%d%d)/ch01_%d+_[^/]+%.mesh$") end
+function coop8_ghost_parts_format(t)
+    local keys = {}
+    for k in pairs(t) do keys[#keys + 1] = k end
+    table.sort(keys)
+    local out = {}
+    for _, k in ipairs(keys) do
+        local l = {}
+        for _, i in ipairs(t[k]) do l[#l + 1] = tostring(i) end
+        out[#out + 1] = k .. ":" .. table.concat(l, ",")
+    end
+    return table.concat(out, " ")
+end
+function coop8_ghost_parts_parse(s)
+    local t = {}
+    for k, l in tostring(s):gmatch("(%d+):([%d,]*)") do
+        local off = {}
+        for i in l:gmatch("%d+") do off[#off + 1] = tonumber(i) end
+        t[k] = off
+    end
+    return t
+end
+-- our player's own third-person body: its parts that are off, per mesh key (nil in first person)
+local function own_parts(player)
+    if not player_is_tps(player) then return nil end
+    local t = {}
+    for path, m in pairs(meshes_of(player)) do
+        local key = mesh_key(path)
+        if key then
+            local off = {}
+            for i = 0, PART_SPAN - 1 do if safe(m.call, m, "getPartsEnable", i) == false then off[#off + 1] = i end end
+            t[key] = off
+        end
+    end
+    return t
+end
+local function apply_off(m, off)
+    local set = {}
+    for _, i in ipairs(off) do set[i] = true end
+    for i = 0, PART_SPAN - 1 do
+        local want = not set[i]
+        if safe(m.call, m, "getPartsEnable", i) ~= want then safe(m.call, m, "setPartsEnable", i, want) end
+    end
+end
 local function sync_parts(player)
     local real = meshes_of(player)
     for _, go in ipairs(G.objs) do
         local m = safe(go.call, go, "getComponent(System.Type)", sdk.typeof("via.render.Mesh"))
-        local src = m and real[mesh_path(m) or ""]
-        if src then
+        local path = m and mesh_path(m)
+        local key = mesh_key(path)
+        local src = path and real[path]
+        if key and G.friend_parts and G.friend_parts[key] then
+            apply_off(m, G.friend_parts[key])
+        elseif src then
             for _, kind in ipairs({ "Parts", "Materials" }) do
                 for i = 0, 255 do
                     local want = safe(src.call, src, "get" .. kind .. "Enable", i)
@@ -175,6 +233,8 @@ local function sync_parts(player)
                     if safe(m.call, m, "get" .. kind .. "Enable", i) ~= want then safe(m.call, m, "set" .. kind .. "Enable", i, want) end
                 end
             end
+        elseif key then
+            apply_off(m, PARTS_FALLBACK[key] or {})
         end
     end
 end
@@ -564,6 +624,34 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
         coop8_send_resync("the friend reached our chapter")
     end
 end
+-- Our body's mesh parts for the friend (see sync_parts): sent by a third-person game when they change (looked at
+-- every 2 s), and in the re-sync; the friend's are put on their body here.
+local parts_t, parts_sent = -100, nil
+local function send_parts(player, now)
+    if now - parts_t < 2 or not coop8_send_event then return end
+    parts_t = now
+    local t = own_parts(player)
+    if not t or next(t) == nil then return end
+    local s = coop8_ghost_parts_format(t)
+    if s == parts_sent then return end
+    if coop8_join_allows and not coop8_join_allows("gparts " .. s) then return end     -- held back now: next look
+    parts_sent = s
+    coop8_send_event("gparts " .. s)
+    log("our body's parts sent: " .. s)
+end
+coop8_resync_providers[#coop8_resync_providers + 1] = function()
+    if coop8_ghost_gen ~= GEN or not parts_sent then return nil end
+    return { "gparts " .. parts_sent }
+end
+coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
+    if coop8_ghost_gen ~= GEN then return end
+    local s = text:match("^gparts ?(.*)$")
+    if not s then return end
+    G.friend_parts = coop8_ghost_parts_parse(s)
+    local player = get_player()
+    if player and #G.objs > 0 then sync_parts(player) end
+    log("friend's body parts: " .. s)
+end
 local function read_rx(now)
     pcall(watch_link, now)
     local text = fs.read("coopnet_rx.txt")
@@ -669,6 +757,7 @@ re.on_frame(function()
         -- thing the mod did: coopnet_rx.txt was read every frame. It is read RX_HZ times a second (the friend sends
         -- SEND_HZ), and not on a frame that has just written coopnet_tx.txt unless a read is overdue.
         local wrote = send_state(player, now)
+        pcall(send_parts, player, now)
         if now - rx_t >= 1 / RX_HZ and (not wrote or now - rx_t >= 2 / RX_HZ) then
             rx_t = now
             read_rx(now)

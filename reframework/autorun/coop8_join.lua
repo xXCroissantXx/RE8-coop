@@ -44,7 +44,7 @@ function coop8_join_alone() return J.alone end
 function coop8_join_role() return J.role end
 
 -- What a joiner may send: only the join talk (and the enemy tie-break number, which carries no state).
-local ALLOW = { "^hello", "^join", "^erank ", "^goalsask$" }
+local ALLOW = { "^hello", "^join", "^erank ", "^goalsask$", "^gparts " }     -- gparts: the joiner's own body's look
 function coop8_join_allows(text)
     if coop8_join_gen ~= GEN or J.role ~= "joiner" then return true end
     for _, p in ipairs(ALLOW) do if tostring(text):find(p) then return true end end
