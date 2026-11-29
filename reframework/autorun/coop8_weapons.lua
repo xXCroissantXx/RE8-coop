@@ -442,14 +442,32 @@ end
 
 -- The friend's gun model on their body ------------------------------------------------------------------------------
 if W.F and W.F.go then pcall(W.F.go.call, W.F.go, "destroy", W.F.go) end     -- the previous load's model
-local F = { go = nil, sig = nil, info = nil }
+-- The friend's weapon models are kept (2026-11-29): each weapon's model is built once, then hidden and shown again
+-- as the friend switches (F.cache, by weapon). Before, every switch destroyed the model (with its effect manager and
+-- sound container) and built a new one; the friend's game crashed (c0000005, a worker thread in via.dti.finalize)
+-- 14 ms after one of those rebuilds while the owner switched knife <-> handgun every few s. Models are only
+-- destroyed when this script reloads; a load that took them away just empties the cache.
+local OLD_F = W.F
+local F = { go = nil, sig = nil, info = nil, cache = {} }
 W.F = F
-local function destroy_gun()
-    if F.go then pcall(F.go.call, F.go, "destroy", F.go) end
-    F.go, F.fx, F.snd, F.motion, F.posed = nil, nil, nil, nil, false
+local function park_gun()          -- hide the model in hand (it stays in the cache)
+    if F.go then pcall(F.go.call, F.go, "set_DrawSelf", false) end
+    F.go, F.fx, F.snd, F.motion, F.posed, F.entry = nil, nil, nil, nil, false, nil
+end
+local function destroy_all(f)      -- script reload only
+    if not f then return end
+    for _, e in pairs(f.cache or {}) do if e.go then pcall(e.go.call, e.go, "destroy", e.go) end end
+    if f.go and not f.cache then pcall(f.go.call, f.go, "destroy", f.go) end
+    f.cache, f.go = {}, nil
 end
 local function build_gun(info)
-    destroy_gun()
+    park_gun()
+    local key = info.name .. " " .. info.path
+    local e = F.cache[key]
+    if e and e.go and safe(e.go.call, e.go, "get_Transform") then
+        F.go, F.fx, F.snd, F.motion, F.posed, F.clip, F.entry = e.go, e.fx, e.snd, e.motion, e.posed, e.clip, e
+        return
+    end
     local me = player()
     local folder = me and safe(me.call, me, "get_Folder")
     if not folder then return end
@@ -570,6 +588,8 @@ local function build_gun(info)
     end
     safe(go.call, go, "set_UpdateSelf", true)
     F.go = go
+    F.entry = { go = go, fx = F.fx, snd = F.snd, motion = F.motion, posed = F.posed, clip = F.clip }
+    F.cache[key] = F.entry
     log("friend's weapon built: " .. info.path .. (bank and (src and " (borrowed from our copy)" or " (from the friend's paths)") or " (no skeleton)")
         .. (F.fx and ", effects" or "") .. (F.snd and ", own sound container" or ""))
 end
@@ -587,7 +607,7 @@ local function pose_gun()
     if pcall(change.call, change, layer, 0, F.clip, 0.0, 0.0, 2, 0) then
         safe(layer.call, layer, "set_Speed", 1.0)
         local endf = tonumber(safe(layer.call, layer, "get_EndFrame") or 0) or 0
-        if endf > 0 then F.posed = true log("friend's weapon posed (clip " .. F.clip .. ")") end
+        if endf > 0 then F.posed = true if F.entry then F.entry.posed = true end log("friend's weapon posed (clip " .. F.clip .. ")") end
     end
 end
 local function qmul(a, b)
@@ -629,7 +649,8 @@ local function move_gun()
     if not tr then
         -- A load (title screen -> save) destroys every object it didn't make: ours too. Calling it each frame then
         -- threw twice per frame (bot B, 2026-11-28 19:06: 3300 "InvalidOperationException ... set_DrawSelf").
-        F.go, F.fx, F.snd, F.motion, F.posed = nil, nil, nil, nil, false
+        F.go, F.fx, F.snd, F.motion, F.posed, F.entry = nil, nil, nil, nil, false, nil
+        F.cache = {}                   -- the load destroyed every model we kept
         F.lost_t = os.clock()
         log("friend's weapon was taken away by a load: built again once in play")
         return
@@ -755,7 +776,7 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
             snd = rsnd ~= "-" and rsnd or nil }
         return
     end
-    if text == "wequip -" then F.sig, F.info = nil, nil destroy_gun() return end
+    if text == "wequip -" then F.sig, F.info = nil, nil park_gun() return end
     local name, path, joint, lx, ly, lz, qx, qy, qz, qw = text:match("^wequip (%S+) (%S+) (%S+) (%S+) (%S+) (%S+) (%S+) (%S+) (%S+) (%S+)$")
     if name then
         local sig = name .. " " .. path
@@ -789,5 +810,5 @@ re.on_frame(function()
     ok, err = pcall(move_gun)
     if not ok then log("gun error: " .. tostring(err)) end
 end)
-destroy_gun()
+destroy_all(OLD_F)                 -- the previous copy's models (a reload)
 log("loaded (generation " .. GEN .. ")")

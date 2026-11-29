@@ -187,7 +187,6 @@ local function my_pos()
 end
 local door_xyz = {}
 local function near_door(id, me)
-    if not me then return false end
     local p = door_xyz[id]
     if p == nil then
         local x, y, z = tostring(id):match("@([-%d%.]+),([-%d%.]+),([-%d%.]+)$")
@@ -195,7 +194,32 @@ local function near_door(id, me)
         door_xyz[id] = p
     end
     if not p then return true end            -- unknown place: as before
+    if not me then return false end
     return (me.x - p[1]) ^ 2 + (me.z - p[3]) ^ 2 <= DOOR_NEAR * DOOR_NEAR and math.abs(me.y - p[2]) <= DOOR_NEAR_Y
+end
+-- Lock-ins (2026-11-29, playtest, the barricade house c02_1_BarnFirstHouse): the friend's game ran a story that
+-- shuts the player in a room (door kept shut and locked for a fight); shared, it locked the door here with the owner
+-- outside, and nobody could get in. Now when our game locks a door with the friend right at it (LOCKIN_FRIEND m)
+-- and our player far from both (LOCKIN_ME m), our player is moved to the friend, as if they had been in the room
+-- together. Pure rule (positions as {x, y, z}; friend nil = not connected):
+local LOCKIN_FRIEND, LOCKIN_ME, LOCKIN_DY = 8.0, 12.0, 3.0
+function coop8_world_lockin_pull(door, friend, me)
+    if not (door and friend and me) then return false end
+    local function d2(a, b) return (a[1] - b[1]) ^ 2 + (a[3] - b[3]) ^ 2 end
+    if d2(door, friend) > LOCKIN_FRIEND ^ 2 or math.abs(door[2] - friend[2]) > LOCKIN_DY then return false end
+    return d2(door, me) > LOCKIN_ME ^ 2 and d2(friend, me) > LOCKIN_ME ^ 2
+end
+local pull_t = -100
+local function lockin_check(id, me, now)
+    local s = coop8_friend_pos and coop8_friend_pos(now)
+    local door = door_xyz[id]
+    if door == nil then near_door(id, nil) door = door_xyz[id] end
+    if not (s and door and me) then return end
+    if coop8_world_lockin_pull(door, { s.px, s.py, s.pz }, { me.x, me.y, me.z }) and now - pull_t > 20 then
+        pull_t = now
+        local ok = coop8_go_to_friend and pcall(coop8_go_to_friend, now)
+        log("door " .. id .. " locked here with the friend at it and us outside: moved to the friend, ok=" .. tostring(ok))
+    end
 end
 local poll_t = 0
 local function poll(now)
@@ -227,6 +251,7 @@ local function poll(now)
             local l = d.last
             local changed = cur.state ~= l.state or cur.front ~= l.front or cur.locked ~= l.locked
                 or math.abs(cur.dest - l.dest) >= ANGLE_STEP
+            if cur.locked and not l.locked then lockin_check(id, me, now) end
             -- only what our own player did: near the door, or a lock / unlock (a door closing by itself here after
             -- the friend opened it shut it on the friend, playtest 2026-11-29); anything else is just the baseline
             if changed and cur.locked == l.locked and not near_door(id, me) then

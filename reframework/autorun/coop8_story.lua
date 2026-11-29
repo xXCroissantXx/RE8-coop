@@ -246,6 +246,18 @@ sdk.hook(cfc_m, function(args)
     if coop8_send_event then coop8_send_event("chapter " .. from .. " " .. to) end
 end, function(r) return r end)
 local pending_chapter = nil
+-- Our own story's last step (a flow node our game reached and sent), and the rule for following the friend into a
+-- chapter (2026-11-29). requestChangeChapter_InGame loads the new chapter's story but not its map: at the end of
+-- 2-1 the owner's game reached c02_1_Main 1800 itself (11:57:14) and its own move into Chapter2_2 was about to
+-- start when the friend's arrived first and the scripted change ran (11:57:17): no terrain, broken. A game that
+-- moved its own story in the last OWN_EDGE s is playing that chapter's end itself: it waits up to OWN_WAIT s for
+-- its own chapter change before following. A game really behind follows as before. Pure, for the tests.
+local own_step_t = nil
+local OWN_EDGE, OWN_WAIT = 30, 60
+function coop8_story_follow_decision(own_age, pending_age)
+    if own_age ~= nil and own_age < OWN_EDGE and pending_age < OWN_WAIT then return "wait" end
+    return "follow"
+end
 -- Chapter order: "Chapter<major>[_<minor>]" -> a number (Chapter1 = 100, Chapter2_1 = 201, Chapter2_2 = 202...).
 -- Unknown names rank 0.
 function coop8_chapter_rank(name)
@@ -371,7 +383,7 @@ local function poll_flow(now)
                 for _, q in ipairs(flow_pending) do if q.name == name then following = true end end
                 if flow_applying[name] == f.node then flow_applying[name] = nil
                 elseif following then      -- a node passed on the way to where the friend is
-                elseif coop8_send_event then coop8_send_event("flow " .. name .. " " .. f.node) log("flow " .. name .. " " .. was .. " -> " .. f.node .. " (sent)") end
+                elseif coop8_send_event then coop8_send_event("flow " .. name .. " " .. f.node) own_step_t = os.clock() log("flow " .. name .. " " .. was .. " -> " .. f.node .. " (sent)") end
             end
         end
     end
@@ -570,7 +582,17 @@ re.on_frame(function()
             pc.skip_t = os.clock()
             skip_here("the friend changed chapter")
         end
-        if cfc and not coop8_event_running(os.clock())
+        if pc.to == coop8_entered_chapter then           -- our own chapter change came (the map with it)
+            pending_chapter = nil
+            log("reached " .. pc.to .. " ourselves")
+            return
+        end
+        local decision = coop8_story_follow_decision(own_step_t and (os.clock() - own_step_t) or nil, os.clock() - pc.t)
+        if decision == "wait" and not pc.wait_logged then
+            pc.wait_logged = true
+            log("the friend went to " .. pc.to .. "; our own story moved " .. string.format("%.0f", os.clock() - own_step_t) .. " s ago: waiting for our own chapter change (it loads the map)")
+        end
+        if decision == "follow" and cfc and not coop8_event_running(os.clock())
             and not safe(cfc.call, cfc, "get_isRunningInGameChapterJump")
             and in_play() and chapter_settled(os.clock()) then
             pending_chapter = nil
