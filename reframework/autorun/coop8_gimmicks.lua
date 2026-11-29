@@ -150,6 +150,25 @@ coop8_gimmick_states = function()
     return out
 end
 
+-- Barricades (2026-11-29, playtest: the planks the friend kicked down stayed in the owner's game, blocking). A
+-- kick is a small scripted event on the barricade's InteractEvent child whose actions switch the colliders off, hide
+-- the planks and show the Break3_After pieces; copying the barricade's tree to "End" doesn't run it. So a barricade
+-- that the friend's game took to End gets those effects here - only a kicked kind (KickCheck in its tree).
+local function break_barricade(go, id)
+    local col = safe(go.call, go, "getComponent(System.Type)", sdk.typeof("via.physics.Colliders"))
+    if col then pcall(col.call, col, "set_Enabled", false) end
+    pcall(go.call, go, "set_DrawSelf", false)
+    local ch = safe(function() return go:call("get_Transform"):call("get_Child") end)
+    local n = 0
+    while ch and n < 40 do
+        n = n + 1
+        local g = safe(ch.call, ch, "get_GameObject")
+        local nm = g and safe(g.call, g, "get_Name")
+        if nm and nm:find("^Break%d*_After$") then pcall(g.call, g, "set_DrawSelf", true) end      -- Break3_After...
+        ch = safe(ch.call, ch, "get_Next")
+    end
+    log(id .. ": barricade broken here too (the friend's kick)")
+end
 local function set_state(p, id, state, why)
     if p.state == state then return end
     -- A "finished" state (..._PE: the crest gate's sm80_075_Gimmick_Open_PE) is reached through its base state, whose
@@ -165,6 +184,9 @@ local function set_state(p, id, state, why)
     if safe(p.bt.call, p.bt, "hasNode(System.String)", state) ~= true then log(id .. ": no state " .. state .. " here") return end
     G.applying[id] = { state = state, t = os.clock() }
     local ok = pcall(p.bt.call, p.bt, "setCurrentNode(System.String, System.UInt32, via.behaviortree.SetNodeInfo)", state, 0, nil)
+    -- only barricades that are kicked down (their tree has KickCheck): the window barricades Ethan puts up himself
+    -- (sm83_258, PropsBarricadeWindowAddableParam) also end in "End", meaning boards PLACED (bot B, 2026-11-29)
+    if ok and state == "End" and p.go and safe(p.bt.call, p.bt, "hasNode(System.String)", "KickCheck") == true then break_barricade(p.go, id) end
     G.applied = G.applied + 1
     log(id .. ": " .. p.state .. " -> " .. state .. " (" .. why .. "), ok=" .. tostring(ok))
 end
