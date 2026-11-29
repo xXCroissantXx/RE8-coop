@@ -152,6 +152,16 @@ end
 
 local function set_state(p, id, state, why)
     if p.state == state then return end
+    -- A "finished" state (..._PE: the crest gate's sm80_075_Gimmick_Open_PE) is reached through its base state, whose
+    -- animation plays to the end first. Set straight away, the gate's open clip restarted at frame 0 - shut, with
+    -- its colliders (playtest 2026-11-29: the owner couldn't pass the gate the friend opened; bot B: Open -> frame
+    -- 350 open, then Open_PE -> frame 0). So the base state is played and the prop gets to _PE itself.
+    local base = state:match("^(.-)_PE$")
+    if base and base ~= "" and safe(p.bt.call, p.bt, "hasNode(System.String)", base) == true then
+        if p.state == base then return end                   -- it is on its way
+        log(id .. ": friend's " .. state .. " -> playing " .. base .. " to get there")
+        state = base
+    end
     if safe(p.bt.call, p.bt, "hasNode(System.String)", state) ~= true then log(id .. ": no state " .. state .. " here") return end
     G.applying[id] = { state = state, t = os.clock() }
     local ok = pcall(p.bt.call, p.bt, "setCurrentNode(System.String, System.UInt32, via.behaviortree.SetNodeInfo)", state, 0, nil)
