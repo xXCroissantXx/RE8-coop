@@ -84,7 +84,7 @@ owner), jogs when far, teleports when 30 m behind, on another floor or stuck 4 s
 | Host / joiner picked automatically | Bot-tested: right on both sides in 3 runs. |
 | Joiner's save never moves the host | Bot-tested: the joiner's story/chapter/door/item events are held while joining. |
 | Joiner follows the host's chapter | Bot-tested: Chapter1 -> Chapter2_1. A joiner ahead of the host gets a message (not tested). |
-| Joiner catches up the story | Bot-tested from a Chapter 1 save to c02_1_Main 1800: main flow caught up, no crash. A scene queued but never started held the join for 10 min: such scenes no longer count as running (checked, not re-run end to end). |
+| Joiner catches up the story | Bot-tested from a Chapter 1 save to c02_1_Main 1800: main flow caught up, no crash. Re-run with all fixes: Chapter 1 save -> host's c02_1_Main 1800 in about 2.5 min from load, join over 33 s after reaching the chapter, 2 m from the host, no crash. |
 | Joiner ends next to the host | Bot-tested (2 m). |
 | F9 > Join a friend / Leave co-op | Built; needs two Steam accounts to test. |
 | Key items from the friend | Now queued until in play (a key item added while loading crashed a copy). |
