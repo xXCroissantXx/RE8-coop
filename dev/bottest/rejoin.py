@@ -24,7 +24,7 @@ def main(c):
             if c not in sp.copy_pids():
                 break
             time.sleep(1)
-    sp.prepare()                       # current scripts, link config, saving blocked (both copies' folders)
+    sp.prepare(only=c)                 # current scripts, link config, saving blocked (this copy only)
     d = sp.COPIES[c]["dir"]
     subprocess.Popen([os.path.join(d, "re8.exe")], cwd=d, close_fds=True, creationflags=0x00000008 | 0x00000200)
     for _ in range(60):

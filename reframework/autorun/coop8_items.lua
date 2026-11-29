@@ -67,12 +67,26 @@ local function inventory_has(item)
     return (n or 0) > 0
 end
 
-local function give(item, count)
-    if inventory_has(item) then return false end
+-- Inventory changes from the friend wait for a safe moment (2026-11-28). Two crashes (c0000005 inside re8.exe)
+-- came right after createAndAddItem: copy A 1 ms after a key item was added (2026-11-27 23:34), and copy B 7 ms
+-- after a re-sync key item was added while B was still loading its save (2026-11-28 19:03, drop-in test). So the
+-- friend's key items are queued and put in (or taken out) one at a time, INV_GAP s apart, on the game's own update
+-- (re.on_pre_application_entry "UpdateBehavior", not the draw callback), and only in play with no scene running.
+I.inv_queue = I.inv_queue or {}
+local INV_GAP = 0.3
+local function queue_inv(kind, item, count, why)
+    I.inv_queue[#I.inv_queue + 1] = { kind = kind, item = item, count = count or 1, why = why }
+end
+local function give_now(item, count)
     local im = sdk.get_managed_singleton("app.InventoryManager")
-    local ok = im and pcall(im.call, im, "createAndAddItem", item, count, 0, 0)
+    local ok = im ~= nil and pcall(im.call, im, "createAndAddItem", item, count, 0, 0)
     if ok then I.given = I.given + 1 end
     return ok
+end
+local function give(item, count)
+    if inventory_has(item) then return false end
+    queue_inv("ever", item, count, "picked up by the friend")
+    return true
 end
 
 -- The friend picked up placement `id` (item, count). Returns true when it's settled here.
@@ -80,7 +94,7 @@ local function apply(id, item, count, c)
     if not c then return false end
     local key = not is_supply(id)
     if key and item and item ~= 0 then
-        if give(item, count or 1) then log("friend's key item " .. id .. " (" .. item .. ") added to my inventory") end
+        if give(item, count or 1) then log("friend's key item " .. id .. " (" .. item .. "): queued for my inventory") end
     elseif not coop8_share_supplies then
         return true                          -- each their own: nothing to do
     end
@@ -236,30 +250,49 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
     local op, id, count = text:match("^ikey ([%+%-=]) (%d+) ?(%d*)$")
     if not op then return end
     id = tonumber(id)
+    -- (each change is checked again when it is applied: see apply_inv)
     if op == "=" then
         -- re-sync (the friend may have restarted from an older save): only items never held here
-        if not inventory_has(id) then
-            K.expect[id] = "+"
-            log("friend's key item " .. id .. " (re-sync) added to my inventory, ok=" .. tostring(give(id, tonumber(count) or 1)))
-        end
+        queue_inv("ever", id, tonumber(count) or 1, "re-sync")
     elseif op == "+" then
         -- held now, not "ever held": a key item taken away for a while in place (a section where the story strips
         -- the inventory) and handed back must come back here too. A used-up item isn't handed back by the story.
-        local cur = key_items()
-        if cur and not cur[id] then
-            K.expect[id] = "+"
-            local im = sdk.get_managed_singleton("app.InventoryManager")
-            local ok = im and pcall(im.call, im, "createAndAddItem", id, tonumber(count) or 1, 0, 0)
-            if ok then I.given = I.given + 1 end
-            log("friend's key item " .. id .. " added to my inventory, ok=" .. tostring(ok))
-        end
+        queue_inv("now", id, tonumber(count) or 1, "the friend got it")
     else
-        local cur = key_items()
-        if cur and cur[id] then
-            K.expect[id] = "-"
-            log("friend used up key item " .. id .. ": taken out here too, ok=" .. tostring(remove_key(id)))
-        end
+        queue_inv("remove", id, nil, "the friend used it up")
     end
 end
+
+local function apply_inv(q)
+    if q.kind == "ever" then
+        if inventory_has(q.item) then return end
+        K.expect[q.item] = "+"
+        log("friend's key item " .. q.item .. " (" .. q.why .. ") added to my inventory, ok=" .. tostring(give_now(q.item, q.count)))
+    elseif q.kind == "now" then
+        local cur = key_items()
+        if not cur or cur[q.item] then return end
+        K.expect[q.item] = "+"
+        log("friend's key item " .. q.item .. " added to my inventory, ok=" .. tostring(give_now(q.item, q.count)))
+    else
+        local cur = key_items()
+        if not (cur and cur[q.item]) then return end
+        K.expect[q.item] = "-"
+        log("friend used up key item " .. q.item .. ": taken out here too, ok=" .. tostring(remove_key(q.item)))
+    end
+end
+local inv_t = 0
+re.on_pre_application_entry("UpdateBehavior", function()
+    if coop8_items_gen ~= GEN or #I.inv_queue == 0 then return end
+    local now = os.clock()
+    if now - inv_t < INV_GAP then return end
+    local okm, ready = pcall(function()
+        return (coop8_in_play == nil or coop8_in_play()) and not (coop8_event_running and coop8_event_running(now))
+    end)
+    if not (okm and ready) then return end
+    inv_t = now
+    local q = table.remove(I.inv_queue, 1)
+    local ok, err = pcall(apply_inv, q)
+    if not ok then log("inventory change error: " .. tostring(err)) end
+end)
 
 log("loaded (generation " .. GEN .. ")")

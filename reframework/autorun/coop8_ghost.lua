@@ -371,6 +371,9 @@ end
 coop8_event_handlers = coop8_event_handlers or {}
 coop8_ev_out = coop8_ev_out or { seq = (os.time() % 1000000) * 1000, lines = {} }
 function coop8_send_event(text)
+    -- drop-in (coop8_join.lua): while this game is joining a friend, only the join talk goes out, so nothing from
+    -- the joiner's own save (its story, chapter, doors...) can move the friend's game
+    if coop8_join_allows and not coop8_join_allows(text) then return end
     local E = coop8_ev_out
     E.seq = E.seq + 1
     E.lines[#E.lines + 1] = E.seq .. "\t" .. text
@@ -470,7 +473,9 @@ local function say_hello(why)
     local now = os.clock()
     if now - hello_t < 10 or not coop8_send_event then return end
     hello_t = now
-    coop8_send_event("hello")
+    -- "hello <s>": s = seconds this game has been playing without the friend (coop8_join.lua picks host / joiner)
+    local alone = coop8_join_alone and coop8_join_alone()
+    coop8_send_event(alone and string.format("hello %.0f", alone) or "hello")
     log("hello sent (" .. why .. ")")
 end
 local function watch_link(now)
@@ -492,7 +497,17 @@ end
 coop8_event_handlers = coop8_event_handlers or {}
 coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
     if coop8_ghost_gen ~= GEN then return end
-    if text == "hello" then coop8_send_resync("the friend said hello") end
+    local h = text:match("^hello ?(%S*)$")
+    if h then
+        if coop8_join_on_hello then pcall(coop8_join_on_hello, tonumber(h)) end
+        -- a game that is joining sends none of its own state: it takes the friend's
+        if not (coop8_join_role and coop8_join_role() == "joiner") then coop8_send_resync("the friend said hello") end
+        return
+    end
+    if text == "joinsync" then
+        resync_t = -100                     -- the joiner reached our chapter: everything again, now
+        coop8_send_resync("the friend reached our chapter")
+    end
 end
 local function read_rx(now)
     pcall(watch_link, now)

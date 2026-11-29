@@ -467,11 +467,27 @@ local function friend_gun_pose()
     return Vector3f.new(jp.x + ox, jp.y + oy, jp.z + oz), qmul(jr, Quaternion.new(i.qw, i.qx, i.qy, i.qz)), shown
 end
 local function move_gun()
-    if not F.go then return end
+    if not F.go then
+        -- built again after a load took it away (below), once we're in play, at most every 5 s
+        if F.info and F.lost_t and (coop8_in_play == nil or coop8_in_play()) and os.clock() - F.lost_t > 5 then
+            F.lost_t = os.clock()
+            log("friend's weapon: building it again after a load")
+            build_gun(F.info)
+        end
+        return
+    end
+    local tr = safe(F.go.call, F.go, "get_Transform")
+    if not tr then
+        -- A load (title screen -> save) destroys every object it didn't make: ours too. Calling it each frame then
+        -- threw twice per frame (bot B, 2026-11-28 19:06: 3300 "InvalidOperationException ... set_DrawSelf").
+        F.go, F.fx, F.snd, F.motion, F.posed = nil, nil, nil, nil, false
+        F.lost_t = os.clock()
+        log("friend's weapon was taken away by a load: built again once in play")
+        return
+    end
     pose_gun()
     local pos, rot, shown = friend_gun_pose()
     if not pos then safe(F.go.call, F.go, "set_DrawSelf", false) return end
-    local tr = safe(F.go.call, F.go, "get_Transform")
     if tr then pcall(tr.call, tr, "set_Position", pos) pcall(tr.call, tr, "set_Rotation", rot) end
     safe(F.go.call, F.go, "set_DrawSelf", shown == true and F.posed == true)
 end

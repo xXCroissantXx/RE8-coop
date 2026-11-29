@@ -89,8 +89,12 @@ def set_fw_config(game_dir):
         f.write("\n".join(lines) + "\n")
 
 
-def prepare():
+def prepare(only=None):
+    # only="A" or "B": that copy alone (rejoin.py; 2026-11-28 preparing both rewrote the running copy's CoopNet.cs,
+    # REFramework reloaded its plugin mid-game and the restarted copy's first events were lost)
     for c, info in COPIES.items():
+        if only and c != only:
+            continue
         rf = os.path.join(info["dir"], "reframework")
         for sub in ("autorun", "data", os.path.join("plugins", "source")):
             os.makedirs(os.path.join(rf, sub), exist_ok=True)
@@ -105,6 +109,7 @@ def prepare():
                     os.path.join(PROJECT, "reframework", "autorun", "coop8_menu.lua"),
                     os.path.join(PROJECT, "reframework", "autorun", "coop8_weapons.lua"),
                     os.path.join(PROJECT, "reframework", "autorun", "coop8_items.lua"),
+                    os.path.join(PROJECT, "reframework", "autorun", "coop8_join.lua"),
                     os.path.join(PROJECT, "reframework", "autorun", "coop8_goals.lua"),
                     os.path.join(PROJECT, "reframework", "autorun", "coop8_carry.lua")):
             shutil.copy2(src, os.path.join(rf, "autorun"))

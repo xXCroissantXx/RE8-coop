@@ -1,0 +1,202 @@
+-- coop8_join.lua: village-coop, drop-in / drop-out.
+--
+-- Either player can start, stop and come back at any time. When the friend appears (their game starts, they pick
+-- you in "Join a friend", or the link comes back), the two games pick a host and a joiner:
+--   * each game counts the seconds it has been playing WITHOUT the friend (reset once you've been together a
+--     minute); the number goes along in the "hello" each game sends when the friend appears (coop8_ghost.lua);
+--   * the game that played alone longer is the host, the newcomer is the joiner; within ALONE_TIE s of each other
+--     (both started together, a dropped link that came back) nobody is, and everything is shared both ways as before.
+-- The joiner:
+--   1. sends nothing of its own state (story steps, chapter changes, doors, enemies, items: coop8_join_allows) so
+--      its save can't move the host's game, and doesn't answer the hello with its state; the host answers with all
+--      of its own, plus "chapternow <chapter>";
+--   2. goes to the host's chapter if it is behind (the story module's chapter follow, all its checks). If it is
+--      AHEAD, it never pulls the host forward: both see a message and nothing moves;
+--   3. in the host's chapter, asks for everything again ("joinsync") and waits until no story step is left to
+--      take; then it goes to the host's side (the co-op menu's "Go to my friend") and the join is over: from then on
+--      both games share both ways.
+-- Dropping out needs nothing here: the friend's body hides after 3 s, enemies they ran come back after 2 s
+-- (coop8_ghost.lua, coop8_enemies.lua), and the next hello starts the above again.
+
+local GEN = (coop8_join_gen or 0) + 1
+coop8_join_gen = GEN
+local function safe(f, ...) local ok, r = pcall(f, ...) if ok then return r end return nil end
+local ref_log = log
+local function log(msg) if ref_log then pcall(ref_log.info, "[coop8_join] " .. tostring(msg)) end end
+
+local ALONE_TIE = 20          -- s: closer than this, nobody is host
+local TOGETHER_RESET = 60     -- s together: the "alone" count starts again from 0
+local CHAPTER_LIMIT = 300     -- s to reach the host's chapter
+local STORY_QUIET = 8         -- s with no story step waiting: caught up
+local STORY_LIMIT = 600       -- s to catch up with the story in the host's chapter
+local ASK_ROUNDS = 3          -- times to ask for everything again while still behind
+local NEAR = 12               -- m: nearer than this to the host, no move at the end
+local ASK_AGAIN, ASK_LIMIT = 10, 60   -- s: ask the host for its state again / give up
+
+local J = coop8_join_state or { alone = 0, together = 0, role = nil, phase = nil }
+coop8_join_state = J
+J.msg, J.msg_t = J.msg, J.msg_t or -100
+local function say(text, why) J.msg, J.msg_t = text, os.clock() log(text .. (why and (" (" .. why .. ")") or "")) end
+
+function coop8_join_alone() return J.alone end
+function coop8_join_role() return J.role end
+
+-- What a joiner may send: only the join talk (and the enemy tie-break number, which carries no state).
+local ALLOW = { "^hello", "^join", "^erank " }
+function coop8_join_allows(text)
+    if coop8_join_gen ~= GEN or J.role ~= "joiner" then return true end
+    for _, p in ipairs(ALLOW) do if tostring(text):find(p) then return true end end
+    return false
+end
+
+local function finish(why)
+    if J.role == "joiner" and coop8_send_event then coop8_send_event("joindone") end
+    J.role, J.phase = nil, nil
+    log("join over: " .. why)
+end
+
+-- The friend's hello: who is host?
+function coop8_join_on_hello(friend_alone)
+    if coop8_join_gen ~= GEN then return end
+    local now = os.clock()
+    if friend_alone == nil then J.role, J.phase = nil, nil log("friend's hello has no alone time (older version): sharing both ways") return end
+    local mine = J.alone
+    if friend_alone - mine > ALONE_TIE then
+        J.role, J.phase, J.t = "joiner", "wait_chapter", now
+        J.host_chapter, J.host_flows, J.rounds, J.ask_t = nil, nil, 0, nil
+        say("Joining your friend...", string.format("we played alone %.0f s, the friend %.0f s", mine, friend_alone))
+    elseif mine - friend_alone > ALONE_TIE then
+        J.role, J.phase, J.t = "host", nil, now
+        say("Your friend is joining you", string.format("we played alone %.0f s, the friend %.0f s", mine, friend_alone))
+    else
+        if J.role then log("tie (" .. string.format("%.0f / %.0f s", mine, friend_alone) .. "): no host, sharing both ways") end
+        J.role, J.phase = nil, nil
+    end
+end
+
+coop8_event_handlers = coop8_event_handlers or {}
+coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
+    if coop8_join_gen ~= GEN then return end
+    local fname, fnode = text:match("^flowsync (%S+) (%S+)$")
+    if fname then J.host_flows = J.host_flows or {} J.host_flows[fname] = fnode return end
+    local ch = text:match("^chapternow (%S+)$")
+    if ch then
+        J.host_chapter = ch
+        if J.role == "joiner" and J.phase == "wait_chapter" then J.phase_check = true end
+        return
+    end
+    local ahead = text:match("^joinahead (%S+)$")
+    if ahead then
+        say("Your friend's game is in a later chapter (" .. ahead .. "). They need a save from your chapter to join.")
+        return
+    end
+    if text == "joindone" then
+        if J.role == "host" then J.role = nil end
+        say("Your friend has joined you")
+    end
+end
+
+local function joiner_step(now)
+    if J.phase == "wait_chapter" then
+        if not J.host_chapter then
+            -- the host answers our hello with its state; if that got lost (bot test 2026-11-28: the host's network
+            -- plugin restarted just then), ask again: "joinsync" makes the host send everything, "chapternow" included
+            if now - J.t > ASK_AGAIN and now - (J.ask_t or 0) > ASK_AGAIN then
+                J.ask_t = now
+                if coop8_send_event then coop8_send_event("joinsync") end
+                log("no answer from the friend's game yet: asked again")
+            end
+            if now - J.t > ASK_LIMIT then finish("the friend's chapter never came") say("Couldn't join: no answer from your friend's game") end
+            return
+        end
+        local mine = coop8_current_chapter and coop8_current_chapter()
+        if not mine then return end                         -- still loading
+        if mine == J.host_chapter then
+            J.phase, J.t, J.quiet_t = "story", now, nil
+            if coop8_send_event then coop8_send_event("joinsync") end
+            log("in the friend's chapter (" .. mine .. "): asked for everything again")
+        elseif coop8_chapter_rank(J.host_chapter) > coop8_chapter_rank(mine) then
+            J.phase, J.t = "chapter", now
+            say("Going to your friend's chapter (" .. J.host_chapter .. ")...")
+            if coop8_story_follow_chapter then coop8_story_follow_chapter(J.host_chapter) end
+        else
+            J.phase = "ahead"
+            say("Your friend is in an earlier chapter (" .. J.host_chapter .. "). Load a save from there to play together.")
+            if coop8_send_event then coop8_send_event("joinahead " .. mine) end
+        end
+    elseif J.phase == "chapter" then
+        local mine = coop8_current_chapter and coop8_current_chapter()
+        if mine == J.host_chapter and coop8_in_play and coop8_in_play() then
+            J.phase, J.t, J.quiet_t = "story", now, nil
+            if coop8_send_event then coop8_send_event("joinsync") end
+            log("reached the friend's chapter (" .. mine .. "): asked for everything again")
+        elseif now - J.t > CHAPTER_LIMIT then
+            finish("couldn't reach " .. tostring(J.host_chapter) .. " in " .. CHAPTER_LIMIT .. " s")
+            say("Couldn't go to your friend's chapter")
+        end
+    elseif J.phase == "story" then
+        local waiting = coop8_story_pending_count and coop8_story_pending_count() or 0
+        local busy = waiting > 0 or (coop8_event_running and coop8_event_running(now)) or not (coop8_in_play and coop8_in_play())
+        if busy then J.quiet_t = nil
+        else J.quiet_t = J.quiet_t or now end
+        -- Quiet, but still behind the host on a story flow (a step the story module dropped after 90 s, bot test
+        -- 2026-11-28: c02_1_Main stopped at 1400 of the host's 1800 behind a scene): ask for everything again, up to
+        -- ASK_ROUNDS times, before calling it done.
+        if J.quiet_t and now - J.quiet_t > STORY_QUIET and now - J.t > 5 and (J.rounds or 0) < ASK_ROUNDS then
+            local behind = nil
+            local mine = coop8_story_flows and coop8_story_flows() or {}
+            for name, hn in pairs(J.host_flows or {}) do
+                local a, b = tonumber(mine[name]), tonumber(hn)
+                if a and b and a < b then behind = name .. " " .. a .. " < " .. b break end
+            end
+            if behind then
+                J.rounds = (J.rounds or 0) + 1
+                J.quiet_t = nil
+                if coop8_send_event then coop8_send_event("joinsync") end
+                log("still behind the friend (" .. behind .. "): asked for everything again (round " .. J.rounds .. ")")
+                return
+            end
+        end
+        if (J.quiet_t and now - J.quiet_t > STORY_QUIET and now - J.t > 5) or now - J.t > STORY_LIMIT then
+            local s = coop8_friend_pos and coop8_friend_pos(now)
+            local pm = sdk.get_managed_singleton("app.PropsManager")
+            local go = pm and safe(pm.get_field, pm, "<Player>k__BackingField")
+            local p = go and safe(function() return go:call("get_Transform"):call("get_Position") end)
+            local d = (s and p) and math.sqrt((s.px - p.x) ^ 2 + (s.py - p.y) ^ 2 + (s.pz - p.z) ^ 2) or nil
+            if d and d > NEAR and coop8_go_to_friend then pcall(coop8_go_to_friend, now) end
+            finish(string.format("caught up (story steps waiting: %d, %s m from the friend)", waiting, d and string.format("%.0f", d) or "?"))
+            say("You've joined your friend")
+        end
+    end
+end
+
+local last_t = nil
+re.on_frame(function()
+    if coop8_join_gen ~= GEN then return end
+    local now = os.clock()
+    local dt = last_t and math.min(now - last_t, 0.5) or 0
+    last_t = now
+    local ok, err = pcall(function()
+        local here = coop8_friend_pos and coop8_friend_pos(now) ~= nil
+        local playing = coop8_in_play and coop8_in_play()
+        if here then
+            J.together = J.together + dt
+            if J.together > TOGETHER_RESET then J.alone = 0 end
+        else
+            if J.together > 0 and J.role then
+                log("the friend left (" .. tostring(J.role) .. ", " .. tostring(J.phase) .. ")")
+                J.role, J.phase = nil, nil
+            end
+            J.together = 0
+            if playing then J.alone = J.alone + dt end
+        end
+        if J.role == "joiner" and here then joiner_step(now) end
+    end)
+    if not ok then log("frame error: " .. tostring(err)) end
+    pcall(function()
+        if J.msg and now - J.msg_t < 6 and coop8_ui_messages ~= false and draw and draw.text then
+            draw.text(J.msg, 60, 150, 0xFFFFFFFF)
+        end
+    end)
+end)
+log("loaded (generation " .. GEN .. ")")

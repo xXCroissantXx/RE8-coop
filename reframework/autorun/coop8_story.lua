@@ -368,11 +368,40 @@ local function poll_flow(now)
     log("flow " .. p.name .. " " .. f.node .. " -> " .. p.node .. " (friend's; not ahead of us, jumped), ok=" .. tostring(ok))
 end
 
+-- For drop-in (coop8_join.lua, 2026-11-28) ---------------------------------------------------------------------
+-- The chapter this game stands in: the loaded story flows that are active (the same reading the chapter follow uses;
+-- SceneTransitionManager.get_CurrentChapter isn't kept up by in-game chapter changes).
+function coop8_current_chapter()
+    local arr = find_all_story("app.ChapterFolderController")
+    local cfc = arr and arr[1]
+    local best, best_rank = nil, -1
+    for name in pairs(coop8_story_flows and coop8_story_flows() or {}) do
+        local a, b = name:match("^c0?(%d+)_(%d)_")
+        if not a then a = name:match("^c0?(%d+)_") end
+        local ch = a and ("Chapter" .. a .. (b and ("_" .. b) or "")) or nil
+        if ch and (not cfc or safe(cfc.call, cfc, "checkActive", ch) == true) and coop8_chapter_rank(ch) > best_rank then
+            best, best_rank = ch, coop8_chapter_rank(ch)
+        end
+    end
+    return best
+end
+-- Ask for the friend's chapter the same way a "chapter" event from the friend does (all the same checks apply:
+-- in play, settled, never back to an earlier main chapter).
+function coop8_story_follow_chapter(to)
+    if coop8_story_gen ~= GEN or not to then return end
+    log("joining: going to the friend's " .. to)
+    pending_chapter = { from = nil, to = to, t = os.clock() }
+end
+-- Story steps from the friend still waiting here (0 = caught up).
+function coop8_story_pending_count() return #flow_pending + (pending_chapter and 1 or 0) end
+
 -- Re-sync: every story flow that has started here (coop8_ghost.lua asks after a link restart).
 coop8_resync_providers = coop8_resync_providers or {}
 coop8_resync_providers[#coop8_resync_providers + 1] = function()
     if coop8_story_gen ~= GEN then return nil end
     local out = {}
+    local ch = coop8_current_chapter()
+    if ch then out[#out + 1] = "chapternow " .. ch end       -- for a friend who is joining (coop8_join.lua)
     for name, node in pairs(coop8_story_flows and coop8_story_flows() or {}) do
         if tostring(node) ~= "0" then out[#out + 1] = "flowsync " .. name .. " " .. tostring(node) end
     end

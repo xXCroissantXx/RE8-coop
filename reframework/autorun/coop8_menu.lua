@@ -32,7 +32,8 @@ M.open = false
 -- Settings ---------------------------------------------------------------------------------------------------------
 local S = { show_body = true, messages = true, shared_supplies = true }
 pcall(function()
-    if not fs.read(SETTINGS_FILE) then return end      -- first run: no file yet (json.load_file logs an error)
+    local raw = fs.read(SETTINGS_FILE)
+    if not raw or not raw:find("{") then return end      -- first run: no file (or an empty one) yet; json.load_file would log an error
     local t = json.load_file(SETTINGS_FILE)
     if type(t) == "table" then for k, v in pairs(t) do if S[k] ~= nil and type(v) == type(S[k]) then S[k] = v end end end
 end)
@@ -89,6 +90,30 @@ local function go_to_friend(now)
         Vector3f.new(s.px - fx / l * 1.5, s.py, s.pz - fz / l * 1.5), Quaternion.new(s.qw, s.qx, s.qy, s.qz))
     say(ok and "You're with your friend" or "Couldn't move you")
     if ok then log("went to the friend") end
+    return ok
+end
+coop8_go_to_friend = go_to_friend          -- coop8_join.lua: a joiner goes to the host's side at the end
+
+-- Join a friend / leave (drop-in, 2026-11-28). CoopNet.cs writes reframework/data/coopnet_friends.txt every 2 s:
+-- "<SteamID64>\t<flags>\t<co-op version>\t<name>" for online Steam friends; flags C = runs this mod, I = has you as
+-- their co-op friend, L = hosting. Picking one writes "steam <id>" to coopnet_command.txt (CoopNet connects live and
+-- keeps it in coopnet_config.json); "steamleave" ends co-op. Who leads after joining: coop8_join.lua.
+local function friends_list()
+    local out = {}
+    local t = fs.read("coopnet_friends.txt")
+    for line in (t or ""):gmatch("[^\n]+") do
+        local id, flags, ver, name = line:match("^(%d+)\t(%S+)\t(%S+)\t(.*)$")
+        if id and (flags:find("C") or flags:find("I")) then
+            out[#out + 1] = { id = id, name = name ~= "" and name or id, invites = flags:find("I") ~= nil, ver = ver }
+        end
+    end
+    table.sort(out, function(a, b) if a.invites ~= b.invites then return a.invites end return a.name:lower() < b.name:lower() end)
+    return out
+end
+local function command(text)
+    local ok = pcall(fs.write, "coopnet_command.txt", text)
+    log("command: " .. text .. " ok=" .. tostring(ok))
+    return ok
 end
 
 -- Items ------------------------------------------------------------------------------------------------------------
@@ -104,8 +129,35 @@ local ITEMS = {
     { label = function() return "Supplies", S.shared_supplies and "One shared world" or "Each your own" end,
       hint = "Ammo, herbs, scrap: picked up once for both, or once by each of you. Key items go to both.",
       run = function() S.shared_supplies = not S.shared_supplies apply() save() end },
+    { label = function() return "Join a friend" end, hint = "Steam friends playing with this mod. Join any time; you go to their chapter.",
+      run = function() M.page, M.sel = "join", 1 end },
+    { label = function() return "Leave co-op" end, hint = "Stops sharing. Your game keeps going; join again any time.",
+      run = function()
+          if command("steamleave") then say("You left co-op") else say("Couldn't leave") end
+      end },
     { label = function() return "Close" end, hint = "F9 (or both sticks in) opens this again.", run = function() M.open = false end },
 }
+local MAIN_ITEMS = ITEMS
+-- The "Join a friend" page, read fresh each time it is drawn.
+local function join_items()
+    local list = { }
+    for _, f in ipairs(friends_list()) do
+        list[#list + 1] = {
+            label = function() return f.name, f.invites and "invites you" or "playing" end,
+            hint = "Joins " .. f.name .. ". You go to their chapter and to their side.",
+            run = function()
+                if command("steam " .. f.id) then say("Joining " .. f.name .. "...") M.page, M.sel = nil, 1 end
+            end }
+        if #list >= 6 then break end
+    end
+    if #list == 0 then
+        list[1] = { label = function() return "No friends with the mod online" end,
+            hint = "Your friend needs the mod installed and the game running.", run = function() end }
+    end
+    list[#list + 1] = { label = function() return "Back" end, hint = "", run = function() M.page, M.sel = nil, 1 end }
+    return list
+end
+local function current_items() if M.page == "join" then return join_items() end return MAIN_ITEMS end
 
 -- Input ------------------------------------------------------------------------------------------------------------
 local function down(vk) return safe(reframework.is_key_down, reframework, vk) == true end
@@ -188,13 +240,15 @@ local function rule(x, y, w, col)
 end
 
 local function draw_menu(now)
+    local ITEMS = current_items()
+    if M.sel > #ITEMS then M.sel = #ITEMS end
     local size = safe(imgui.get_display_size)
     local W, H = size and size.x or 1920, size and size.y or 1080
     load_fonts(H)
     local k = fonts and fonts.k or (H / 1080)
     rect(0, 0, W, H, C.veil)
 
-    local pw, ph = math.floor(620 * k), math.floor(500 * k)
+    local pw, ph = math.floor(620 * k), math.floor((290 + #ITEMS * 40) * k)
     local x, y = math.floor((W - pw) / 2), math.floor((H - ph) / 2)
     rect(x, y, pw, ph, C.panel)
     rect(x + 6 * k, y + 6 * k, pw - 12 * k, ph - 12 * k, C.panel2)
@@ -204,7 +258,7 @@ local function draw_menu(now)
 
     local pad = math.floor(46 * k)
     local cx, cy, cw = x + pad, y + math.floor(34 * k), pw - 2 * pad
-    local title = spaced("CO-OP")
+    local title = spaced(M.page == "join" and "JOIN A FRIEND" or "CO-OP")
     text(title, x + (pw - text_w(title, "big")) / 2, cy, C.bone, "big")
     cy = cy + math.floor(46 * k)
     local sub = "Village co-op  " .. VERSION
@@ -267,12 +321,16 @@ re.on_frame(function()
     local now = os.clock()
     local ok, err = pcall(function()
         local p = pad_edges()
-        if pressed(OPEN_KEY) or p.toggle then M.open = not M.open M.sel = 1 end
+        if pressed(OPEN_KEY) or p.toggle then M.open = not M.open M.sel = 1 M.page = nil end
         if not M.open then return end
-        if pressed(0x08) or p.back then M.open = false return end
+        if pressed(0x08) or p.back then
+            if M.page then M.page, M.sel = nil, 1 else M.open = false end
+            return
+        end
+        local ITEMS = current_items()
         if pressed(0x26) or p.up then M.sel = (M.sel - 2) % #ITEMS + 1 end
         if pressed(0x28) or p.down then M.sel = M.sel % #ITEMS + 1 end
-        if pressed(0x0D) or pressed(0x27) or p.ok then ITEMS[M.sel].run(now) end
+        if pressed(0x0D) or pressed(0x27) or p.ok then local it = ITEMS[M.sel] or ITEMS[1] it.run(now) end
         if M.open then draw_menu(now) end
     end)
     if not ok then log("frame error: " .. tostring(err)) end

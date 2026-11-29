@@ -76,3 +76,15 @@ owner), jogs when far, teleports when 30 m behind, on another floor or stuck 4 s
 | Friend's spawn refused because the pool is full | Fixed and bot-tested: a waiting spawn gets a slot when a finished enemy (hidden, or > 30 m away) is put back. Never during scenes. |
 | Lycan the friend's game finished stays awake in yours | By design (never removed near a player); it is now put back once hidden or 30 m away if another enemy needs its slot. |
 | Lycans gathering under the player during a player walking moment (copy B) | Seen once in the barn; cause not known. |
+
+## Drop-in / drop-out (2026-11-28)
+
+| What | State |
+|---|---|
+| Host / joiner picked automatically | Bot-tested: right on both sides in 3 runs. |
+| Joiner's save never moves the host | Bot-tested: the joiner's story/chapter/door/item events are held while joining. |
+| Joiner follows the host's chapter | Bot-tested: Chapter1 -> Chapter2_1. A joiner ahead of the host gets a message (not tested). |
+| Joiner catches up the story | Mostly: barn flows caught up; the main flow stopped behind a scene (re-ask rounds added, not yet seen). |
+| Joiner ends next to the host | Bot-tested (2 m). |
+| F9 > Join a friend / Leave co-op | Built; needs two Steam accounts to test. |
+| Key items from the friend | Now queued until in play (a key item added while loading crashed a copy). |

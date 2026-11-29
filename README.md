@@ -19,6 +19,11 @@ Press **F9** in the game for the co-op menu (on a controller or Steam Deck: pres
 go to your friend, show or hide their body, co-op messages, supplies. In the menu: D-pad or arrow keys choose, A or
 Enter selects, B or Backspace closes.
 
+**Drop in, drop out:** either of you can start, quit and come back at any time. The one who comes in later joins
+the other: their game goes to your chapter, takes your story, doors, enemies and key items, and puts them next to
+you. Nothing from the joiner's save moves your game. To join without typing a SteamID: **F9 > Join a friend** lists
+your Steam friends who are playing with the mod. **F9 > Leave co-op** stops sharing; your game keeps going.
+
 Works on **Windows** and on **Linux / SteamOS (Steam Deck)** through Proton. A Windows player and a Linux player
 can play together: the connection goes through Steam either way.
 

@@ -45,6 +45,7 @@ OUR_FILES=(
     "reframework/autorun/coop8_items.lua"
     "reframework/autorun/coop8_goals.lua"
     "reframework/autorun/coop8_carry.lua"
+    "reframework/autorun/coop8_join.lua"
     "reframework/plugins/source/CoopNet.cs"
 )
 # Research and test tools from development builds; never part of a release.
