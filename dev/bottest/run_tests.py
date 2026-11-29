@@ -31,6 +31,8 @@ TESTS = [
     # review fixes 2026-11-29 (instant)
     ("t_scene_other", None, 0, None), ("t_join_hostchapter", None, 0, None), ("t_goals_follow", None, 0, None),
     ("t_eresync_validate", None, 0, None), ("t_slot_resync_memory", None, 0, None), ("t_menu_not_play", None, 0, None),
+    # sessions and menus (v0.4, instant)
+    ("t_forcerole", None, 0, None), ("t_f9_session", None, 0, None),
 ]
 
 

@@ -1,4 +1,4 @@
-# village-coop v0.3 (test build): play Resident Evil Village together
+# village-coop v0.4 (test build): play Resident Evil Village together
 
 An online co-op prototype for **Resident Evil Village on Steam**, over Steam (no port forwarding). You and one
 friend each run your own game; the mod keeps the two games one world.
@@ -9,17 +9,33 @@ What is shared:
   person), blinking, aiming up and down, gun in hand (with its shots, sounds and muzzle flash, even for a gun you
   don't own), knife slashes and stabs, blocking, opening doors, picking things up, climbing ladders. Each of you
   plays in first or third person, as you like.
-- **The story**: story steps, chapter changes (both games go to the same chapter), cutscenes (shown to both;
-  a skip skips for both), the on-screen goal.
+- **The story**: story steps, cutscenes (shown to both; a skip skips for both), the on-screen goal. A chapter
+  change isn't forced on the other game (that loaded the story without the map): whoever is behind is told and plays
+  on to it.
 - **The world**: doors and their locks, drawers, cabinets and story props, key items placed in puzzles (the crests
   in the village gate), breakable crates and barricades, enemies (who's out,
   their health, who's dead), and items lying around. Key items go to both of you. Supplies (ammo, herbs, scrap) are picked up
   once for both by default; the co-op menu switches that to "each your own".
 - **Going down and getting back up** instead of an instant game over.
 
-Press **F9** in the game for the co-op menu (on a controller or Steam Deck: press **both sticks in**, L3 + R3):
-go to your friend, show or hide their body, co-op messages, supplies. In the menu: D-pad or arrow keys choose, A or
-Enter selects, B or Backspace closes.
+**Co-op in the game's main menu (v0.4):** a **Co-op** line under Online Store opens the co-op page in the game's own
+menu (mouse, keyboard or controller). There you can:
+
+- **Host a session**: **Public** (anyone with the mod finds it), **Friends only** (your Steam friends find it) or
+  **Invite only** (nobody finds it; you invite friends). You're the session's host.
+- **Find a session**: your friends' sessions first, then public ones. Pick one to join it.
+- **Invites**: sessions your friends invited you to.
+- As the host: **Start: Continue**, **Start: Load Game** or **Start: New Game**. Your friend's game starts too, from
+  their own latest save (a new game asks them first if they have a save), each in their own first or third person.
+  Then the usual join puts you together. You can also start alone: whoever joins later drops in.
+- **Invite a friend**, **Leave session**, **Join a friend** (as before, without a session).
+
+No SteamID is needed for sessions. A Public session shows your Steam name and chapter to anyone with the mod; Leave
+session ends it.
+
+In play, press **F9** for the co-op menu (on a controller or Steam Deck: press **both sticks in**, L3 + R3): go to your
+friend, show or hide their body, co-op messages, supplies, and **Session** (the same session lines). In the menu:
+D-pad or arrow keys choose, A or Enter selects, B or Backspace goes back.
 
 **Drop in, drop out:** either of you can start, quit and come back at any time. The one who comes in later joins
 the other **in the same chapter**: if their save is in an earlier chapter they're asked to play on to yours, if it's
@@ -27,8 +43,9 @@ in a later one to load a save from yours (the join then goes on by itself). In y
 story, doors, enemies and key items, and puts them next to you. Nothing from the joiner's save moves your game. If
 either of you loads a save later, the other's world is sent again, so you both stay in the same world.
 
-**Host and guest:** whoever was playing first is the **host**; the one who joins is the **guest** (if you both start
-together, the game picks one). The guest follows the host's objectives: the goal on the guest's screen is always
+**Host and guest:** in a session, its host is the **host** and the one who joined is the **guest**. Without one,
+whoever was playing first is the host; the one who joins is the guest (if you both start together, the game picks
+one). The guest follows the host's objectives: the goal on the guest's screen is always
 the host's. Story steps, doors, enemies and items are still shared both ways, so either of you can open the way.
 If the host leaves, the guest carries on alone, and whoever comes next joins them. F9 shows who leads. To join without typing a SteamID: **F9 > Join a friend** lists
 your Steam friends who are playing with the mod. **F9 > Leave co-op** stops sharing; your game keeps going.
@@ -38,7 +55,9 @@ can play together: the connection goes through Steam either way.
 
 > **This is a test build.** Everything above has been tested with two copies of the game on one PC (a bot as the
 > friend), and in one playtest by two real players (2026-11-29, one in first person, one in third), whose fixes are
-> in this build. Not shared yet: bosses' fights checked by eye, the merchant and upgrades (each your own), saving
+> in this build. Sessions (v0.4) were tested on one Steam account: hosting each kind, Steam's public list, the pages,
+> both games starting together (over the test link). A second player joining a session through Steam needs two
+> accounts and is the next thing to try. Not shared yet: bosses' fights checked by eye, the merchant and upgrades (each your own), saving
 > (each game saves its own), hanging item cages. A first-person player doesn't get the third-person-only cutscenes.
 
 ## What you both need
@@ -49,19 +68,19 @@ can play together: the connection goes through Steam either way.
 - **Windows only:** the **.NET 10 runtime** ("`.NET Runtime 10`", Windows x64) from
   https://dotnet.microsoft.com/download/dotnet/10.0. The installer tells you if it's missing. (On Linux / SteamOS
   the installer puts it inside the game's Proton folder for you.)
-- Each other's **SteamID64**: the 17-digit number starting with `7656119`. You can find it in your Steam
-  profile's web address, or on the Account details page in Steam.
+- Only for "Join a friend" without a session: each other's **SteamID64** (the 17-digit number starting with
+  `7656119`, in your Steam profile's web address). Sessions need none: the installer lets you skip it.
 
 ## Install on Windows
 
 1. Close the game.
-2. Download **village-coop-v0.3.zip** from the release page and unzip it anywhere.
+2. Download **village-coop-v0.4.zip** from the release page and unzip it anywhere.
 3. Double-click **Install.cmd**. It:
    - finds Resident Evil Village in your Steam libraries;
    - downloads **REFramework** (the tested nightly-01433 build) from its official GitHub release and checks each
      file's SHA-256 before using it;
    - copies the mod into the game's `reframework` folder;
-   - asks for your **friend's SteamID64**.
+   - asks for your **friend's SteamID64** (Enter skips it: sessions don't need it).
    If another mod already put a different `dinput8.dll` in the game folder, it asks before replacing it and keeps
    the old one as `dinput8.dll.backup`.
 4. Start the game from Steam. **The first start takes a few minutes longer** while REFramework sets itself up.
@@ -71,7 +90,7 @@ can play together: the connection goes through Steam either way.
 1. Close the game. On a Steam Deck, switch to **Desktop Mode** (Steam button > Power > Switch to Desktop).
 2. Start the game once from Steam and quit at the title screen if you never played it on this machine (this makes
    the game's Proton folder).
-3. Download **village-coop-v0.3-linux.tar.gz** from the release page (the .zip has the same files), extract it
+3. Download **village-coop-v0.4-linux.tar.gz** from the release page (the .zip has the same files), extract it
    anywhere (on the Deck: right-click > Extract > Extract archive here), open a terminal in the extracted folder
    (Konsole: right-click in the folder > Open Terminal Here) and run:
 

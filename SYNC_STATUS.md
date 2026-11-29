@@ -176,3 +176,19 @@ Facts for the in-game "Co-op" line (docs/superpowers/plans/2026-11-29-coop-in-ga
   `getMenuData()`. Handlers `onRestart`, `onOption`, `onKeyHelp`, `onRecord`, `onPhotoMode`, `onQuit` (void).
 * **Main menu without a save loaded:** the game's player is the menu's own Ethan (`pl9000`, folder `MainMenu`); the
   mod doesn't count that as play (`coop8_menu_player`).
+
+## Sessions and the Co-op line (v0.4, 2026-11-29)
+
+* **Co-op line** in the game's main menu (coop8_gamemenu.lua): shown in the game's own list; the real mouse and keys
+  on a bot window: Co-op opens the page, a click or Enter runs a line, Esc / Backspace / pad B go back
+  (t_gamemenu_input.py 5/5); the game's own entries stay in place (t_gamemenu_stress, 250 cycles).
+* **Sessions** (CoopNet.cs CoopSession, coop8_lobby.lua): Steam lobbies for two, Public / Friends only / Invite only.
+  On the real Steam with one account (bot A): hosting Invite only and Public, the session data, leaving, Steam's
+  public list returning our own lobby through the mod's filters (and not listing it), a bad join failing
+  (t_session.py 7/7). The session logic against a fake Steam: 17 tests (dev/cstest), including the host leaving
+  (the guest leaves too), other versions never listed or joined, Steam not answering (15 s).
+* **Starting together** over the bots' test link: the host's real start sends one "lobbystart" (nothing on the
+  press or after backing out); the guest loads its own latest save in its own view mode, a start from before it
+  joined is ignored, and one that arrives in play leaves the game alone (t_lobby_host 4/4, t_lobby_guest.py 5/5).
+* **Not tested yet:** a second Steam account joining a session (Friends only, Public), an invite arriving through
+  Steam, the link between two different PCs in a session. The pause menu has no Co-op line yet: F9 has a Session line.
