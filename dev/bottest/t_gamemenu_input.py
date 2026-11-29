@@ -1,0 +1,82 @@
+"""t_gamemenu_input.py (dev test, plan Task 2 RF2 / RF3): the Co-op line and a page with the REAL mouse and keyboard
+in a bot copy at the main menu (keys and clicks only to that copy's window, only after the owner has been idle; see
+botkeys.py). A test page is registered first (lines One / Two / Back).
+
+    python -I t_gamemenu_input.py B
+
+Steps: click Co-op -> the page; click "Two" -> its line ran; Esc -> the game's list again, still in the main menu;
+click Co-op again, Enter on "One" -> ran; the page's Back line -> the game's list. Prints PASS / FAIL lines, "TGI n/m".
+"""
+import os, sys, time
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import v8bots  # noqa: E402
+import botkeys  # noqa: E402
+
+ROW_Y = [0.552, 0.599, 0.645, 0.691, 0.737, 0.784, 0.830]     # the list's seven rows (window fractions, 1128x634)
+SETUP = """
+TGI = { ran = nil }
+coop8_gamemenu_register("main", function()
+    return { title = "Test", lines = {
+        { label = "One", hint = "the first line", run = function() TGI.ran = 1 end },
+        { label = "Two", hint = "the second line", run = function() TGI.ran = 2 end },
+        { label = "Back", hint = "back", run = function() coop8_gamemenu_back("main") end } } }
+end)
+return "registered"
+"""
+STATE = """
+local sc = sdk.call_native_func(sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene")
+local go = sc:call("findGameObject(System.String)", "GUIMainMenu")
+local m = go and go:call("getComponent(System.Type)", sdk.typeof("app.GUIMainMenu"))
+local drawn = go and go:call("get_DrawSelf")
+local sl = m and m:call("get_scrollList")
+return string.format("%s|%s|%s|%s", tostring(coop8_gamemenu_state("main")), tostring(TGI and TGI.ran), tostring(drawn),
+    tostring(sl and sl:call("get_ItemCount")))
+"""
+
+
+def state(c):
+    ok, r = v8bots.lua(c, STATE, 15)
+    parts = str(r).strip().split("|") + ["?"] * 4
+    return parts[0], parts[1], parts[2], parts[3]
+
+
+def main(c):
+    rows = []
+
+    def check(name, ok, detail):
+        rows.append(ok)
+        print(("PASS " if ok else "FAIL ") + name + ": " + detail, flush=True)
+
+    print(v8bots.lua(c, SETUP, 15))
+    botkeys.send(c, "click", ["0.501", str(ROW_Y[6])])
+    time.sleep(1.0)
+    st, ran, drawn, n = state(c)
+    check("click Co-op opens the page", st == "page" and n == "3", f"state={st} rows={n}")
+    botkeys.send(c, "click", ["0.501", str(ROW_Y[1])])
+    time.sleep(1.0)
+    st, ran, drawn, n = state(c)
+    check("click a page line runs it", ran == "2" and st == "page", f"ran={ran} state={st}")
+    botkeys.send(c, "esc", [])
+    time.sleep(1.0)
+    st, ran, drawn, n = state(c)
+    check("Esc on a page: the game's list, still in the main menu (RF3)", st == "game" and drawn == "true" and n == "7",
+          f"state={st} menu drawn={drawn} rows={n}")
+    botkeys.send(c, "click", ["0.501", str(ROW_Y[6])])
+    time.sleep(1.0)
+    v8bots.lua(c, "TGI.ran = nil return 1", 10)
+    botkeys.send(c, "up", [])                       # the page opens on its first line; Up wraps to Back, Down back to One
+    botkeys.send(c, "down", ["enter"])
+    time.sleep(1.0)
+    st, ran, drawn, n = state(c)
+    check("Enter on a page line runs it", ran == "1" and st == "page", f"ran={ran} state={st}")
+    botkeys.send(c, "click", ["0.501", str(ROW_Y[2])])  # "Back"
+    time.sleep(1.0)
+    st, ran, drawn, n = state(c)
+    check("the page's Back line: the game's list", st == "game" and n == "7", f"state={st} rows={n}")
+    print(f"TGI {sum(rows)}/{len(rows)}")
+    return 0 if all(rows) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1] if len(sys.argv) > 1 else "B"))
