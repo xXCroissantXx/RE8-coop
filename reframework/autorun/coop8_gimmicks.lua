@@ -171,6 +171,10 @@ local function break_barricade(go, id)
 end
 local function set_state(p, id, state, why)
     if p.state == state then return end
+    -- never back from a finished state to its own base: the friend's late "Open" took the crest gate here from
+    -- Open_PE back to Open (it replayed the opening; bot B 2026-11-29). The gate now opens by its own flow on each
+    -- side (item-use slots below), so the two games' "Open" can cross.
+    if p.state == state .. "_PE" then return end
     -- A "finished" state (..._PE: the crest gate's sm80_075_Gimmick_Open_PE) is reached through its base state, whose
     -- animation plays to the end first. Set straight away, the gate's open clip restarted at frame 0 - shut, with
     -- its colliders (playtest 2026-11-29: the owner couldn't pass the gate the friend opened; bot B: Open -> frame
@@ -420,9 +424,142 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
     if not (c and break_crate(id, c, "friend's")) then G.crate_pending[id] = os.clock() end
 end
 
+-- Item-use slots (2026-11-29, playtest + bots A / B). The crest gate (sm80_075_TempleGate_00_3KeyLock) has three
+-- slots, CheckTemplateGate_ItemPos{A,B,C}, each with an "ItemUseCheck" object (app.ItemUseCheckParam): its tree goes
+-- InteractCheck -> ... -> RemoveItem (the crest out of the inventory) -> Success when a crest is used there, and the
+-- crest's picture (sm90_016/017/018_TempleRelief{A,B,C}_00_Set, the slot's PropsProgressSetParam target) shows while
+-- its props progress is 1. With all three on Success the gate's own flow opens it: TemplateGate_MainFlow -> AllOff,
+-- its Gimmick child GimmickStart -> Wait -> MessageDisplay -> GimmickEnd, motion state Open -> Open_PE, colliders 0
+-- off (the shut gate's blocker) and 3, 4 on. Only the gate's motion state used to be shared: the friend's "Open"
+-- played the clip here and nothing else - no crests, the blocker still on (playtest: the owner couldn't pass; bot
+-- walk test: blocked at the gate). Now the slots and the pictures' progress are shared, and the gate opens here by its
+-- own flow (bot walk test: through). Forward only: a slot only goes to Success, a progress only goes up (an older save
+-- loaded on one side never takes a crest out of the other).
+--   useslot <slot id>      a slot reached Success there; here RemoveItem (this game's copy of the shared key item
+--                          goes too; the tree goes on to Success) or Success
+--   prog <prop id> <n>     a slot's progress target (the crest's picture) has progress n there
+-- ids: "<set model>@<its x,y,z>/<object>" - the slot's parent (CheckTemplateGate_ItemPosB) or the picture, under the
+-- first set model above it (the gate). The slots and pictures sit on the gate's doors and move when it opens (bot A:
+-- relief B 1.8,-33.3,82.4 -> 1.4,-33.4,82.2), so with their own positions in it the id changed mid-game: a moved
+-- picture looked like a new one (sent back to the friend), and a re-sync from an opened gate never matched a shut one.
+local SLOT_PENDING_FOR = 1800
+G.slot_state, G.prog_state = G.slot_state or {}, G.prog_state or {}
+G.slot_pending, G.prog_pending, G.slot_applying = G.slot_pending or {}, G.prog_pending or {}, {}
+local function anchored_id(go)
+    local up = go:call("get_Transform")
+    for _ = 1, 4 do
+        up = up and up:call("get_Parent")
+        local ag = up and up:call("get_GameObject")
+        local an = ag and ag:call("get_Name")
+        if an and an:match("^sm%d+_") then
+            local p = up:call("get_Position")
+            return string.format("%s@%.1f,%.1f,%.1f/%s", an:gsub("%s", "_"), p.x, p.y, p.z, (go:call("get_Name"):gsub("%s", "_")))
+        end
+    end
+    return nil
+end
+-- every item-use slot under a set model: id -> { bt, node }; and their progress targets: id -> { pc, prog }
+local function slots_now()
+    local slots, progs = {}, {}
+    for _, p in ipairs(find_all("app.ItemUseCheckParam") or {}) do
+        pcall(function()
+            local go = p:call("get_GameObject")
+            local parent = go:call("get_Transform"):call("get_Parent")
+            local id = parent and anchored_id(parent:call("get_GameObject"))
+            if not id then return end
+            local bt = go:call("getComponent(System.Type)", sdk.typeof("via.behaviortree.BehaviorTree"))
+            if not bt or (safe(bt.call, bt, "getTreeCount") or 0) == 0 then return end
+            slots[id] = { bt = bt, node = safe(bt.call, bt, "getCurrentNodeName", 0) }
+            local pp = go:call("getComponent(System.Type)", sdk.typeof("app.PropsProgressSetParam"))
+            local list = pp and safe(pp.get_field, pp, "PropsProgressSetObjectList")
+            for i = 0, (list and safe(list.call, list, "get_Count") or 0) - 1 do
+                local u = safe(list.call, list, "get_Item", i)
+                local tg = u and safe(u.get_field, u, "PropsGimmickProgressGameObject")
+                local pc = tg and safe(tg.call, tg, "getComponent(System.Type)", sdk.typeof("app.PropsConfigure"))
+                local st = pc and safe(pc.call, pc, "get_status")
+                local tid = st and anchored_id(tg)
+                if tid then progs[tid] = { pc = pc, prog = safe(st.get_field, st, "GimmickProgress") } end
+            end
+        end)
+    end
+    return slots, progs
+end
+local function use_slot(id, s, why)
+    if s.node == "Success" then return true end
+    G.slot_applying[id] = os.clock()
+    local node = safe(s.bt.call, s.bt, "hasNode(System.String)", "RemoveItem") and "RemoveItem" or "Success"
+    local ok = pcall(s.bt.call, s.bt, "setCurrentNode(System.String, System.UInt32, via.behaviortree.SetNodeInfo)", node, 0, nil)
+    log(string.format("item slot %s: used here too (%s): %s -> %s, ok=%s", id, why, tostring(s.node), node, tostring(ok)))
+    return ok
+end
+local function set_prog(tid, t, n, why)
+    if (t.prog or 0) >= n then return true end
+    G.slot_applying[tid] = os.clock()
+    local order = safe(t.pc.call, t.pc, "get_order")
+    local ok = order ~= nil and pcall(order.call, order, "PropsSetProgressGimmick", n)
+    log(string.format("progress %s: %s -> %d here too (%s), ok=%s", tid, tostring(t.prog), n, why, tostring(ok)))
+    return ok
+end
+local slot_t = 0
+local function poll_slots(now)
+    if now - slot_t < 0.5 then return end
+    slot_t = now
+    local settled = coop8_settled == nil or coop8_settled(now) == true      -- (coop8_story.lua: loaded and steady)
+    local slots, progs = slots_now()
+    for id, s in pairs(slots) do
+        local was = G.slot_state[id]
+        G.slot_state[id] = s.node
+        local mine = not (G.slot_applying[id] and now - G.slot_applying[id] < 10)
+        if s.node == "Success" and was and was ~= "Success" and was ~= "Init" and mine and settled and coop8_send_event then
+            coop8_send_event("useslot " .. id)
+            log("item slot " .. id .. ": used here, told the friend")
+        end
+        local p = G.slot_pending[id]
+        if p and (now - p > SLOT_PENDING_FOR or use_slot(id, s, "friend's, waited for it")) then G.slot_pending[id] = nil end
+    end
+    for tid, t in pairs(progs) do
+        local was = G.prog_state[tid]
+        G.prog_state[tid] = t.prog
+        local mine = not (G.slot_applying[tid] and now - G.slot_applying[tid] < 10)
+        if t.prog and was and t.prog > was and mine and settled and coop8_send_event then
+            coop8_send_event(string.format("prog %s %d", tid, t.prog))
+            log(string.format("progress %s: %d here, told the friend", tid, t.prog))
+        end
+        local p = G.prog_pending[tid]
+        if p and (now - p.t > SLOT_PENDING_FOR or set_prog(tid, t, p.n, "friend's, waited for it")) then G.prog_pending[tid] = nil end
+    end
+end
+coop8_resync_providers[#coop8_resync_providers + 1] = function()
+    if coop8_gimmicks_gen ~= GEN then return nil end
+    local out = {}
+    local slots, progs = slots_now()
+    for id, s in pairs(slots) do if s.node == "Success" then out[#out + 1] = "useslot " .. id end end
+    for tid, t in pairs(progs) do if (t.prog or 0) > 0 then out[#out + 1] = string.format("prog %s %d", tid, t.prog) end end
+    return out
+end
+coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
+    if coop8_gimmicks_gen ~= GEN then return end
+    local sid = text:match("^useslot (%S+)$")
+    if sid then
+        local s = (slots_now())[sid]
+        if not (s and use_slot(sid, s, "friend's")) then G.slot_pending[sid] = os.clock() end
+        return
+    end
+    local tid, n = text:match("^prog (%S+) (%d+)$")
+    if tid then
+        n = tonumber(n)
+        local _, progs = slots_now()
+        local t = progs[tid]
+        if not (t and set_prog(tid, t, n, "friend's")) then G.prog_pending[tid] = { t = os.clock(), n = n } end
+    end
+end
+
 re.on_frame(function()
     if coop8_gimmicks_gen ~= GEN then return end
-    local ok, err = pcall(poll, os.clock())
+    -- the slots first: a gate's own opening follows them, so "useslot" goes out before its motion state's "fsm"
+    local ok, err = pcall(poll_slots, os.clock())
+    if not ok then log("slot poll error: " .. tostring(err)) end
+    ok, err = pcall(poll, os.clock())
     if not ok then log("poll error: " .. tostring(err)) end
     ok, err = pcall(poll_crates, os.clock())
     if not ok then log("crate poll error: " .. tostring(err)) end

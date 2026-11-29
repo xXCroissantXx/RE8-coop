@@ -586,13 +586,19 @@ function coop8_send_resync(why)
 end
 local function say_hello(why)
     local now = os.clock()
-    if now - hello_t < 10 or not coop8_send_event then return end
+    if now - hello_t < 10 or not coop8_send_event then return false end
     hello_t = now
     -- "hello <s>": s = seconds this game has been playing without the friend (coop8_join.lua picks host / joiner)
     local alone = coop8_join_alone and coop8_join_alone()
     coop8_send_event(alone and string.format("hello %.0f", alone) or "hello")
     log("hello sent (" .. why .. ")")
+    return true
 end
+-- Our own game loading counts as the friend coming back (2026-11-29, bots): it has no player for a moment (the frame
+-- loop below), and once it is settled again it says hello, so the friend answers with its whole state. Before, a
+-- game that loaded an older save stayed on it: the host reloaded and the crest gate the friend had opened was shut
+-- again, without the crests, for good (the friend's game had never left, so nobody said hello).
+local our_load = false
 local function watch_link(now)
     if now - status_t2 < 2 then return end
     status_t2 = now
@@ -606,7 +612,13 @@ local function watch_link(now)
         say_hello("our link restarted")
     end
     local here = coop8_friend_pos and coop8_friend_pos(now) ~= nil
-    if here and not friend_was_here then say_hello("the friend is back") end
+    if here and not friend_was_here then
+        -- the answer changes this game's world: only once it is settled (loaded and steady); and again at the next
+        -- look if a hello went out less than 10 s ago (it wasn't sent)
+        if coop8_settled and not coop8_settled(now) then return end
+        if not say_hello(our_load and "our game loaded" or "the friend is back") then return end
+        our_load = false
+    end
     friend_was_here = here
 end
 coop8_event_handlers = coop8_event_handlers or {}
@@ -751,6 +763,7 @@ re.on_frame(function()
         local player = get_player()
         if not player then
             if G.state ~= "none" then destroy_ghost() end
+            friend_was_here, our_load = false, true       -- loading: hello again once back (see watch_link)
             return
         end
         -- (2026-11-28, profile) Opening a file costs ~0.7 ms here (fs.read or io.open alike), the most expensive

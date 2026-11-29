@@ -63,7 +63,8 @@ local function door_request(d, name, front, angle)
         local sp = sdk.create_instance("app.DoorRequestStateSubParam", true)   -- (the plain call returns nil)
         if not sp then return false end
         d.sp = sp:add_ref()
-        pcall(d.sp.call, d.sp, ".ctor")
+        -- (no ".ctor" call: its only constructor takes 11 arguments; the 0-argument call never ran and only logged
+        --  "Invalid number of arguments ... DoorRequestStateSubParam..ctor". The fields are set below.)
     end
     pcall(d.sp.set_field, d.sp, "Front", front == true)
     pcall(d.sp.set_field, d.sp, "Immediate", false)

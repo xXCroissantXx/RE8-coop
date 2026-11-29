@@ -44,7 +44,11 @@ function coop8_join_alone() return J.alone end
 function coop8_join_role() return J.role end
 
 -- What a joiner may send: only the join talk (and the enemy tie-break number, which carries no state).
-local ALLOW = { "^hello", "^join", "^erank ", "^goalsask$", "^gparts " }     -- gparts: the joiner's own body's look
+-- (2026-11-29) and the joiner's own body: its look (gparts) and its weapon / arms / sounds / what it carries (the w...
+-- lines of coop8_weapons.lua and coop8_carry.lua: they only change how its body looks in the host's game). Held back,
+-- the host saw the joiner with no knife for the whole join (bots).
+local ALLOW = { "^hello", "^join", "^erank ", "^goalsask$", "^gparts ", "^wequip ", "^wres ", "^wpose ", "^wsnd ", "^wshot ",
+    "^wlegs ", "^wext ", "^wjack ", "^wpick ", "^wcarry " }
 function coop8_join_allows(text)
     if coop8_join_gen ~= GEN or J.role ~= "joiner" then return true end
     for _, p in ipairs(ALLOW) do if tostring(text):find(p) then return true end end
@@ -151,8 +155,10 @@ local function joiner_step(now)
             say("Your friend is in an earlier chapter (" .. J.host_chapter .. "). Load a save from there to play together.")
             if coop8_send_event then coop8_send_event("joinahead " .. mine) end
         end
-    elseif J.phase == "behind" then
-        -- played on into the host's chapter by itself (with its map): now the usual catch-up
+    elseif J.phase == "behind" or J.phase == "ahead" then
+        -- played on into the host's chapter by itself (with its map), or - ahead - loaded a save from there as the
+        -- message says: now the usual catch-up. ("ahead" had no way out: bot A stayed a joiner for 1.5 h after
+        -- loading a save from the host's chapter, everything it sent held back - no knife, no crests, 2026-11-29.)
         local mine = coop8_current_chapter and coop8_current_chapter()
         if mine and mine == J.host_chapter and coop8_settled and coop8_settled(now) then
             J.phase, J.t, J.quiet_t = "story", now, nil
