@@ -1,6 +1,6 @@
 """build_zip.py (dev): build the release packages from the current shipped files (no dev tools).
 
-    python -I dev/build_zip.py            version from coop8_menu.lua (local VERSION = "0.3")
+    python -I dev/build_zip.py            version from coop8_menu.lua (local VERSION = "0.4")
 
 Makes dist/village-coop-v<version>.zip (Windows, and everything) and dist/village-coop-v<version>-linux.tar.gz
 (Linux / SteamOS: the same files, the .sh scripts executable). Both unpack to one folder village-coop-v<version>/.
@@ -16,6 +16,14 @@ FILES = ["install-village-coop.ps1", "Install.cmd", "Uninstall.cmd", "install-li
 FILES += ["reframework/autorun/" + f for f in sorted(os.listdir(os.path.join(ROOT, "reframework", "autorun"))) if f.endswith(".lua")]
 with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as f:
     assert f"v{VERSION} " in f.readline(), "README title has another version"
+
+# The installers copy (and remove) the mod by their own lists: those must be exactly the shipped scripts and the
+# plugin (final review 2026-11-29: v0.4's two new scripts were packaged but not installed).
+SHIPPED = sorted(f for f in FILES if f.startswith("reframework/autorun/") or f.endswith("CoopNet.cs"))
+for inst, rx in (("install-village-coop.ps1", r'\$OurFiles = @\((.*?)\)'), ("install-linux.sh", r'OUR_FILES=\((.*?)\)')):
+    body = re.search(rx, open(os.path.join(ROOT, inst), encoding="utf-8").read(), re.S).group(1)
+    listed = sorted(x.replace("\\", "/") for x in re.findall(r'"([^"]+)"', body))
+    assert listed == SHIPPED, f"{inst} installs {sorted(set(listed) ^ set(SHIPPED))} differently from the package"
 
 
 def read(f):
