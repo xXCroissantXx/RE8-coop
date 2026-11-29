@@ -297,15 +297,22 @@ def on_fscreen(c):
     return lua(c, snip("fscreen.lua"), 5).startswith("FSCREEN")
 
 
+def transition_running(c):
+    return lua(c, 'local s = sdk.get_managed_singleton("app.SceneTransitionManager") '
+                  'return tostring(s and s:call("get_isRunningTransition"))', 5).strip() == "true"
+
+
 def press_continue(c, pid, deadline):
     """After a load Village waits on "F to continue" (GUISceneLoading drawn, transition at MainLoopNo 12, player
     not placed; seen 2026-11-26). Press F there, only while the owner is idle; never once the player is in the
     game (F is "interact")."""
     while time.time() < deadline:
         ok, _ = in_game(c)
-        if ok:
+        fscreen = on_fscreen(c)
+        # (first person: placed while the loading screens are still up, 2026-11-29): in only once no transition runs
+        if ok and not fscreen and not transition_running(c):
             return True
-        if not on_fscreen(c):
+        if not fscreen:
             time.sleep(3)          # still loading
             continue
         if idle_seconds() < IDLE_NEEDED:

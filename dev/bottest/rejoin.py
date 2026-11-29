@@ -14,7 +14,20 @@ sys.path.insert(0, HERE)
 import start_pair as sp
 
 
-def main(c):
+MODE_LUA = """local tps = %s
+local stm = sdk.get_managed_singleton("app.SceneTransitionManager")
+local grm = sdk.get_managed_singleton("app.GameRecordManager")
+if stm then pcall(stm.call, stm, "set_isBootTPSModeFlg", tps) end
+if grm then pcall(grm.call, grm, "setTPSMode", tps) end
+return "boot flag=" .. tostring(stm and stm:call("get_isBootTPSModeFlg")) .. " record=" .. tostring(grm and grm:call("isTPSMode"))"""
+
+
+def set_mode(c, mode):
+    if mode:
+        sp.log(f"{c}: {mode}: {sp.lua(c, MODE_LUA % ('true' if mode == 'tps' else 'false'))}")
+
+
+def main(c, mode=None):
     if c not in sp.COPIES:
         print("copy A or B"); return 2
     pid = sp.copy_pids().get(c)
@@ -38,10 +51,12 @@ def main(c):
         sp.log(f"{c}: no title screen"); return 1
     subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", os.path.join(HERE, "mute_bots.ps1"), "-Only", c],
                    capture_output=True, text=True)
+    set_mode(c, mode)
     for _ in range(6):
         sp.gui_call(c, "app.GUITitle", "onMainMenu")
         if sp.wait_gui(c, "GUIMainMenu", 15):
             break
+    set_mode(c, mode)
     for _ in range(6):
         sp.gui_call(c, "app.GUIMainMenu", "onContinue")
         if sp.wait_gui(c, "GUIDialog", 12):
@@ -59,4 +74,6 @@ def main(c):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1] if len(sys.argv) > 1 else "B"))
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    mode = "fps" if "--fps" in sys.argv else "tps" if "--tps" in sys.argv else None
+    sys.exit(main(args[0] if args else "B", mode))

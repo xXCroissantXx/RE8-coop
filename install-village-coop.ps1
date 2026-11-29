@@ -176,6 +176,6 @@ $cfg.mode = "steam"
 [IO.File]::WriteAllText($cfgPath, ($cfg | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
 Say "Co-op settings saved: Steam mode, friend $($cfg.peerSteamId)."
 Say ""
-Say "Done. Start Resident Evil Village from Steam, switch on third-person mode, and load into the game."
+Say "Done. Start Resident Evil Village from Steam and load into the game (first or third person)."
 Say "The first start takes a few minutes longer while REFramework sets itself up."
 if (-not $NoPause) { Read-Host "Press Enter to close" | Out-Null }

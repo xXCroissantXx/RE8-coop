@@ -110,3 +110,39 @@ Measured in a bot copy by timing every callback of the shipped scripts (`dev/bot
 - The enemy scene scan (the safety check against destroyed enemies) runs only on frames where something touches an enemy. While the friend moves enemies here, that is still every frame.
 - `coop8_in_play()` for the other scripts is cached for 0.2 s (it scans the scene for loading screens).
 - The bot copies also run the dev bridge (two file reads, 20 times a second), so a bot copy is slower than a player's game.
+
+## First person (2026-11-29)
+
+Each player can now play in first or third person; the Gold Edition / Winters' Expansion is still needed, because the
+friend's body is built from the third-person Ethan's files.
+
+- **The friend's body in a first-person game.** The first-person player (`Character/Ch/ch01/0000`, bank
+  `ch01_0000Bank`) has none of the third-person body's animation assets, so `coop8_ghost.lua` loads the motion bank,
+  joint map and cloth chain by path (`_GE/Character/Ch/Animation/ch01_1000/...`). The clip lists aren't in memory
+  then, so the first stand clip doesn't bind; the body asks again every 0.5 s (bound on the second try in the test).
+- **Moves sent from a first-person game.** First person has no upper-body layer: with a weapon, everything plays on
+  layer 0 from that weapon's list, and the numbers differ from third person (handgun aim 2100/2200 vs 3200...).
+  `coop8_weapons.lua` reads the clip's name and sends the third-person pose slot that every weapon list has
+  (Aim_Loop -> 2101 AimIdle, or 2130 AimMove above 0.5 m/s; AimShoot -> 2153; Reload -> 2170; knife Pose_* -> its
+  aim). Without a weapon the layer-0 clips are the same numbers except 11, which a table renumbers (catalogues of
+  both banks from `dev/bottest/snip/anim_catalog.lua`, matched by clip name; the catalogues are game data, kept
+  out of the repo).
+- **Bot test (A third person, B first person):**
+  - B built the friend's body from the files, with the clip bound and shown at A's position. Screenshot from inside
+    its head: the bots stood on the same spot.
+  - Every pose slot played on both copies of the body (B's built from the files):
+    - handgun: 2100, 2101, 2102, 2130, 2153, 2170, 2200, 2250;
+    - knife: 2100, 2101, 2130, 2153.
+  - The gun punch (2350) doesn't play in either game, from a first- or third-person sender alike; the arms then
+    follow the legs.
+  - The clip-name mapping, read from B's real handgun and knife lists, gave the expected slot for all 23 clips
+    checked.
+  - Chapter sharing works across modes: a chapter jump took both games to Chapter2_2.
+- **Not checked by eye yet:** a first-person player walking, aiming and shooting, seen from the other game. The bot
+  copies' save leaves both games in a held story event, where the player can't aim. Also unchecked: the gun's
+  position in the friend's hand when they play in first person (it is sent as an offset from the hand joint, which may
+  differ between the two skeletons), and crouching with a gun in first person (no crouch clip plays then, so the body
+  may stand).
+- Bot harness: in first person, bot B's walking script opened the pause menu during a story scene (gone with the
+  walker off). `rejoin.py` now takes `--fps` / `--tps`, the starter waits for the loading transition to end, and
+  `winshot.py` takes screenshots with no extra packages.

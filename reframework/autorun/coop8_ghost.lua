@@ -5,7 +5,7 @@
 -- What it does:
 --   * sends our player's state to CoopNet.cs (reframework/data/coopnet_tx.txt, "S <sample>" line, ~30 Hz);
 --   * reads friend 1's samples from coopnet_rx.txt ("@S1" block) and replays them 0.15 s behind;
---   * shows the friend as a full-body third-person Ethan (Gold Edition meshes, needs third-person mode on),
+--   * shows the friend as a full-body third-person Ethan (Gold Edition meshes; in first person too, 2026-11-29),
 --     animated with Ethan's own walk / jog / crouch clips chosen from the friend's movement.
 --
 -- Sample line (CoopNet.cs TryParseLine): seq t px py pz qx qy qz qw bank id frame lookYaw lookPitch
@@ -128,6 +128,26 @@ local function set_drawn(on)
     G.shown = on
 end
 
+-- First person (2026-11-29): our player is then the first-person Ethan (Character/Ch/ch01/0000, bank ch01_0000Bank)
+-- and has none of the third-person body's animation assets, so the friend's body loads them by path (the Gold
+-- Edition files are there in either mode). Paths read from the third-person player in game.
+local TPS_ASSETS = {
+    bank = { "via.motion.MotionBankResource", "via.motion.MotionBankResourceHolder",
+        "_GE/Character/Ch/Animation/ch01_1000/motbank/ch01_1000Bank.motbank" },
+    jmap = { "via.motion.JointMapResource", "via.motion.JointMapResourceHolder",
+        "_GE/Character/Ch/Animation/ch01_1000/pl0000_JointMap.jmap" },
+    chain = { "via.motion.ChainResource", "via.motion.ChainResourceHolder", "_GE/Character/Ch/ch01/1200/1200/ch01_1200.chain" },
+}
+local function tps_asset(kind)
+    local a = TPS_ASSETS[kind]
+    local r = safe(sdk.create_resource, a[1], a[3])
+    if not r then log("couldn't load " .. a[3]) return nil end
+    r:add_ref()
+    local h = safe(r.create_holder, r, a[2])
+    if h then h:add_ref() end
+    return h
+end
+
 local function holders(path)
     local r = sdk.create_resource("via.render.MeshResource", path .. ".mesh"); r:add_ref()
     local h = r:create_holder("via.render.MeshResourceHolder"); h:add_ref()
@@ -195,15 +215,17 @@ local function build_ghost(player)
     G.upper_clip = nil
     local db = sdk.create_instance("via.motion.DynamicMotionBank")
     if db then db = db:add_ref(); safe(db.call, db, ".ctor"); safe(mo.call, mo, "setDynamicMotionBankCount", 1); safe(mo.call, mo, "setDynamicMotionBank", 0, db) end
-    local bank = pm and pm:call("get_MotionBankAsset")
+    -- third person: the player's own assets (the same files); first person: loaded by path
+    local own = player_is_tps(player)
+    local bank = own and pm and safe(pm.call, pm, "get_MotionBankAsset") or tps_asset("bank")
     if bank then safe(bank.add_ref, bank); mo:call("set_MotionBankAsset", bank) end
-    local jm = pm and safe(pm.call, pm, "get_JointMap")
+    local jm = own and pm and safe(pm.call, pm, "get_JointMap") or tps_asset("jmap")
     if jm then safe(jm.add_ref, jm); safe(mo.call, mo, "set_JointMap", jm) end
     safe(mo.call, mo, "setupMotionBank")
     G.motion = mo
     -- Jacket/hood secondary bones (without them the hoodie pokes through the jacket at the waist).
     local pc = player:call("getComponent(System.Type)", sdk.typeof("via.motion.Chain"))
-    local chain_asset = pc and safe(pc.call, pc, "get_ChainAsset")
+    local chain_asset = own and pc and safe(pc.call, pc, "get_ChainAsset") or tps_asset("chain")
     if chain_asset then
         local c = add(G.root, "via.motion.Chain")
         if c then safe(chain_asset.add_ref, chain_asset); safe(c.call, c, "set_ChainAsset", chain_asset) end
@@ -599,7 +621,7 @@ end
 
 -- Per frame ---------------------------------------------------------------------------------------------------
 local prev = nil
-local status_t = 0
+local status_t = 0   -- (unused since first person works, 2026-11-29)
 local now_err_t = -1
 local RX_HZ, rx_t = 30, -1
 re.on_frame(function()
@@ -621,10 +643,6 @@ re.on_frame(function()
         end
 
         if G.state == "none" then
-            if not player_is_tps(player) then
-                if now - status_t > 10 then status_t = now; log("third-person mode is off: the friend's body needs it (Gold Edition)") end
-                return
-            end
             if #buf > 0 then build_ghost(player) end
             return
         end
@@ -633,7 +651,13 @@ re.on_frame(function()
             if active > 0 then
                 play(CLIP.stand)
                 local endf = G.layer and tonumber(safe(G.layer.call, G.layer, "get_EndFrame") or 0) or 0
-                if endf > 0 then G.state = "ready"; log("ghost ready (clip bound)") end
+                if endf > 0 then G.state = "ready"; log("ghost ready (clip bound)")
+                elseif now - (G.clip_t or 0) > 0.5 then
+                    -- First person: the clip lists aren't in memory yet (nothing else uses them) and the first
+                    -- request finds nothing (2026-11-29: clip 10, EndFrame 0): ask again until one binds.
+                    G.cur_clip = nil
+                    if now - G.t_build > 30 then log("stand clip never bound: removing the ghost"); destroy_ghost() end
+                end
             elseif now - G.t_build > 20 then
                 log("animation bank never loaded: removing the ghost"); destroy_ghost()
             end

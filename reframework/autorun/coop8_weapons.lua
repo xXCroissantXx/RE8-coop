@@ -138,13 +138,105 @@ function jack_key_for(player_go)
     return nil
 end
 coop8_weapons_jack_id = jack_id
+
+-- First person (2026-11-29) ------------------------------------------------------------------------------------
+-- The first-person Ethan (bank Character/Ch/Animation/ch01_0000/motbank/ch01_0000Bank.motbank) has no upper-body
+-- layer: with a weapon (TargetBankType not 0) everything plays on layer 0 from that weapon's list (ids 2xxx where
+-- third person has 3xxx...). The friend's body is the third-person Ethan, whose weapon lists have the same named
+-- slots for every weapon (2001 ReadyIdle, 2101 AimIdle, 2130 AimMove, 2153 AimAttack, 2170 Reload...: frames -1,
+-- picked by the bank type), so our clip's NAME is turned into that slot and sent as "wpose".
+-- Without a weapon, layer 0 clips are the same ids in both modes except these (catalogues of both banks, matched by
+-- clip name, dev/bottest/snip/anim_catalog.lua); a few have no third-person clip at all (nil).
+local FP_LEGS = { [490] = 492, [495] = 492, [606] = 605, [608] = 607, [611] = 610, [613] = 612, [623] = 622, [757] = 1757,
+    [780] = 781, [2301] = 2303, [2790] = 2791, [9030] = false }
+local FP_SLOTS = {   -- first match on the clip name wins (knife: Pose_* is its aim, PoseWalk aiming on the move)
+    { "Grapple", nil }, { "AimShoot", 2153 }, { "GuardShoot", 2250 }, { "Shoot", 2153 }, { "Attack", 2153 }, { "1shot", 2153 },
+    { "Aim_Start", 2100 }, { "Aim_In", 2100 }, { "Aim_End", 2102 }, { "Aim_Out", 2102 }, { "Aim", 2101 },
+    { "Pose_Start", 2100 }, { "Pose_End", 2102 }, { "PoseWalk", 2130 }, { "Pose", 2101 },
+    { "Guard_Walk", 2230 }, { "Guard_Damage", 757 }, { "Guard", 2200 }, { "Reload", 2170 }, { "GetWep", 2006 },
+    { "Idle_Start", 2000 }, { "Idle_End", 2002 }, { "Walk", 2030 }, { "Jog", 2030 }, { "Sprint", 2030 },
+    { "ReadyMove", 2030 }, { "Landing", 2330 }, { "Punch", 2350 }, { "Idle", 2001 },
+}
+local AIM_MOVE_ABOVE = 0.5   -- m/s: aiming while moving is AimMove
+local fp = { t = -1, on = false, names = {}, speed = 0, prev = nil }
+local function first_person(now)
+    if now - fp.t >= 1.0 then
+        fp.t = now
+        local m = sdk.find_type_definition("app.UtilApp"):get_method("isTPSGameMode")
+        local ok, v = pcall(m.call, m, nil)
+        fp.on = ok and v == false
+    end
+    return fp.on
+end
+local info_by_idx = nil
+for _, mt in ipairs(sdk.find_type_definition("via.motion.Motion"):get_methods()) do
+    if mt:get_name() == "getMotionInfoByIndex" and #(mt:get_param_types() or {}) == 3 then info_by_idx = mt end
+end
+-- clip id -> name for the weapon list our body uses now (read once per bank type, ~55 clips)
+local function clip_name(mo, bt, id)
+    local t = fp.names[bt]
+    if not t and info_by_idx then
+        t = {}
+        local n = safe(mo.call, mo, "getMotionCount", 0) or 0
+        for i = 0, n - 1 do
+            local info = sdk.create_instance("via.motion.MotionInfo")
+            if info then
+                info = info:add_ref(); safe(info.call, info, ".ctor")
+                if pcall(info_by_idx.call, info_by_idx, mo, 0, i, info) then
+                    local mid, nm = safe(info.call, info, "get_MotionID"), safe(info.call, info, "get_MotionName")
+                    if mid and nm and t[mid] == nil then t[mid] = nm end
+                end
+            end
+        end
+        if n > 0 then fp.names[bt] = t end      -- not cached while the list isn't set up yet
+    end
+    return t and t[id]
+end
+local function fp_slot(name)
+    for _, s in ipairs(FP_SLOTS) do
+        if name:find(s[1], 1, true) then return s[2] end
+    end
+    return nil
+end
+W.fp_clip_name, W.fp_slot = clip_name, fp_slot      -- for checking in game
+-- What a third-person player would send, from our first-person body: wpose ("<slot> <bank type>" or "-") and the
+-- layer-0 clip for wlegs (nil: none).
+local function fp_pose(go, mo, now)
+    local p = safe(function() return go:call("get_Transform"):call("get_Position") end)
+    if p then
+        if fp.prev and now > fp.prev.t then
+            local v = math.sqrt((p.x - fp.prev.x) ^ 2 + (p.z - fp.prev.z) ^ 2) / (now - fp.prev.t)
+            fp.speed = fp.speed * 0.5 + v * 0.5
+        end
+        fp.prev = { x = p.x, z = p.z, t = now }
+    end
+    local L0 = safe(mo.call, mo, "getLayer", 0)
+    local id = L0 and safe(L0.call, L0, "get_MotionID")
+    if not id or id >= 4294967295 then return "-", nil end
+    local bt = safe(mo.call, mo, "get_TargetBankType") or 0
+    if bt == 0 then
+        local leg = FP_LEGS[id]
+        if leg == false then return "-", nil end
+        return "-", leg or id
+    end
+    local name = clip_name(mo, bt, id)
+    local slot = name and fp_slot(name)
+    if not slot then return "-", nil end
+    if slot == 2101 and fp.speed > AIM_MOVE_ABOVE then slot = 2130 end
+    return tostring(slot) .. " " .. tostring(bt), nil
+end
+
 local pose_sent, pose_t = nil, 0
 local function poll_pose(now)
     if now - pose_t < 0.1 then return end
     pose_t = now
     local want = "-"
     local go = player()
-    if go then          -- with or without a weapon (getting hit, recovering... play on layer 1 too)
+    local fp_legs = nil
+    if go and first_person(now) then
+        local mo = safe(go.call, go, "getComponent(System.Type)", sdk.typeof("via.motion.Motion"))
+        if mo then want, fp_legs = fp_pose(go, mo, now) end
+    elseif go then          -- with or without a weapon (getting hit, recovering... play on layer 1 too)
         local mo = safe(go.call, go, "getComponent(System.Type)", sdk.typeof("via.motion.Motion"))
         local L = mo and safe(mo.call, mo, "getLayer", 1)
         local id = L and safe(L.call, L, "get_MotionID")
@@ -179,7 +271,9 @@ local function poll_pose(now)
             end
             if path then ext = path .. " " .. tostring(bk0) .. " " .. tostring(id0) end
         end
-        if is_leg_action(id0) then legs = tostring(id0) .. " " .. tostring(safe(mo.call, mo, "get_TargetBankType") or 0) end
+        if fp.on then          -- first person: only weaponless clips, renumbered to third person's (fp_pose)
+            if fp_legs and is_leg_action(fp_legs) then legs = tostring(fp_legs) .. " 0" end
+        elseif is_leg_action(id0) then legs = tostring(id0) .. " " .. tostring(safe(mo.call, mo, "get_TargetBankType") or 0) end
     end
     if legs ~= legs_sent then
         legs_sent = legs

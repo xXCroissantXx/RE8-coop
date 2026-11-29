@@ -39,8 +39,8 @@ can play together: the connection goes through Steam either way.
 ## What you both need
 
 - **Resident Evil Village on Steam**, fully updated.
-- **Third-person mode** (it comes with the Gold Edition / Winters' Expansion). Your friend's character is built
-  from the third-person Ethan, so the mode must be **on** in both games.
+- The **Gold Edition / Winters' Expansion** installed (it adds third-person mode). Your friend's character is built
+  from the third-person Ethan's files. You can each play in **first or third person**, whichever you like.
 - **Windows only:** the **.NET 10 runtime** ("`.NET Runtime 10`", Windows x64) from
   https://dotnet.microsoft.com/download/dotnet/10.0. The installer tells you if it's missing. (On Linux / SteamOS
   the installer puts it inside the game's Proton folder for you.)
@@ -97,8 +97,8 @@ To remove it: `bash uninstall-linux.sh`, then clear the launch option.
 
 ## Play
 
-1. Both: switch **third-person mode** on and load into the game. Being in the same area helps (start a new game
-   or load saves at the same spot).
+1. Both: load into the game, in first or third person (each picks their own). Being in the same area helps (start a
+   new game or load saves at the same spot).
 2. Walk around. Within a few seconds of both games running, your friend appears where they are in their game.
 3. If your friend stops sending (game closed, loading), their character hides after 3 seconds and comes back on
    its own.
@@ -118,7 +118,8 @@ Things to check:
 
 - **Nothing appears:** check that `recv` in `coopnet_status.txt` goes up. If it stays at 0, check that each of
   you entered the *other's* SteamID64, then run the installer again to fix it.
-- **"third-person mode is off"** in the log: switch it on in the game's options.
+- **"couldn't load _GE/..."** in the log: the Winters' Expansion files are missing (the Gold Edition or the DLC
+  isn't installed), so your friend's character can't be built.
 
 ## Turn it off
 

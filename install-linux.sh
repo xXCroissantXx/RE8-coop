@@ -274,7 +274,7 @@ fi
 say "Without it Proton ignores REFramework and the game starts without the mod."
 say "If the mod doesn't start, pick Proton Experimental in Properties > Compatibility and try again."
 say ""
-say "Then start the game from Steam, switch on third-person mode, and load into the game."
+say "Then start the game from Steam and load into the game (first or third person)."
 say "The first start takes a few minutes longer while REFramework sets itself up."
 say "Co-op menu: F9, or press both sticks in (L3 + R3) on a controller or the Steam Deck."
 [ "$DOTNET_OK" = 1 ] || warn "Remember: run this again after the game's first start so the network part gets .NET."
