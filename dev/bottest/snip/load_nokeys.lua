@@ -1,6 +1,6 @@
 -- load_nokeys.lua (bot harness, dev only): from the main menu, load the latest save and get into the game with NO
 -- key presses (safe while the owner plays). LOAD_TPS = true / false before running picks third / first person
--- (nil: as the save was).
+-- (nil: as the save was). LOAD_SLOT = n loads save slot n instead of the latest.
 --   1. SaveLoadHelper.StartLoadAuto + SceneTransitionManager.requestLoadGameJump (no "Load saved data?" dialog);
 --   2. the "press F to continue" screen: the game asks GUIManager.isInputRequested(<confirm hash>, GUISceneLoading)
 --      each frame; while that screen is up (loading screen drawn, transition at MainLoopNo 12) the answer is true
@@ -65,7 +65,11 @@ if LOAD_TPS ~= nil then
     pcall(stm.call, stm, "set_isBootTPSModeFlg", LOAD_TPS)
     if grm then pcall(grm.call, grm, "setTPSMode", LOAD_TPS) end
 end
-say("StartLoadAuto ok=" .. tostring(pcall(st, H, "StartLoadAuto(System.Object)", nil)))
+if LOAD_SLOT then      -- a given save slot (StartLoadAuto(requestObj, loadSlotIndex))
+    say("StartLoadAuto slot " .. LOAD_SLOT .. " ok=" .. tostring(pcall(st, H, "StartLoadAuto(System.Object, System.Int32)", nil, LOAD_SLOT)))
+else
+    say("StartLoadAuto ok=" .. tostring(pcall(st, H, "StartLoadAuto(System.Object)", nil)))
+end
 re.on_frame(function()
     if bot.nk ~= NK or NK.phase == "done" then return end
     local now = os.clock()

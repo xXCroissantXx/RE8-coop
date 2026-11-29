@@ -35,6 +35,19 @@ local OWN_MARGIN = 1.5      -- m: the friend must be this much nearer before an 
 local PUPPET_TIMEOUT = 2.0  -- s without a line from the friend: the puppet gets its AI back
 local POS_TAU, ROT_TAU = 0.08, 0.10       -- s: how fast a puppet closes on the newest line
 local SNAP_DIST = 4.0       -- m: further off than this, it is put there at once
+-- Handovers (2026-11-29, playtest: control of each lycan flipped every few s between two players at similar
+-- distances, and every flip snapped it to the other game's spot - rubberbanding):
+--   a following game takes an enemy back only when its player is RELEASE_MARGIN m nearer for RELEASE_HOLD s;
+--   for HANDOVER_S s after a game starts following, the enemy glides (HANDOVER_TAU) instead of snapping, unless it
+--   is further off than HANDOVER_SNAP.
+local RELEASE_MARGIN, RELEASE_HOLD = 6.0, 1.5
+local HANDOVER_S, HANDOVER_TAU, HANDOVER_SNAP = 0.8, 0.30, 12.0
+function coop8_enemies_take_back(d_me, d_friend, nearer_since, now)
+    if d_me + RELEASE_MARGIN >= d_friend then return false, nil end
+    if not nearer_since then return false, now end
+    if now - nearer_since >= RELEASE_HOLD then return true, nil end
+    return false, nearer_since
+end
 local POOL_Y = -90          -- enemies waiting in the pool sit at y = -100
 
 coop8_enemies = { tracked = {}, puppets = {}, pending_kill = {}, sent = 0, applied = 0,
@@ -349,6 +362,13 @@ coop8_resync_providers = coop8_resync_providers or {}
 coop8_resync_providers[#coop8_resync_providers + 1] = function()
     if coop8_enemies_gen ~= GEN then return nil end
     local out = { "erank " .. coop8_enemy_rank }
+    -- damaged enemies' health too (2026-11-29: damage done before the friend connected stayed missing in their game,
+    -- 700 there against 640 here); "ehp" only ever lowers health on the other side
+    for id, e in pairs(E.tracked or {}) do
+        local hp = not e.dead and e.dc and safe(e.dc.call, e.dc, "get_health")
+        local mx = hp and safe(e.dc.call, e.dc, "get_maxHealth")
+        if hp and mx and hp < mx - 0.5 and hp > 0 then out[#out + 1] = string.format("ehp %s %.1f", id, hp) end
+    end
     for id, l in pairs(E.live or {}) do
         if safe(l.info.call, l.info, "get_isCompleted") == true then
             if not coop8_enemies_scene_actor(id) then out[#out + 1] = "edone " .. id end
@@ -434,6 +454,45 @@ local function layer0(go)
     return m and safe(m.call, m, "getLayer", 0)
 end
 
+-- Extra layers (2026-11-29, "enemy animations need mapping"): an enemy plays more than layer 0 - a lycan: roars and
+-- head on layer 3 (bank 1500), face on layer 5 (bank 1300), bot B. The runner adds each active one to its line as
+-- "L<layer>:<bank>:<clip>:<frame>" (older versions read only the first 12 numbers and ignore these); the follower
+-- plays them on the same layers, like layer 0.
+local XL_MAX = 6
+local function extra_layers(go)
+    local m = safe(go.call, go, "getComponent(System.Type)", sdk.typeof("via.motion.Motion"))
+    local n = m and safe(m.call, m, "getLayerCount") or 0
+    local out, k = {}, 0
+    for i = 1, math.min(n, 8) - 1 do
+        local l = safe(m.call, m, "getLayer", i)
+        local id = l and safe(l.call, l, "get_MotionID")
+        local br = l and safe(l.call, l, "get_BlendRate") or 0
+        if id and id < 4294967295 and br > 0.05 and k < XL_MAX then
+            k = k + 1
+            out[#out + 1] = string.format(" L%d:%d:%d:%.1f", i, safe(l.call, l, "get_MotionBankID") or 0, id, safe(l.call, l, "get_Frame") or 0)
+        end
+    end
+    return table.concat(out)
+end
+local function play_extra_layers(pp, go, now)
+    local m = safe(go.call, go, "getComponent(System.Type)", sdk.typeof("via.motion.Motion"))
+    if not m then return end
+    pp.xl_t = pp.xl_t or {}
+    for li, x in pairs(pp.xl) do
+        local l = safe(m.call, m, "getLayer", li)
+        if l then
+            local bank, mid = safe(l.call, l, "get_MotionBankID"), safe(l.call, l, "get_MotionID")
+            if bank ~= x[1] or mid ~= x[2] then
+                local key = x[1] * 100000 + x[2]
+                local last = pp.xl_t[li]
+                if not last or last.key ~= key or now - last.t > 1.0 then
+                    pp.xl_t[li] = { key = key, t = now }
+                    pcall(change_motion.call, change_motion, l, math.floor(x[1]), math.floor(x[2]), x[3] + 0.0, 6.0, 2, 0)
+                end
+            end
+        end
+    end
+end
 -- Only for an enemy confirmed this frame (validate): its AI back on.
 local function release(id, why)
     local pp = E.puppets[id]
@@ -472,6 +531,7 @@ coop8_snapshot_providers[#coop8_snapshot_providers + 1] = function(now)
                 if q then
                     lines[#lines + 1] = string.format("e %s %.3f %.3f %.3f %.4f %.4f %.4f %.4f %d %d %.1f %.2f %.1f", id, p.x, p.y, p.z, q.x, q.y, q.z, q.w,
                         bank, mid, l0 and safe(l0.call, l0, "get_Frame") or 0, l0 and safe(l0.call, l0, "get_Speed") or 1, dist(p, mp))
+                        .. extra_layers(e.go)
                 end
             end
         end
@@ -492,8 +552,12 @@ coop8_snapshot_handlers[#coop8_snapshot_handlers + 1] = function(lines, t_friend
         local id, rest = line:match("^e (%S+) (.+)$")
         local e = id and E.tracked[id]
         if e and not e.dead then
-            local f = {}
-            for w in rest:gmatch("%S+") do f[#f + 1] = tonumber(w) end
+            local f, xl = {}, nil
+            for w in rest:gmatch("%S+") do
+                local li, lb, lm, lf = w:match("^L(%d+):(%d+):(%d+):(-?[%d%.]+)$")
+                if li then xl = xl or {} xl[tonumber(li)] = { tonumber(lb), tonumber(lm), tonumber(lf) }
+                elseif #f < 12 then f[#f + 1] = tonumber(w) end
+            end
             if #f >= 12 then
                 E.move.recv = E.move.recv + 1
                 local p = pos_of(e.go)
@@ -502,8 +566,10 @@ coop8_snapshot_handlers[#coop8_snapshot_handlers + 1] = function(lines, t_friend
                 local d_friend = f[12]
                 local pp = E.puppets[id]
                 if pp and pp.e == e then
-                    if d_me + OWN_MARGIN < d_friend then release(id, "we are nearer")      -- the friend then follows ours
-                    else pp.s, pp.recv = f, now end
+                    local take
+                    take, pp.nearer_since = coop8_enemies_take_back(d_me, d_friend, pp.nearer_since, now)
+                    if take then release(id, "we are clearly nearer")      -- the friend then follows ours
+                    else pp.s, pp.recv, pp.xl = f, now, xl end
                 -- Only an enemy our own game has brought out: pulling one out of the pool ourselves (v0 did, for
                 -- the church-yard scene's lycans) fights the game's own spawning; bot B froze there (2026-11-27).
                 -- The friend's game runs it when its player is nearer by OWN_MARGIN, or in a tie when the friend's
@@ -515,7 +581,7 @@ coop8_snapshot_handlers[#coop8_snapshot_handlers + 1] = function(lines, t_friend
                     -- the enemy (scripted lycans at c02_1_Main 1400 and 1500, 2026-11-27).
                     local th = safe(e.up.call, e.up, "get_think")
                     if th then pcall(th.call, th, "requestThinkOff(System.Object)", e.up) end
-                    E.puppets[id] = { id = id, e = e, s = f, recv = now }
+                    E.puppets[id] = { id = id, e = e, s = f, recv = now, taken = now, xl = xl }
                     E.move.taken = E.move.taken + 1
                     log("follows the friend's: " .. id)
                 end
@@ -542,8 +608,9 @@ local function move_puppets(now)
             local tr = safe(e.go.call, e.go, "get_Transform")
             local p = tr and safe(tr.call, tr, "get_Position")
             if p then
-                local a = 1 - math.exp(-dt / POS_TAU)
-                local far = dist(p, { x = s[1], y = s[2], z = s[3] }) > SNAP_DIST
+                local gliding = pp.taken and now - pp.taken < HANDOVER_S
+                local a = 1 - math.exp(-dt / (gliding and HANDOVER_TAU or POS_TAU))
+                local far = dist(p, { x = s[1], y = s[2], z = s[3] }) > (gliding and HANDOVER_SNAP or SNAP_DIST)
                 if far then a = 1 end
                 pcall(tr.call, tr, "set_Position", Vector3f.new(p.x + (s[1] - p.x) * a, p.y + (s[2] - p.y) * a, p.z + (s[3] - p.z) * a))
                 local q = safe(tr.call, tr, "get_Rotation")
@@ -554,6 +621,7 @@ local function move_puppets(now)
                     pcall(tr.call, tr, "set_Rotation", okq and nq or target)
                 end
             end
+            if pp.xl and change_motion then play_extra_layers(pp, e.go, now) end
             local l0 = layer0(e.go)
             if l0 and change_motion then
                 local bank, mid = safe(l0.call, l0, "get_MotionBankID"), safe(l0.call, l0, "get_MotionID")

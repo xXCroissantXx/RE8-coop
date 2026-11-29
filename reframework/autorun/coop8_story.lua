@@ -14,11 +14,28 @@ local function log(msg) if ref_log then pcall(ref_log.info, "[coop8_story] " .. 
 -- Friend's scenes are replayed again (2026-11-27, owner: "the world completely shared in one game"), with the guards
 -- the first version lacked (it replayed c21e000_01 into a game already past it, and that scene never ended):
 --   * never a scene this game has played already (any origin; `played_here`, filled by the requestPlayEventImpl hook);
---   * only while the friend is within REPLAY_NEAR m (both in the same area, as when playing together);
---   * only within 10 s of the friend starting it, and only once its scene object is loaded here;
+--   * (2026-11-29) wherever the players are: a scene not loaded here pulls our player to the friend first, and the
+--     friend's story steps still to come are applied before it plays (coop8_story_scene_action);
 --   * a replayed scene still running after REPLAY_WATCHDOG s is skipped (and the friend's skip ends it anyway).
 local REPLAY_FRIEND_SCENES = true
-local REPLAY_NEAR, REPLAY_WATCHDOG = 40, 120
+local REPLAY_WATCHDOG = 120
+-- The friend's cutscenes (2026-11-29, owner: "pulled and instant for everyone"; the playtest's missing girl and two
+-- of three sisters came from playing the friend's scene before our story had caught up to it):
+--   wait SCENE_MIN_WAIT s (if the story step came with it, our own game starts the scene itself: then this copy is
+--   dropped as played), not loaded here -> pull our player to the friend, then wait for it to load (up to
+--   SCENE_LOAD_WAIT s), story steps of the friend still to apply here -> let them run first (up to SCENE_STORY_WAIT
+--   s, so the people the scene needs are allowed out), then play. Pure:
+local SCENE_MIN_WAIT, SCENE_STORY_WAIT, SCENE_LOAD_WAIT = 0.3, 6, 10
+function coop8_story_scene_action(age, loaded, steps_waiting, pulled)
+    if age < SCENE_MIN_WAIT then return "wait" end
+    if not loaded then
+        if not pulled then return "pull" end
+        if age > SCENE_LOAD_WAIT then return "drop" end
+        return "wait"
+    end
+    if steps_waiting > 0 and age < SCENE_STORY_WAIT then return "wait" end
+    return "play"
+end
 coop8_scenes_played_here = coop8_scenes_played_here or {}
 local played_here = coop8_scenes_played_here
 local RESEND_GUARD = 30     -- s: a scene we just played or applied isn't sent / applied again (no echo loops)
@@ -546,18 +563,10 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
     -- interaction starts; off until those are looked at one by one.
     if not REPLAY_FRIEND_SCENES then log("friend started " .. name .. " (not replayed here)") return end
     if played_here[name] then log("friend started " .. name .. " (played here already, not again)") return end
-    local fs_ = coop8_friend_pos and coop8_friend_pos(os.clock())
-    local me = safe(function()
-        local pm = sdk.get_managed_singleton("app.PropsManager")
-        return pm:get_field("<Player>k__BackingField"):call("get_Transform"):call("get_Position")
-    end)
-    if not (fs_ and me) or (fs_.px - me.x) ^ 2 + (fs_.pz - me.z) ^ 2 > REPLAY_NEAR * REPLAY_NEAR then
-        log("friend started " .. name .. " (too far away to share it, not replayed)") return
-    end
+    -- (2026-11-29, owner) every cutscene is shared, wherever the players are: no distance limit any more; a scene
+    -- that isn't loaded here pulls our player to the friend first (coop8_story_scene_action).
     log("friend started " .. name)
-    -- Played a moment later: when the scene comes with a story step, our own game starts it itself once the step
-    -- arrives (then it is in `recent` and this copy is dropped) - asking twice played it twice (bot walk 2026-11-27).
-    pending[#pending + 1] = { name = name, t = os.clock(), ready = os.clock() + 1.5 }
+    pending[#pending + 1] = { name = name, t = os.clock() }
 end
 
 re.on_frame(function()
@@ -643,7 +652,7 @@ re.on_frame(function()
     if #pending == 0 then return end
     local p = pending[1]
     local now = os.clock()
-    if p.ready and now < p.ready then return end
+    if now - p.t < SCENE_MIN_WAIT then return end
     if played_here[p.name] and played_here[p.name] > p.t - 2 then
         log(p.name .. ": this game played it itself meanwhile, not replayed") table.remove(pending, 1) return
     end
@@ -653,8 +662,13 @@ re.on_frame(function()
     local gem = event_manager()
     if not gem then return end
     if coop8_event_running(now) then return end   -- wait for our current scene
-    if not scene_loaded(p.name) then
-        if now - p.t > 10 then log(p.name .. ": not loaded here within 10 s, dropped") table.remove(pending, 1) end
+    local act = coop8_story_scene_action(now - p.t, scene_loaded(p.name), #flow_pending, p.pulled == true)
+    if act == "wait" then return end
+    if act == "drop" then log(p.name .. ": not loaded here " .. SCENE_LOAD_WAIT .. " s after moving to the friend, dropped") table.remove(pending, 1) return end
+    if act == "pull" then
+        p.pulled = true
+        local ok = coop8_go_to_friend ~= nil and pcall(coop8_go_to_friend, now)
+        log(p.name .. ": not loaded where we are: moved to the friend for it, ok=" .. tostring(ok))
         return
     end
     table.remove(pending, 1)

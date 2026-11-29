@@ -2,6 +2,7 @@
 
     python -I start_nokeys.py B            latest save, as the save was (first or third person)
     python -I start_nokeys.py B --fps      first person   (--tps: third person, see the note)
+    python -I start_nokeys.py A --slot=1   save slot 1 instead of the latest
 
 Title -> main menu by code (GUITitle.onMainMenu), then snip/load_nokeys.lua: the latest save is loaded with
 SaveLoadHelper.StartLoadAuto + requestLoadGameJump (no "Load saved data?" dialog) and the "press F" screen is
@@ -16,10 +17,11 @@ import start_pair as sp  # noqa: E402
 import title_only  # noqa: E402
 
 
-def main(c, mode):
+def main(c, mode, slot=None):
     if title_only.main(c) != 0:
         return 1
     pre = {"fps": "LOAD_TPS = false", "tps": "LOAD_TPS = true"}.get(mode, "LOAD_TPS = nil")
+    pre += " LOAD_SLOT = " + (str(int(slot)) if slot is not None else "nil")
     sp.v8bots.lua(c, pre + " return 1")
     ok, r = sp.v8bots.lua(c, open(os.path.join(HERE, "snip", "load_nokeys.lua"), encoding="utf-8").read(), 20)
     sp.log(f"{c}: load_nokeys: {ok} {r}")
@@ -46,4 +48,5 @@ def main(c, mode):
 if __name__ == "__main__":
     a = [x for x in sys.argv[1:] if not x.startswith("--")]
     m = "fps" if "--fps" in sys.argv else "tps" if "--tps" in sys.argv else None
-    sys.exit(main(a[0] if a else "B", m))
+    sl = next((x.split("=", 1)[1] for x in sys.argv if x.startswith("--slot=")), None)
+    sys.exit(main(a[0] if a else "B", m, sl))
