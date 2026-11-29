@@ -7,7 +7,7 @@ for _, c in ipairs(comps) do
   while td do
     for _, m in ipairs(td:get_methods()) do
       local n = m:get_name()
-      if (n:find("Crouch") or n:find("Squat") or n:find("crouch")) and not seen[n] and #(m:get_param_types() or {}) == 0 then
+      if (n:find("Crouch") or n:find("Squat") or n:find("crouch")) and (n:find("^get_") or n:find("^is")) and not seen[n] and #(m:get_param_types() or {}) == 0 then
         seen[n] = true
         local ok, v = pcall(m.call, m, c)
         out[#out+1] = td:get_full_name() .. "." .. n .. " = " .. tostring(ok and v)

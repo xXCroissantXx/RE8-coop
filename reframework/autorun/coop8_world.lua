@@ -3,9 +3,13 @@
 -- RE8 facts (NOTES.md, 2026-11-27):
 --   * Doors are app.DoorBehavior components. They don't move, so "<object name>@<x>,<y>,<z>" is the same id on
 --     both PCs. Fields: DoorState (a hash: 474011919 shut, 2329368004 -> 171654102 ajar, 887278378 -> 3232296810
---     open, 3360157036 while it shuts), IsOpenFront, NowAngle, DestAngle; IsLocked().
---   * ChangeStateUpdate(state, front, 0) puts a door in a state and writing DestAngle gives it its target; the
---     door then moves itself (bot test: the hinge ended at the same angle in both games, 20 then 90 degrees).
+--     open, 3360157036 while it shuts, 396010129 pushed open by walking into it), IsOpenFront, NowAngle,
+--     DestAngle; IsLocked().
+--   * (2026-11-29) Doors are moved with the game's own RequestStateChange(DoorRequestStateChangeNames.Request*State,
+--     DoorRequestStateSubParam{Front, IsOverrideAngle, OverrideAngle}); ChangeStateUpdate(state, forceRequest, type)
+--     let most doors snap back to shut (see apply). Doors close by themselves after a while, in every game.
+--   * Only changes our own player made are sent (the player near the door), plus locks / unlocks: a door that
+--     closes by itself here after the friend opened it must not shut the friend's (playtest 2026-11-29).
 -- Event (coop8_ghost.lua's reliable channel):
 --   door <id> <state> <front 0|1> <angle> <dest angle> <locked 0|1>
 --
@@ -39,6 +43,35 @@ local function read(c)
 end
 
 local CLOSED = 474011919
+local OPEN_ANGLE = 90.0   -- degrees: doors opened in game ended at 92-96 (front, +) or -83..-90 (back), owner's log 2026-11-29
+local OPEN_LIKE = { [3232296810] = true, [887278378] = true, [396010129] = true }   -- open, opening, pushed
+local OPENING, OPEN = 887278378, 3232296810
+local PUSH_MIN = 60.0     -- degrees: a pushed door swings at least this far here
+local AJAR = { [171654102] = true, [2329368004] = true }
+local SHUT_LIKE = { [474011919] = true, [3360157036] = true }                        -- shut, shutting
+local REQ = {}
+-- One sub-parameter object per door, made once and kept (the door may still read it after the call; nothing the
+-- game might use is ever thrown away while it runs - the friend's crash, 2026-11-29, came right after objects were).
+local function door_request(d, name, front, angle)
+    if REQ[name] == nil then
+        local N = sdk.find_type_definition("app.DoorRequestStateChangeNames")
+        local f = N and N:get_field(name)
+        REQ[name] = (f and safe(f.get_data, f, nil)) or false
+    end
+    if not REQ[name] then return false end
+    if not d.sp then
+        local sp = sdk.create_instance("app.DoorRequestStateSubParam", true)   -- (the plain call returns nil)
+        if not sp then return false end
+        d.sp = sp:add_ref()
+        pcall(d.sp.call, d.sp, ".ctor")
+    end
+    pcall(d.sp.set_field, d.sp, "Front", front == true)
+    pcall(d.sp.set_field, d.sp, "Immediate", false)
+    pcall(d.sp.set_field, d.sp, "IsOverrideAngle", angle ~= nil)
+    -- a size: Front picks the side (bot test: Front=false with 48 swung to -48; with -48 it swung to +48)
+    pcall(d.sp.set_field, d.sp, "OverrideAngle", math.abs(angle or 0) + 0.0)
+    return pcall(d.c.call, d.c, "RequestStateChange", REQ[name], d.sp)
+end
 local function apply(d, m)
     local cur = read(d.c)
     -- The friend opened this door while standing at it: their body puts a hand on it (coop8_ghost.lua gesture).
@@ -59,9 +92,44 @@ local function apply(d, m)
         local ok = pcall(d.c.call, d.c, "SetInnerLock", false, false, false)
         log("door " .. d.id .. ": unlocked (friend's), ok=" .. tostring(ok))
     end
-    if cur.state ~= m.state or cur.front ~= m.front then pcall(d.c.call, d.c, "ChangeStateUpdate", m.state, m.front, 0) end
-    pcall(d.c.set_field, d.c, "NowAngle", m.angle + 0.0)
-    pcall(d.c.set_field, d.c, "DestAngle", m.dest + 0.0)
+    -- The friend's door state, applied with the game's own door requests (2026-11-29, bot B at the castle door
+    -- Door@-64.0,-11.9,-49.9): ChangeStateUpdate(state, ...) let the door snap back to shut within 0.3 s (its 2nd
+    -- argument is forceRequest, not the side, which the old code passed), so pushed doors started from shut at
+    -- every update and an "open, angle 0" door stayed shut (playtest). DoorBehavior.RequestStateChange(
+    -- DoorRequestStateChangeNames.RequestOpenState, sub) with sub.Front / IsOverrideAngle / OverrideAngle swings it
+    -- to that side and angle (60 degrees in 1.5 s); doors then close by themselves, as in play.
+    --   open, opening, pushed (396010129: walked into) -> open request to the friend's angle (its own 90 if the
+    --     friend's said 0: some doors keep their swing elsewhere, Door_Prologue sent "open, 0, 0");
+    --   ajar -> little-open request; shut, shutting -> close request; any other state (2304963444 at scene
+    --   starts...) is left alone: locking is never applied, only unlocking (above).
+    local angle = (math.abs(m.dest) >= 1 and m.dest) or (math.abs(m.angle) >= 1 and m.angle) or nil
+    local ok
+    if OPEN_LIKE[m.state] then
+        -- A push (or opening) arrives as quick steps 0.3 s apart (-10, -48, -87, then open -97: owner's log); a small
+        -- first step opened the door to 10 degrees, finished at once, and the next steps were then ignored (an open
+        -- door takes no new target). So a push swings the door in one go, at least PUSH_MIN, raised while it swings.
+        local want_angle = angle or (m.front and OPEN_ANGLE or -OPEN_ANGLE)
+        if m.state ~= OPEN and math.abs(want_angle) < PUSH_MIN then want_angle = (want_angle < 0 and -1 or 1) * PUSH_MIN end
+        if cur.state == OPENING and cur.front == m.front then
+            -- still swinging this way: it turns toward its DestAngle, so the target is moved (bot test: -10 moved to
+            -- -48 mid-swing ended at -48); a finished open door ignores DestAngle and takes a new request below
+            local now_dest = math.abs(safe(d.c.get_field, d.c, "DestAngle") or 0)
+            ok = math.abs(want_angle) <= now_dest or pcall(d.c.set_field, d.c, "DestAngle", (m.front and 1 or -1) * math.abs(want_angle) + 0.0)
+        elseif not m.locked then
+            ok = door_request(d, "RequestOpenState", m.front, want_angle)
+            -- some doors swing one way only and ignore a request for the other side (bot B, 2026-11-29: a wood door
+            -- did nothing for Front=true, swung for Front=false): if no swing starts, poll() tries the other side
+            if ok then d.open_try = { t = os.clock(), front = m.front, angle = want_angle, n = 1, state = m.state } end
+        end
+    elseif AJAR[m.state] then
+        ok = door_request(d, "RequestLittleOpenState", m.front, angle)
+    elseif SHUT_LIKE[m.state] then
+        if not SHUT_LIKE[cur.state] then ok = door_request(d, "RequestCloseState", m.front, nil) end
+    end
+    if ok == false then             -- no request objects here: the old way
+        pcall(d.c.call, d.c, "ChangeStateUpdate", m.state, false, 0)
+        pcall(d.c.set_field, d.c, "DestAngle", (angle or 0) + 0.0)
+    end
     W.applied = W.applied + 1
     if cur.state ~= m.state then log(string.format("door %s: %s -> %s (friend's), angle %.0f", d.id, tostring(cur.state), tostring(m.state), m.dest)) end
 end
@@ -111,13 +179,47 @@ local function validate(now)
     return true
 end
 
+local DOOR_NEAR, DOOR_NEAR_Y = 4.0, 3.0          -- m: our player this near a door counts as the one moving it
+local function my_pos()
+    local pm = sdk.get_managed_singleton("app.PropsManager")
+    local go = pm and safe(pm.get_field, pm, "<Player>k__BackingField")
+    return go and safe(function() return go:call("get_Transform"):call("get_Position") end)
+end
+local door_xyz = {}
+local function near_door(id, me)
+    if not me then return false end
+    local p = door_xyz[id]
+    if p == nil then
+        local x, y, z = tostring(id):match("@([-%d%.]+),([-%d%.]+),([-%d%.]+)$")
+        p = x and { tonumber(x), tonumber(y), tonumber(z) } or false
+        door_xyz[id] = p
+    end
+    if not p then return true end            -- unknown place: as before
+    return (me.x - p[1]) ^ 2 + (me.z - p[3]) ^ 2 <= DOOR_NEAR * DOOR_NEAR and math.abs(me.y - p[2]) <= DOOR_NEAR_Y
+end
 local poll_t = 0
 local function poll(now)
     if now - poll_t < POLL_EVERY then return end
     poll_t = now
     if not validate(now) then return end
+    local me = my_pos()
     for id, d in pairs(W.doors) do
         local cur = read(d.c)
+        local tr = d.open_try
+        if tr then
+            if not SHUT_LIKE[cur.state] then d.open_try = nil                   -- it swings
+            elseif now - tr.t > 0.25 then
+                if tr.n == 1 then
+                    tr.n, tr.t = 2, now
+                    door_request(d, "RequestOpenState", not tr.front, tr.angle)
+                else                                                           -- neither side: the old way
+                    d.open_try = nil
+                    pcall(d.c.call, d.c, "ChangeStateUpdate", tr.state, false, 0)
+                    pcall(d.c.set_field, d.c, "DestAngle", (tr.front and 1 or -1) * math.abs(tr.angle) + 0.0)
+                end
+                d.applying = now
+            end
+        end
         if d.applying then
             if now - d.applying > APPLY_GUARD then d.applying = nil end
             d.last = cur                    -- what the friend's change did here is the new baseline
@@ -125,7 +227,11 @@ local function poll(now)
             local l = d.last
             local changed = cur.state ~= l.state or cur.front ~= l.front or cur.locked ~= l.locked
                 or math.abs(cur.dest - l.dest) >= ANGLE_STEP
-            if changed and now - d.sent_t >= SEND_EVERY and cur.state then
+            -- only what our own player did: near the door, or a lock / unlock (a door closing by itself here after
+            -- the friend opened it shut it on the friend, playtest 2026-11-29); anything else is just the baseline
+            if changed and cur.locked == l.locked and not near_door(id, me) then
+                d.last = cur
+            elseif changed and now - d.sent_t >= SEND_EVERY and cur.state then
                 d.sent_t = now
                 d.last = cur
                 if coop8_send_event then

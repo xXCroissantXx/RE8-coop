@@ -213,6 +213,24 @@ local function kill_state()
     end
     return KILL_STATE
 end
+-- A cutscene's own actors: spawn points named "..._EV_<n>" (c02_1_Barn_Event_03/em1240_EV_00, the hand-bite
+-- scene's lycan). Each game's scene brings them out and puts them away itself, so they are never shared as
+-- finished: a "finished" from a game that is past the scene removed the lycan from the scene in a game that hadn't
+-- played it yet (playtest 2026-11-29). Fights in event folders ("..._SpawnInfo_Event_00") are shared as before.
+function coop8_enemies_scene_actor(id)
+    local name = tostring(id):match("/([^/]+)$") or tostring(id)
+    return name:find("_EV_%d+$") ~= nil
+end
+-- A "finished" from the friend's game for an enemy that wasn't out here yet is remembered (E.pending_done) and
+-- applied when it comes out. But an enemy that comes out DURING a scene here is that scene's actor: removing it
+-- emptied the scene (playtest 2026-11-29: the hand-bite scene's lycan, the church scene's big em1060, in the game
+-- that was behind). So: "wait" while loading or while a scene runs, "drop" once it came out in a scene, else "apply".
+E.out_in_scene = E.out_in_scene or {}
+function coop8_enemies_pending_done_action(settled, scene_now, out_in_scene)
+    if out_in_scene then return "drop" end
+    if not settled or scene_now then return "wait" end
+    return "apply"
+end
 local function done_here(id, l, why)
     if safe(l.info.call, l.info, "get_isCompleted") == true then return true end
     if safe(l.info.call, l.info, "get_isSpawned") ~= true then return false end     -- not out here: wait
@@ -243,15 +261,23 @@ local function poll_presence(now)
         end
         E.spawned[id] = sp
         local dn = safe(l.info.call, l.info, "get_isCompleted") == true
-        if dn and E.done[id] == false and not first then
+        if dn and E.done[id] == false and not first and not coop8_enemies_scene_actor(id) then
             local ap = E.spawn_applying[id]
             if not (ap and now - ap < 10) and coop8_send_event then coop8_send_event("edone " .. id) E.presence.sent = E.presence.sent + 1 end
         end
         E.done[id] = dn
         local pd = E.pending_done[id]
-        if pd and settled then
-            -- 10 min: a point that isn't out here yet may come out later (the player walks into its zone)
-            if now - pd > 600 or done_here(id, l, "the friend's game finished it before it was out here") then E.pending_done[id] = nil end
+        if pd then
+            local scene_now = coop8_event_running ~= nil and coop8_event_running(now) == true
+            if sp and was == false and scene_now then E.out_in_scene[id] = true end
+            local act = coop8_enemies_pending_done_action(settled, scene_now, E.out_in_scene[id] == true)
+            if act == "drop" then
+                E.pending_done[id] = nil
+                log("kept here (it came out in a scene here, the scene's own): " .. id)
+            elseif act == "apply" then
+                -- 10 min: a point that isn't out here yet may come out later (the player walks into its zone)
+                if now - pd > 600 or done_here(id, l, "the friend's game finished it before it was out here") then E.pending_done[id] = nil end
+            end
         end
         local r = E.spawn_retry[id]
         if r then
@@ -324,7 +350,8 @@ coop8_resync_providers[#coop8_resync_providers + 1] = function()
     if coop8_enemies_gen ~= GEN then return nil end
     local out = { "erank " .. coop8_enemy_rank }
     for id, l in pairs(E.live or {}) do
-        if safe(l.info.call, l.info, "get_isCompleted") == true then out[#out + 1] = "edone " .. id
+        if safe(l.info.call, l.info, "get_isCompleted") == true then
+            if not coop8_enemies_scene_actor(id) then out[#out + 1] = "edone " .. id end
         elseif safe(l.info.call, l.info, "get_isSpawned") == true then out[#out + 1] = "espawn " .. id end
     end
     return out
@@ -354,6 +381,7 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
         return
     end
     local did = text:match("^edone (%S+)$")
+    if did and coop8_enemies_scene_actor(did) then return end      -- each game's scene runs its own actors
     if did then
         local now = os.clock()
         E.spawn_retry[did] = nil                -- finished in the friend's game: no more asking for it here

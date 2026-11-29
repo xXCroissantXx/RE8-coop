@@ -33,28 +33,36 @@ if not _G.BOT_FIGHT_HOOKED then
     -- Aim and fire aren't asked through InputUpdater.isRequested with a gun in hand (no Aim / Fire id is asked at
     -- all; eight unknown ids pressed one by one did nothing, 2026-11-27): the gun asks itself, through
     -- PlayerGun.isSatisfyAimCommand() and isInputAttack(Bool) / isInputAttackDown(). Those are answered for the bot.
-    local gt0 = sdk.find_type_definition("app.PlayerGunPl1001")
-    for _, pair in ipairs({ { "isSatisfyAimCommand", "aim" }, { "isInputAttack", "fire" }, { "isInputAttackDown", "fire" } }) do
-        local m = gt0 and gt0:get_method(pair[1])
-        if m then
-            local want = nil
-            sdk.hook(m, function(args)
-                local F = _G.BOT_FIGHT
-                want = F.on and F.req[pair[2]] or nil
-            end, function(r)
-                if want ~= nil then local a = want want = nil return sdk.to_ptr(a and 1 or 0) end
-                return r
-            end)
+end
+-- (2026-11-29) first person: the player's gun / melee components are the base app.PlayerGun / app.PlayerMelee (third
+-- person: app.PlayerGunPl1001 / app.PlayerMeleePl1001); the bot answers the questions on both.
+if not _G.BOT_FIGHT_HOOKED2 then
+    _G.BOT_FIGHT_HOOKED2 = true
+    for _, gtn in ipairs({ "app.PlayerGunPl1001", "app.PlayerGun" }) do
+        local gt0 = sdk.find_type_definition(gtn)
+        for _, pair in ipairs({ { "isSatisfyAimCommand", "aim" }, { "isInputAttack", "fire" }, { "isInputAttackDown", "fire" } }) do
+            local m = gt0 and gt0:get_method(pair[1])
+            if m then
+                local want = nil
+                sdk.hook(m, function(args)
+                    local F = _G.BOT_FIGHT
+                    want = F.on and F.req[pair[2]] or nil
+                end, function(r)
+                    if want ~= nil then local a = want want = nil return sdk.to_ptr(a and 1 or 0) end
+                    return r
+                end)
+            end
         end
     end
-    -- melee (knife): PlayerMeleePl1001 asks isInputAttack / isInputAttackDown itself, like the gun (2026-11-27)
-    local mt = sdk.find_type_definition("app.PlayerMeleePl1001")
-    for _, nm in ipairs({ "isInputAttack", "isInputAttackDown" }) do
-        local m = mt and mt:get_method(nm)
-        if m then
-            local want = nil
-            sdk.hook(m, function(args) local F = _G.BOT_FIGHT want = F.on and F.req.attack or nil end,
-                function(r) if want ~= nil then local a = want want = nil return sdk.to_ptr(a and 1 or 0) end return r end)
+    for _, mtn in ipairs({ "app.PlayerMeleePl1001", "app.PlayerMelee" }) do
+        local mt = sdk.find_type_definition(mtn)
+        for _, nm in ipairs({ "isInputAttack", "isInputAttackDown" }) do
+            local m = mt and mt:get_method(nm)
+            if m then
+                local want = nil
+                sdk.hook(m, function(args) local F = _G.BOT_FIGHT want = F.on and F.req.attack or nil end,
+                    function(r) if want ~= nil then local a = want want = nil return sdk.to_ptr(a and 1 or 0) end return r end)
+            end
         end
     end
     -- shots counted (also tells whether firing works)

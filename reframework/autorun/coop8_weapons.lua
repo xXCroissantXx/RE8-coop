@@ -138,6 +138,25 @@ function jack_key_for(player_go)
     return nil
 end
 coop8_weapons_jack_id = jack_id
+-- The friend's jack here: the exact "name@x,y,z" key (ladders and other fixed controllers), else the controller of
+-- the same name nearest to the friend's body, within 5 m. A grab's controller belongs to the enemy and moves with it
+-- (playtest 2026-11-29: ch01_0000_ch1301g46_00_A@-13.0 / -13.1 / -13.2 / -12.9 in one grab), so the key differs a
+-- little between the games and the grab was never found. cands: { key, name, x, y, z }. Pure.
+local JACK_NEAR = 5.0
+local function match_jack(key, cands, fx, fy, fz)
+    for _, c in ipairs(cands) do if c.key == key then return c end end
+    local name = tostring(key):match("^(.-)@") or key
+    if not fx then return nil end
+    local best, bd = nil, JACK_NEAR * JACK_NEAR
+    for _, c in ipairs(cands) do
+        if c.name == name then
+            local d = (c.x - fx) ^ 2 + (c.y - fy) ^ 2 + (c.z - fz) ^ 2
+            if d <= bd then best, bd = c, d end
+        end
+    end
+    return best
+end
+W.match_jack = match_jack
 
 -- First person (2026-11-29) ------------------------------------------------------------------------------------
 -- The first-person Ethan (bank Character/Ch/Animation/ch01_0000/motbank/ch01_0000Bank.motbank) has no upper-body
@@ -201,6 +220,38 @@ end
 W.fp_clip_name, W.fp_slot = clip_name, fp_slot      -- for checking in game
 -- What a third-person player would send, from our first-person body: wpose ("<slot> <bank type>" or "-") and the
 -- layer-0 clip for wlegs (nil: none).
+-- Weaponless block (playtest 2026-11-29: the third-person player never saw the first-person friend block). First
+-- person plays the guard on layer 0 (2300-2312, partly blend nodes the friend's body can't play there); a
+-- third-person player's block goes out as an arm pose ("wpose 2311 0" guarding, "wpose 2301 0" guarding on the
+-- move, seen in the owner's log), and the friend's body shows that. So a first-person block is sent the same way.
+local KNIFE_TYPES = { [30] = true, [310] = true }   -- Knife, the second knife list (ch01_2000_Knife)
+local FP_GUARD = { [2300] = 2311, [2302] = 2311, [2305] = 2311, [2306] = 2311, [2310] = 2311, [2311] = 2311, [2312] = 2311,
+    [2301] = 2301 }
+-- What a third-person player would send for our first-person clip: the wpose text ("<slot> <bank type>" or "-") and
+-- the layer-0 clip for wlegs (nil: none). Pure (the name is only needed with a weapon).
+local function fp_decide(bt, id, name, speed)
+    if bt == 0 then
+        if FP_GUARD[id] then return tostring(FP_GUARD[id]) .. " 0", nil end
+        local leg = FP_LEGS[id]
+        if leg == false then return "-", nil end
+        return "-", leg or id
+    end
+    local slot = name and fp_slot(name)
+    if not slot then return "-", nil end
+    if slot == 2101 and speed > AIM_MOVE_ABOVE then slot = 2130 end
+    -- Knife swings: a third-person player sends 2150 / 2151 (QuickShotStart / QuickShot) with bank type 30 on the
+    -- arms AND the legs (owner's log 2026-11-29: "wpose 2150 30", "wpose 2151 30"), so the whole body swings.
+    if slot == 2153 and KNIFE_TYPES[bt] then return "2151 " .. tostring(bt), 2151, bt end
+    return tostring(slot) .. " " .. tostring(bt), nil
+end
+W.fp_decide = fp_decide
+local function layer_clip(mo, i)
+    local L = safe(mo.call, mo, "getLayer", i)
+    local id = L and safe(L.call, L, "get_MotionID")
+    local br = L and safe(L.call, L, "get_BlendRate") or 0
+    if id and id < 4294967295 and br > 0.1 then return id end
+    return nil
+end
 local function fp_pose(go, mo, now)
     local p = safe(function() return go:call("get_Transform"):call("get_Position") end)
     if p then
@@ -210,21 +261,25 @@ local function fp_pose(go, mo, now)
         end
         fp.prev = { x = p.x, z = p.z, t = now }
     end
-    local L0 = safe(mo.call, mo, "getLayer", 0)
-    local id = L0 and safe(L0.call, L0, "get_MotionID")
-    if not id or id >= 4294967295 then return "-", nil end
+    -- Where first person plays what (bot B with the handgun, 2026-11-29): the weapon clips on layers 1 AND 2 (the
+    -- same clip on both: handgun idle 2420, aim end 2106), the body on layer 0 (idle 0, turning 4 / 5). Reading
+    -- layer 0 alone found no weapon pose at all (playtest: the first-person friend sent 0 "wpose" in 2 h).
     local bt = safe(mo.call, mo, "get_TargetBankType") or 0
-    if bt == 0 then
-        local leg = FP_LEGS[id]
-        if leg == false then return "-", nil end
-        return "-", leg or id
+    local arms = layer_clip(mo, 1) or layer_clip(mo, 2)
+    local body = layer_clip(mo, 0)
+    local pose, legs, lbt = "-", nil, nil
+    if arms then
+        if bt ~= 0 then pose, legs, lbt = fp_decide(bt, arms, clip_name(mo, bt, arms), fp.speed)
+        elseif FP_GUARD[arms] then pose = fp_decide(0, arms, nil, fp.speed) end
     end
-    local name = clip_name(mo, bt, id)
-    local slot = name and fp_slot(name)
-    if not slot then return "-", nil end
-    if slot == 2101 and fp.speed > AIM_MOVE_ABOVE then slot = 2130 end
-    return tostring(slot) .. " " .. tostring(bt), nil
+    if body then
+        local bpose, blegs = fp_decide(0, body, nil, fp.speed)      -- body clips come from the weaponless lists
+        if pose == "-" then pose = bpose end
+        if not legs then legs, lbt = blegs, 0 end
+    end
+    return pose, legs, lbt
 end
+W.fp_live = fp_pose          -- for checking in game
 
 local pose_sent, pose_t = nil, 0
 local function poll_pose(now)
@@ -232,10 +287,10 @@ local function poll_pose(now)
     pose_t = now
     local want = "-"
     local go = player()
-    local fp_legs = nil
+    local fp_legs, fp_legs_bt = nil, nil
     if go and first_person(now) then
         local mo = safe(go.call, go, "getComponent(System.Type)", sdk.typeof("via.motion.Motion"))
-        if mo then want, fp_legs = fp_pose(go, mo, now) end
+        if mo then want, fp_legs, fp_legs_bt = fp_pose(go, mo, now) end
     elseif go then          -- with or without a weapon (getting hit, recovering... play on layer 1 too)
         local mo = safe(go.call, go, "getComponent(System.Type)", sdk.typeof("via.motion.Motion"))
         local L = mo and safe(mo.call, mo, "getLayer", 1)
@@ -272,7 +327,7 @@ local function poll_pose(now)
             if path then ext = path .. " " .. tostring(bk0) .. " " .. tostring(id0) end
         end
         if fp.on then          -- first person: only weaponless clips, renumbered to third person's (fp_pose)
-            if fp_legs and is_leg_action(fp_legs) then legs = tostring(fp_legs) .. " 0" end
+            if fp_legs and is_leg_action(fp_legs) then legs = tostring(fp_legs) .. " " .. tostring(fp_legs_bt or 0) end
         elseif is_leg_action(id0) then legs = tostring(id0) .. " " .. tostring(safe(mo.call, mo, "get_TargetBankType") or 0) end
     end
     if legs ~= legs_sent then
@@ -650,19 +705,30 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
         -- the same jack in our world: borrow its loaded list into a bank of our own on the friend's body
         local bank = W.jack_banks and W.jack_banks[jk .. "#" .. jb]
         if not bank then
+            local cands = {}
             for _, j in ipairs(find_all("via.motion.MotionJackFsm2")) do
-                local ok, b = pcall(function()
-                    if jack_id(j:call("get_GameObject")) ~= jk then return nil end
-                    for i = 0, (j:call("getActiveMotionBankCount") or 0) - 1 do
-                        local ab = j:call("getActiveMotionBank", i)
-                        if ab and ab:call("get_BankID") == tonumber(jb) then return ab end
+                pcall(function()
+                    local go = j:call("get_GameObject")
+                    local p = go:call("get_Transform"):call("get_Position")
+                    cands[#cands + 1] = { key = jack_id(go), name = go:call("get_Name"):gsub("%s", "_"), x = p.x, y = p.y, z = p.z, j = j }
+                end)
+            end
+            local s = coop8_friend_pos and coop8_friend_pos(os.clock())
+            local c = match_jack(jk, cands, s and s.px, s and s.py, s and s.pz)
+            if c then
+                pcall(function()
+                    for i = 0, (c.j:call("getActiveMotionBankCount") or 0) - 1 do
+                        local ab = c.j:call("getActiveMotionBank", i)
+                        if ab and ab:call("get_BankID") == tonumber(jb) then bank = ab break end
                     end
                 end)
-                if ok and b then bank = b break end
             end
-            if bank then W.jack_banks = W.jack_banks or {} W.jack_banks[jk .. "#" .. jb] = bank end
+            -- a moving controller's key changes: only a fixed one (exact key) is remembered
+            if bank and c and c.key == jk then W.jack_banks = W.jack_banks or {} W.jack_banks[jk .. "#" .. jb] = bank end
         end
-        if bank and coop8_ghost_jack then coop8_ghost_jack(jk .. "#" .. jb, bank, tonumber(jc))
+        -- the body's key for "same grab, keep playing": a moving controller is named, not placed
+        local body_key = (W.jack_banks and W.jack_banks[jk .. "#" .. jb]) and (jk .. "#" .. jb) or ((jk:match("^(.-)@") or jk) .. "#" .. jb)
+        if bank and coop8_ghost_jack then coop8_ghost_jack(body_key, bank, tonumber(jc))
         elseif not bank and not (W.missing_jack or {})[jk] then
             W.missing_jack = W.missing_jack or {} W.missing_jack[jk] = true
             log("the friend's " .. jk .. " isn't loaded here: their body keeps walking")

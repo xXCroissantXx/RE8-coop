@@ -54,6 +54,7 @@ local SEND_WALK_BELOW = 2.0
 -- Rendered position / facing ease toward the replayed sample (absorbs uneven sample timing); jumps above SNAP_DIST snap.
 local POS_TAU, ROT_TAU, SNAP_DIST = 0.06, 0.08, 2.0
 local F_CROUCH, F_WALK, F_VALID = 1, 2, 4             -- stance flags in the sample's bank field
+local F_SCENE = 8          -- the sender's game is playing a cutscene (2026-11-29; CoopNet's test bot never echoes it)
 
 -- Clips in Ethan's third-person bank (ch01_1000_Hands, bank 0), listed in game 2026-11-26 (coop8_motions.txt).
 local CLIP = {
@@ -408,6 +409,32 @@ end
 local seq = 0
 local last_send = 0
 local send_prev, send_speed = nil, 0
+-- Crouching, from the clip our body plays. Weaponless: the crouch clips above. With a weapon out (bank type not 0)
+-- the clips come from that weapon's list, where every 4000-4999 clip is a crouch one (third-person catalogue: 415
+-- of 416 in 22 weapon lists); playtest 2026-11-29: both players crouched in the cellar with handguns out and each
+-- saw the other standing. (First person has no crouch clips in its weapon lists: it needs the game's own flag.)
+function coop8_ghost_is_crouch(mid, bt)
+    if CROUCH_IDS[mid] then return true end
+    return bt ~= 0 and mid >= 4000 and mid < 5000
+end
+-- Hide the friend's body for a cutscene: one runs here, or the friend's sample says one runs in their game. Pure.
+function coop8_ghost_hide_for_scene(flags, scene_here)
+    if scene_here then return true end
+    return flags ~= nil and (flags & F_SCENE) ~= 0
+end
+-- The game's own crouch state (2026-11-29): app.PlayerHandTouch.isPlayerCrouch(), on the player in both modes. In
+-- first person crouching with a weapon changes no clip at all (bot B: L0 = 0, L1 = 2420 standing and crouched), so
+-- the clips can't tell; this flag can. The component is looked up again when the player object changes.
+local crouch_c = { addr = nil, ht = nil }
+function coop8_ghost_crouching(player)
+    local a = player and safe(player.get_address, player)
+    if not a then return false end
+    if crouch_c.addr ~= a then
+        crouch_c.addr = a
+        crouch_c.ht = safe(player.call, player, "getComponent(System.Type)", sdk.typeof("app.PlayerHandTouch"))
+    end
+    return crouch_c.ht ~= nil and safe(crouch_c.ht.call, crouch_c.ht, "isPlayerCrouch") == true
+end
 local function send_state(player, now)
     if now - last_send < 1.0 / SEND_HZ then return end
     last_send = now
@@ -420,10 +447,12 @@ local function send_state(player, now)
     send_prev = { x = p.x, z = p.z, t = now }
     -- Stance: crouch from the clip our body plays (crouch clips are separate ids); walk vs jog from our speed.
     local flags = F_VALID
+    if coop8_cutscene_running and coop8_cutscene_running(now) then flags = flags | F_SCENE end
     local pm = safe(player.call, player, "getComponent(System.Type)", sdk.typeof("via.motion.Motion"))
     local l0 = pm and safe(pm.call, pm, "getLayer", 0)
     local mid = l0 and safe(l0.call, l0, "get_MotionID")
-    if mid and CROUCH_IDS[mid] then flags = flags | F_CROUCH
+    local bt = pm and safe(pm.call, pm, "get_TargetBankType") or 0
+    if coop8_ghost_crouching(player) or (mid and coop8_ghost_is_crouch(mid, bt)) then flags = flags | F_CROUCH
     elseif (mid and WALK_IDS[mid]) or send_speed < SEND_WALK_BELOW then flags = flags | F_WALK end
     seq = seq + 1
     -- "A <n>": the newest received event we've handled (CoopNet drops acknowledged events from coopnet_rx.txt)
@@ -665,13 +694,22 @@ re.on_frame(function()
         end
 
         -- ready: place and animate
-        if offset == nil or now - last_arrival > HIDE_AFTER then set_drawn(false) prev = nil G.smooth = nil return end
+        if offset == nil or now - last_arrival > HIDE_AFTER then
+            set_drawn(false) prev = nil G.smooth = nil
+            -- the friend's link went quiet: whatever action they were in is over here (the re-sync on their return
+            -- sends the one they are in then)
+            G.ext, G.ext_playing, G.legs_action, G.legs_hold = nil, nil, nil, nil
+            return
+        end
         -- A cutscene here shows its own Ethan (handcuffed, carried...): a second, free-standing Ethan in the shot
         -- looked wrong (owner, 2026-11-27). The friend's body is hidden until the cutscene is over.
         if coop8_cutscene_running and coop8_cutscene_running(now) then set_drawn(false) G.smooth = nil return end
         if coop8_ghost_show == false then set_drawn(false) return end      -- co-op menu: friend's body hidden
         local px, py, pz, qx, qy, qz, qw, flags = sample_at(now - offset - DELAY)
         if not px then return end
+        -- ... and while a cutscene runs in the FRIEND's game (owner 2026-11-29: hide the body in scenes so it never
+        -- blocks anything; before, it stood frozen in the second before the scene started here too)
+        if coop8_ghost_hide_for_scene(flags, false) then set_drawn(false) G.smooth = nil return end
         -- ease the rendered pose toward the sample; snap on a big jump (load, teleport) or the first frame
         local S = G.smooth
         local fdt = S and math.max(0, math.min(0.1, now - S.t)) or 0
@@ -724,8 +762,10 @@ re.on_frame(function()
         end
         -- The friend's attack / guard on the whole body (coop8_weapons.lua "wlegs"): a knife slash plays on the
         -- player's layer 0 too (2150/2151 with bank type 30, 2026-11-27), so the legs step with it. While it lasts,
-        -- the walking clips wait; 3 s without news ends it.
-        if G.ext and now - (G.ext_t or 0) < 5 and G.layer then
+        -- the walking clips wait until the friend's game says it's over ("wext -" / "wjack -" / "wlegs -"). The
+        -- sender only sends changes, so there is no time limit (playtest 2026-11-29: a 6 s crawl under barbed wire
+        -- and a 9 s cold reaction were cut off at the old 5 s / 3 s limits, and looked choppy in both games).
+        if G.ext and G.layer then
             local key = G.ext.bank * 100000 + G.ext.clip
             if G.ext_playing ~= key then
                 if pcall(G.change.call, G.change, G.layer, G.ext.bank, G.ext.clip, 0.0, 4.0, 2, 0) then
@@ -743,7 +783,7 @@ re.on_frame(function()
             return
         end
         G.ext_playing = nil
-        if G.legs_action and now - (G.legs_t or 0) < 3 then
+        if G.legs_action then
             if G.cur_clip ~= G.legs_action then
                 play(G.legs_action, 4.0) G.stance = "action"
                 -- not a playable clip here (a blend tree, or missing from our bank): forget it, keep walking
