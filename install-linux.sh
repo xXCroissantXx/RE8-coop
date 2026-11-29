@@ -254,13 +254,15 @@ if [ -z "$FRIEND_ID" ]; then
     say ""
     say "Your friend's SteamID64 is the 17-digit number starting with 7656119 (Steam > their profile >"
     say "the number in the profile address, or ask them: this installer shows nothing of yours)."
-    read -r -p "Friend's SteamID64 (Enter to keep: '$cur'): " FRIEND_ID || FRIEND_ID=""
+    say "You can skip it: in the game's main menu, Co-op > Host a session / Find a session needs no SteamID."
+    read -r -p "Friend's SteamID64 (Enter to keep: '$cur', or to skip): " FRIEND_ID || FRIEND_ID=""
 fi
 if [ -n "$FRIEND_ID" ] && ! [[ "$FRIEND_ID" =~ ^7656119[0-9]{10}$ ]]; then
     fail "That doesn't look like a SteamID64 (17 digits starting with 7656119). Run this again."
 fi
 peer="$(helper config "$CFG" "$HERE/reframework/data/coopnet_config.json" "$FRIEND_ID")"
-say "Co-op settings saved: Steam mode, friend $peer."
+if [ -n "$peer" ]; then say "Co-op settings saved: Steam mode, friend $peer."
+else say "Co-op settings saved: Steam mode, no friend set (use Co-op > sessions in the game)."; fi
 
 # 5. Launch option
 say ""

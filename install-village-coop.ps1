@@ -166,7 +166,8 @@ if (-not $FriendId) {
     Say ""
     Say "Your friend's SteamID64 is the 17-digit number starting with 7656119 (Steam > their profile >"
     Say "the number in the profile address, or ask them: this installer shows nothing of yours)."
-    $FriendId = Read-Host "Friend's SteamID64 (Enter to keep: '$($cfg.peerSteamId)')"
+    Say "You can skip it: in the game's main menu, Co-op > Host a session / Find a session needs no SteamID."
+    $FriendId = Read-Host "Friend's SteamID64 (Enter to keep: '$($cfg.peerSteamId)', or to skip)"
 }
 if ($FriendId) {
     if ($FriendId -notmatch '^7656119\d{10}$') { Fail "That doesn't look like a SteamID64 (17 digits starting with 7656119). Run Install.cmd again." }
@@ -174,7 +175,8 @@ if ($FriendId) {
 }
 $cfg.mode = "steam"
 [IO.File]::WriteAllText($cfgPath, ($cfg | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
-Say "Co-op settings saved: Steam mode, friend $($cfg.peerSteamId)."
+$friendText = if ($cfg.peerSteamId) { "friend $($cfg.peerSteamId)" } else { "no friend set (use Co-op > sessions in the game)" }
+Say "Co-op settings saved: Steam mode, $friendText."
 Say ""
 Say "Done. Start Resident Evil Village from Steam and load into the game (first or third person)."
 Say "The first start takes a few minutes longer while REFramework sets itself up."

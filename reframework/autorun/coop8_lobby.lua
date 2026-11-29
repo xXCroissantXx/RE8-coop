@@ -194,7 +194,7 @@ local function note(text, hint) return { label = text, hint = hint or "", run = 
 local function host(menu, kind)
     L.last = "host"
     coop8_net_command("session host " .. kind)
-    say("Opening a " .. TYPE_NAME[kind] .. " session...")
+    say("Opening the session (" .. TYPE_NAME[kind] .. ")...")
     back(menu)
 end
 local function join(menu, lobby, who)

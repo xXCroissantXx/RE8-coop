@@ -343,11 +343,7 @@ for _, mt in ipairs(sdk.find_type_definition("app.GUIManager"):get_methods()) do
             pcall(function()
                 local s = thread.get_hook_storage()
                 if not s.h or (sdk.to_int64(ret) & 1) == 0 then return end
-                if not CANCEL[s.h] then
-                    local od = s.d and sdk.to_managed_object(s.d)
-                    if od and od:get_type_definition():get_full_name() == "app.GUIMainMenu" then log("input " .. s.h .. " on a page") end
-                    return
-                end
+                if not CANCEL[s.h] then return end
                 local o = s.d and sdk.to_managed_object(s.d)
                 if o and o:get_type_definition():get_full_name() == "app.GUIMainMenu" then
                     swallow = true
