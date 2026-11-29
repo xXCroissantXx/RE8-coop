@@ -8,8 +8,8 @@
 -- rows' texts written); a decision on a row reaches the handler of the list entry at that index, which the hooks turn
 -- into running the page's line. A page longer than the list gets more Options entries at the end. The game's own
 -- entries are never taken out or reordered; only the ones added here are taken off again (from the end, and only if
--- they are still there), and no game object is kept between frames (addresses only). Back (a page's last line, or the
--- game's cancel) shows the previous page, then the game's own list. Every hook does nothing on an error: the menu
+-- they are still there), and no game object is kept between frames (addresses only). Back (a page's last line, or
+-- Esc / Backspace / the pad's B) shows the previous page, then the game's own list. Every hook does nothing on an error: the menu
 -- then works as it does without the mod.
 --
 -- For the other scripts:
@@ -32,7 +32,6 @@ local function log(msg) if ref_log then pcall(ref_log.info, "[coop8_gamemenu] " 
 local LINE = "Co-op"
 local HINT = "Play together: host or find a session, invite a friend, start together."
 local MAX_LINES = 7                    -- rows a page uses (the list's own seven; it isn't scrolled past them)
-local CANCEL = { [343557386] = true }   -- GUIManager.isInputRequested hash for cancel (Esc / Backspace / pad B)
 local HANDLERS = { "onNewGame", "onLoadGame", "onContinue", "onOption", "onBonusMenu", "onStore", "onCampaignStore" }
 local OPTION_TYPE = 1066986038          -- GUIMainMenu.getMenuType of the Options entry (read in bot B, 2026-11-29)
 
@@ -194,7 +193,7 @@ local function keep_hint(m)
     local line = p and sel and page_lines(p)[sel + 1]
     if line then show_hint(eval(line.hint) or "") end
 end
-local function render(m)
+local function render(m, keep_cursor)
     local p = top()
     if not p then return end
     local lines = page_lines(p)
@@ -204,8 +203,12 @@ local function render(m)
     local sl = safe(m.call, m, "get_scrollList")
     if not sl then error("no scroll list") end
     if (safe(sl.call, sl, "get_ItemMax") or 0) < #lines then sl:call("set_ItemMax", #lines) end
+    local was = keep_cursor and selected(m) or nil
     sl:call("set_ItemCount", #lines)
-    pcall(sl.call, sl, "setSelectedIndex(System.Int32, System.Boolean)", 0, false)
+    -- a new page starts on its first line; the same page drawn again (its lines changed) keeps the cursor where it was
+    -- (final review 2026-11-29: results coming in moved it onto the first session just as Enter was pressed on Back)
+    local at = (was and #lines > 0) and math.max(0, math.min(was, #lines - 1)) or 0
+    pcall(sl.call, sl, "setSelectedIndex(System.Int32, System.Boolean)", at, false)
     write_texts(m)
     S.texts_t = os.clock()
 end
@@ -263,7 +266,7 @@ function coop8_gamemenu_refresh(menu)
     local lines = page_lines(p)
     local m = main_menu()
     if not m then return end
-    if #lines ~= before or #lines ~= (p.texts and #p.texts or -1) then pcall(render, m) return end
+    if #lines ~= before or #lines ~= (p.texts and #p.texts or -1) then pcall(render, m, true) return end
     for i, line in ipairs(lines) do p.texts[i] = line_text(line) end
     write_texts(m)
 end
@@ -329,33 +332,6 @@ for _, name in ipairs(HANDLERS) do
         if skip then return sdk.PreHookResult.SKIP_ORIGINAL end
     end, function(ret) return ret end)
 end
--- The game's cancel while a page shows: back one page instead (the main menu's own cancel would leave it).
-for _, mt in ipairs(sdk.find_type_definition("app.GUIManager"):get_methods()) do
-    if mt:get_name() == "isInputRequested" and #(mt:get_param_types() or {}) == 3 then
-        sdk.hook(mt, function(args)
-            if coop8_gamemenu_gen ~= GEN or #S.pages == 0 then return end
-            local s = thread.get_hook_storage()
-            s.h = sdk.to_int64(args[3]) & 0xFFFFFFFF
-            s.d = args[4]
-        end, function(ret)
-            if coop8_gamemenu_gen ~= GEN or #S.pages == 0 then return ret end
-            local swallow = false
-            pcall(function()
-                local s = thread.get_hook_storage()
-                if not s.h or (sdk.to_int64(ret) & 1) == 0 then return end
-                if not CANCEL[s.h] then return end
-                local o = s.d and sdk.to_managed_object(s.d)
-                if o and o:get_type_definition():get_full_name() == "app.GUIMainMenu" then
-                    swallow = true
-                    S.pending = { back = true }
-                    log("cancel on a page: back")
-                end
-            end)
-            if swallow then return sdk.to_ptr(0) end
-            return ret
-        end)
-    end
-end
 -- Leaving the main menu (a game starts, back to the title): the game's list as it was.
 hook("onHide", function(args)
     if coop8_gamemenu_gen ~= GEN or (#S.pages == 0 and S.extra == 0) then return end
@@ -393,6 +369,7 @@ re.on_frame(function()
     local now = os.clock()
     local busy = S.pending ~= nil or #S.pages > 0 or S.repair
     if not busy and now > (S.hot_until or 0) and now - (S.watch_t or -1) < 0.25 then return end
+    if not busy and coop8_in_play and coop8_in_play() then S.watch_t = now return end     -- (no menu search in play)
     S.watch_t = now
     local ok, err = pcall(function()
         local m = main_menu()

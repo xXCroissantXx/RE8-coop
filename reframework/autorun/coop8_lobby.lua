@@ -39,10 +39,22 @@ function coop8_net_command(text)
     L.queue[#L.queue + 1] = text
     return true
 end
-local function pump_commands()
-    if #L.queue == 0 then return end
+local GIVE_UP = 10                     -- s a command may wait for CoopNet to take the one before
+local function pump_commands(now)
+    if #L.queue == 0 then L.wait_t = nil return end
+    if L.pump_t and now - L.pump_t < 0.25 and now >= L.pump_t then return end    -- (a file read: 4 times a second)
+    L.pump_t = now
     local cur = fs.read("coopnet_command.txt")
-    if cur ~= nil and cur ~= "" then return end              -- CoopNet hasn't taken the last one yet
+    if cur ~= nil and cur ~= "" then                            -- CoopNet hasn't taken the last one yet
+        L.wait_t = L.wait_t or now
+        if now - L.wait_t > GIVE_UP or now < L.wait_t then
+            log("CoopNet took no command for " .. GIVE_UP .. " s: " .. #L.queue .. " dropped")
+            L.queue, L.wait_t, L.gave_up_t = {}, nil, now
+            say("The co-op connection isn't answering (is the co-op plugin running?)")
+        end
+        return
+    end
+    L.wait_t = nil
     local text = table.remove(L.queue, 1)
     local ok = pcall(fs.write, "coopnet_command.txt", text)
     log("command: " .. text .. " ok=" .. tostring(ok))
@@ -69,10 +81,13 @@ local function tabs(line)
 end
 function coop8_session()
     if type(coop8_session_fake) == "table" then return coop8_session_fake end
-    if fresh("read_t", 0.5) then
+    -- (a file read: twice a second in the menus and with F9 open, every 2 s while playing)
+    local playing = coop8_in_play and coop8_in_play() and not (coop8_menu_state and coop8_menu_state.open)
+    if fresh("read_t", playing and 2.0 or 0.5) then
         local t = kv(fs.read("coopnet_session.txt"))
         L.session = { state = t.state or "none", type = t.type or "-", lobby = t.lobby or "-", owner = t.owner or "-",
-            owner_name = t.ownerName or "-", peer = t.peer or "-", members = tonumber(t.members) or 0, error = t.error or "-" }
+            owner_name = t.ownerName or "-", peer = t.peer or "-", peer_name = t.peerName or "-",
+            members = tonumber(t.members) or 0, error = t.error or "-" }
     end
     return L.session
 end
@@ -81,9 +96,14 @@ function coop8_sessions_found()
     if fresh("found_t", 0.5) then
         local text = fs.read("coopnet_sessions.txt") or ""
         local found = { state = "none", raw = 0, list = {} }
+        local stale = false
         for line in text:gmatch("[^\r\n]+") do
-            local st, raw = line:match("^find=(%S+) %S+ raw=(%d+)")
-            if st then found.state, found.raw = st, tonumber(raw) or 0
+            local st, ts, raw = line:match("^find=(%S+) (%d+) raw=(%d+)")
+            if st then
+                found.state, found.raw = st, tonumber(raw) or 0
+                -- an answer to an older search: the new one is still on its way (final review 2026-11-29: the last
+                -- results showed, and could be joined, for a second after "Search again")
+                if L.find_sent and (tonumber(ts) or 0) < L.find_sent then stale = true end
             else
                 local f = tabs(line)
                 if #f >= 7 then
@@ -92,6 +112,7 @@ function coop8_sessions_found()
                 end
             end
         end
+        if stale then found = { state = "searching", raw = 0, list = {} } end
         L.found = found
     end
     return L.found or { state = "none", raw = 0, list = {} }
@@ -115,6 +136,7 @@ local function net_version()
 end
 -- online Steam friends: { id, name, flags, ver }
 local function friends()
+    if type(coop8_friends_fake) == "table" then return coop8_friends_fake end
     if fresh("friends_t", 1.0) then
         local list = {}
         for line in (fs.read("coopnet_friends.txt") or ""):gmatch("[^\r\n]+") do
@@ -202,6 +224,16 @@ local function join(menu, lobby, who)
     coop8_net_command("session join " .. lobby)
     say("Joining " .. (who or "the session") .. "...")
 end
+local function start_find()
+    L.last = "find"
+    L.find_sent = os.time()
+    L.found, L.found_t = { state = "searching", raw = 0, list = {} }, os.clock()
+    coop8_net_command("session find")
+end
+local function invite_from(id)
+    for _, v in ipairs(coop8_invites()) do if v.id == id then return v end end
+    return nil
+end
 local function host_page(menu)
     return { title = "Host a session", build = function()
         return {
@@ -214,7 +246,7 @@ local function host_page(menu)
 end
 local function find_page(menu, max)
     return { title = "Find a session",
-        on_show = function() L.last = "find" coop8_net_command("session find") end,
+        on_show = function() start_find() end,
         build = function()
             local found = coop8_sessions_found()
             local lines = {}
@@ -237,7 +269,7 @@ local function find_page(menu, max)
                         back(menu)
                     end }
             end
-            lines[#lines + 1] = { label = "Search again", hint = "", run = function() coop8_net_command("session find") L.found_t = -100 end }
+            lines[#lines + 1] = { label = "Search again", hint = "", run = function() start_find() end }
             lines[#lines + 1] = back_line(menu)
             return lines
         end }
@@ -279,9 +311,13 @@ local function join_friend_page(menu, max)
             if #lines >= max - 1 then break end
             if f.flags:find("C") or f.flags:find("I") then
                 local hosting = f.flags:find("L") ~= nil
-                lines[#lines + 1] = { label = f.name, value = hosting and "session" or (f.flags:find("I") and "invites you" or "playing"),
-                    hint = hosting and ("In a session: shows it in Find a session.") or ("Joins " .. f.name .. ". You go to their chapter and side."),
+                local inv = hosting and invite_from(f.id) or nil
+                lines[#lines + 1] = { label = f.name,
+                    value = inv and "invites you" or (hosting and "session" or (f.flags:find("I") and "invites you" or "playing")),
+                    hint = inv and ("Joins " .. f.name .. "'s session: they invited you.")
+                        or (hosting and ("In a session: shows it in Find a session.") or ("Joins " .. f.name .. ". You go to their chapter and side.")),
                     run = function()
+                        if inv then join(menu, inv.lobby, f.name) back(menu) return end
                         if hosting then back(menu) open(menu, find_page(menu, max)) return end
                         coop8_net_command("steam " .. f.id)
                         say("Joining " .. f.name .. "...")
@@ -312,7 +348,7 @@ function coop8_lobby_session_lines(menu)
                 or ((L.last == "join" and "Couldn't join: " or "Couldn't start the session: ") .. s.error)
             lines[#lines + 1] = note(what)
         end
-        lines[#lines + 1] = { label = "Host a session", hint = "Public, friends only or invite only. You're the host: you start the game.",
+        lines[#lines + 1] = { label = "Host a session", hint = "You're the host and start the game. While you host, only the player in your session is linked (invite your friend).",
             run = function() open(menu, host_page(menu)) end }
         lines[#lines + 1] = { label = "Find a session", hint = "Your friends' sessions first, then public ones.",
             run = function() open(menu, find_page(menu, max)) end }
@@ -323,7 +359,7 @@ function coop8_lobby_session_lines(menu)
         lines[#lines + 1] = note(s.state == "creating" and "Starting the session..." or "Joining the session...", "Steam is on it.")
         lines[#lines + 1] = { label = "Cancel", hint = "", run = function() coop8_net_command("session leave") end }
     elseif s.state == "hosting" then
-        local who = s.peer ~= "-" and (name_of(s.peer) or "Someone") or nil
+        local who = s.peer ~= "-" and (name_of(s.peer) or (s.peer_name ~= "-" and s.peer_name) or "Someone") or nil
         lines[#lines + 1] = note("Session: " .. (TYPE_NAME[s.type] or s.type) .. " - " .. math.max(1, s.members) .. "/2",
             who and (who .. " is in your session.") or "Waiting for someone to join. You can start alone: they join you later.")
         for _, l in ipairs(start_lines(menu)) do lines[#lines + 1] = l end
@@ -366,23 +402,52 @@ local function main_menu()
     return go and safe(go.call, go, "getComponent(System.Type)", sdk.typeof("app.GUIMainMenu")) or nil
 end
 local function in_play() return coop8_in_play ~= nil and coop8_in_play() == true end
+local MENU_TYPE = { new = 3589534347, load = 1897732989, continue = 3262971958 }   -- GUIMainMenu.getMenuType (bot B)
+-- the menu types the game's own list has now: { [type] = true } (coop8_lobby_menu_types_fake stands in, bot tests)
+local function menu_types()
+    if type(coop8_lobby_menu_types_fake) == "table" then return coop8_lobby_menu_types_fake end
+    local out = {}
+    local m = main_menu()
+    local l = m and safe(m.get_field, m, "selectMenuList")
+    for i = 0, (l and safe(l.call, l, "get_Count") or 0) - 1 do
+        local t = safe(m.call, m, "getMenuType", i)
+        if t then out[t] = true end
+    end
+    return out
+end
 function coop8_lobby_start_lines(menu)
     if menu ~= "main" then return {} end
     local s = coop8_session()
     local who = s.peer ~= "-" and (name_of(s.peer) or "Your friend") or "Your friend"
     local also = s.peer ~= "-" and (" " .. who .. "'s game starts too, from their own save.") or " Whoever joins later drops in."
-    return {
-        { label = "Start: Continue", hint = "Continues your latest save." .. also,
-          run = function() if coop8_gamemenu_call then coop8_gamemenu_call("main", "onContinue") end end },
-        { label = "Start: Load Game", hint = "Pick one of your saves." .. also,
-          run = function() if coop8_gamemenu_call then coop8_gamemenu_call("main", "onLoadGame") end end },
-        { label = "Start: New Game", hint = "A new game." .. (s.peer ~= "-" and (" " .. who .. " starts a new game too (they're asked first if they have a save).") or ""),
-          run = function() if coop8_gamemenu_call then coop8_gamemenu_call("main", "onNewGame") end end },
-    }
+    -- only the starts the game's own list offers now (final review 2026-11-29: a host with no save has no Continue /
+    -- Load Game, and calling their handlers then was never measured)
+    local types, lines = menu_types(), {}
+    if types[MENU_TYPE.continue] then
+        lines[#lines + 1] = { label = "Start: Continue", hint = "Continues your latest save." .. also,
+            run = function() if coop8_gamemenu_call then coop8_gamemenu_call("main", "onContinue") end end }
+    end
+    if types[MENU_TYPE.load] then
+        lines[#lines + 1] = { label = "Start: Load Game", hint = "Pick one of your saves." .. also,
+            run = function() if coop8_gamemenu_call then coop8_gamemenu_call("main", "onLoadGame") end end }
+    end
+    if types[MENU_TYPE.new] then
+        lines[#lines + 1] = { label = "Start: New Game", hint = "A new game." .. (s.peer ~= "-" and (" " .. who .. " starts a new game too (they're asked first if they have a save).") or ""),
+            run = function() if coop8_gamemenu_call then coop8_gamemenu_call("main", "onNewGame") end end }
+    end
+    return lines
+end
+-- A start counts only from the menu (the player is the menu's own Ethan, or none during the switch), never a load in
+-- play such as a death or checkpoint reload (final review 2026-11-29).
+function coop8_lobby_start_gate()
+    local pm = sdk.get_managed_singleton("app.PropsManager")
+    local pl = pm and safe(pm.get_field, pm, "<Player>k__BackingField")
+    if not pl then return not in_play() end
+    return coop8_menu_player ~= nil and coop8_menu_player(pl) == true
 end
 L.stamp_n = L.stamp_n or 0
 local function send_start(kind)
-    if coop8_lobby_gen ~= GEN or coop8_session().state ~= "hosting" or in_play() then return end
+    if coop8_lobby_gen ~= GEN or coop8_session().state ~= "hosting" or not coop8_lobby_start_gate() then return end
     local now = os.clock()
     if L.sent_start_t and now - L.sent_start_t < 10 and now >= L.sent_start_t then return end   -- one start, one event
     L.sent_start_t = now
@@ -407,7 +472,7 @@ end
 -- second), acts on "lobbystart" only, never on one from before we joined the session, and never changes coop8_ev_ack
 -- (in play the ghost hands them all out again: a start already handled is skipped then). A start that arrives in play
 -- leaves the game alone and says so once.
-local CONTINUE_TYPE = 3262971958          -- GUIMainMenu.getMenuType of Continue (read in bot B, 2026-11-29)
+local CONTINUE_TYPE = MENU_TYPE.continue
 L.handled = L.handled or {}
 local function has_save()
     local m = main_menu()
@@ -533,8 +598,8 @@ local rx_t = -100
 re.on_frame(function()
     if coop8_lobby_gen ~= GEN then return end
     local ok, err = pcall(function()
-        pump_commands()
         local now = os.clock()
+        pump_commands(now)
         guest_step(now)
         if (now - rx_t >= 0.2 or now < rx_t) and not in_play() then rx_t = now read_menu_events() end
         if now - tick_t < 0.5 and now >= tick_t then return end

@@ -126,8 +126,14 @@ local function session_value()
     if s.state == "joined" then return "with " .. (s.owner_name ~= "-" and s.owner_name or "the host") end
     return "..."
 end
-function coop8_menu_open_page(page) M.stack = M.stack or {} M.stack[#M.stack + 1] = page M.sel = 1 return true end
-function coop8_menu_back_page() if M.stack and #M.stack > 0 then table.remove(M.stack) M.sel = 1 end return true end
+-- a page's on_show runs when it opens and when it is on top again (Find a session sends its search then; final review
+-- 2026-11-29: from F9 it never searched)
+local function shown(page) if page and page.on_show then local ok, err = pcall(page.on_show) if not ok then log("page error: " .. tostring(err)) end end end
+function coop8_menu_open_page(page) M.stack = M.stack or {} M.stack[#M.stack + 1] = page M.sel = 1 shown(page) return true end
+function coop8_menu_back_page()
+    if M.stack and #M.stack > 0 then table.remove(M.stack) M.sel = 1 shown(M.stack[#M.stack]) end
+    return true
+end
 local function session_page()
     return { title = "Session", build = function()
         local lines = coop8_lobby_session_lines and coop8_lobby_session_lines("pause") or {}
@@ -152,7 +158,11 @@ local ITEMS = {
     { label = function() return "Session", session_value() end, hint = "Host or find a co-op session; invites.",
       run = function() coop8_menu_open_page(session_page()) end },
     { label = function() return "Join a friend" end, hint = "Steam friends playing with this mod. Join any time; you go to their chapter.",
-      run = function() M.page, M.sel = "join", 1 end },
+      run = function()
+          -- the session-aware page (an inviting friend's session, a hosting friend's in Find a session)
+          if coop8_lobby_pages and coop8_lobby_pages.join_friend then coop8_menu_open_page(coop8_lobby_pages.join_friend("pause", 7))
+          else M.page, M.sel = "join", 1 end
+      end },
     { label = function() return "Leave co-op" end, hint = "Stops sharing (and leaves a session). Your game keeps going.",
       run = function()
           if coop8_join_force then coop8_join_force(nil) end
