@@ -15,15 +15,18 @@ import botkeys  # noqa: E402
 
 ROW_Y = [0.552, 0.599, 0.645, 0.691, 0.737, 0.784, 0.830]     # the list's seven rows (window fractions, 1128x634)
 SETUP = """
-TGI = { ran = nil }
-coop8_gamemenu_register("main", function()
+TGI = { ran = nil, register = TGI and TGI.register or coop8_gamemenu_register }
+TGI.register("main", function()
     return { title = "Test", lines = {
         { label = "One", hint = "the first line", run = function() TGI.ran = 1 end },
         { label = "Two", hint = "the second line", run = function() TGI.ran = 2 end },
         { label = "Back", hint = "back", run = function() coop8_gamemenu_back("main") end } } }
 end)
+coop8_gamemenu_register = function() end      -- the lobby script's own page waits while this test runs
 return "registered"
 """
+RESTORE = 'if TGI and TGI.register then coop8_gamemenu_register = TGI.register end return "restored"'
+
 STATE = """
 local sc = sdk.call_native_func(sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene")
 local go = sc:call("findGameObject(System.String)", "GUIMainMenu")
@@ -74,6 +77,7 @@ def main(c):
     time.sleep(1.0)
     st, ran, drawn, n = state(c)
     check("the page's Back line: the game's list", st == "game" and n == "7", f"state={st} rows={n}")
+    v8bots.lua(c, RESTORE, 10)
     print(f"TGI {sum(rows)}/{len(rows)}")
     return 0 if all(rows) else 1
 
