@@ -1,4 +1,4 @@
-# village-coop v0.2 (test build): play Resident Evil Village together
+# village-coop v0.3 (test build): play Resident Evil Village together
 
 An online co-op prototype for **Resident Evil Village on Steam**, over Steam (no port forwarding). You and one
 friend each run your own game; the mod keeps the two games one world.
@@ -50,7 +50,7 @@ can play together: the connection goes through Steam either way.
 ## Install on Windows
 
 1. Close the game.
-2. Unzip this folder anywhere.
+2. Download **village-coop-v0.3.zip** from the release page and unzip it anywhere.
 3. Double-click **Install.cmd**. It:
    - finds Resident Evil Village in your Steam libraries;
    - downloads **REFramework** (the tested nightly-01433 build) from its official GitHub release and checks each
@@ -66,8 +66,9 @@ can play together: the connection goes through Steam either way.
 1. Close the game. On a Steam Deck, switch to **Desktop Mode** (Steam button > Power > Switch to Desktop).
 2. Start the game once from Steam and quit at the title screen if you never played it on this machine (this makes
    the game's Proton folder).
-3. Unzip this folder anywhere, open a terminal in it (Konsole on the Deck: right-click in the folder > Open
-   Terminal Here) and run:
+3. Download **village-coop-v0.3-linux.tar.gz** from the release page (the .zip has the same files), extract it
+   anywhere (on the Deck: right-click > Extract > Extract archive here), open a terminal in the extracted folder
+   (Konsole: right-click in the folder > Open Terminal Here) and run:
 
    ```
    bash install-linux.sh
