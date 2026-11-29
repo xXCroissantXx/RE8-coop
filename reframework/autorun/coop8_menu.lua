@@ -111,9 +111,29 @@ local function friends_list()
     return out
 end
 local function command(text)
+    if coop8_net_command then return coop8_net_command(text) end     -- coop8_lobby.lua: one at a time (v0.4)
     local ok = pcall(fs.write, "coopnet_command.txt", text)
     log("command: " .. text .. " ok=" .. tostring(ok))
     return ok
+end
+
+-- Sessions (v0.4, coop8_lobby.lua): the "Session" line opens a page with the session's lines; pages from the lobby
+-- script (Host a session, Find a session...) stack on M.stack and are drawn like the menu's own lines.
+local function session_value()
+    local s = coop8_session and coop8_session()
+    if not s or s.state == "none" or s.state == "failed" then return "none" end
+    if s.state == "hosting" then return ({ public = "Public", friends = "Friends only", invite = "Invite only" })[s.type] or "hosting" end
+    if s.state == "joined" then return "with " .. (s.owner_name ~= "-" and s.owner_name or "the host") end
+    return "..."
+end
+function coop8_menu_open_page(page) M.stack = M.stack or {} M.stack[#M.stack + 1] = page M.sel = 1 return true end
+function coop8_menu_back_page() if M.stack and #M.stack > 0 then table.remove(M.stack) M.sel = 1 end return true end
+local function session_page()
+    return { title = "Session", build = function()
+        local lines = coop8_lobby_session_lines and coop8_lobby_session_lines("pause") or {}
+        lines[#lines + 1] = { label = "Back", hint = "", run = function() coop8_menu_back_page() end }
+        return lines
+    end }
 end
 
 -- Items ------------------------------------------------------------------------------------------------------------
@@ -129,10 +149,13 @@ local ITEMS = {
     { label = function() return "Supplies", S.shared_supplies and "One shared world" or "Each your own" end,
       hint = "Ammo, herbs, scrap: picked up once for both, or once by each of you. Key items go to both.",
       run = function() S.shared_supplies = not S.shared_supplies apply() save() end },
+    { label = function() return "Session", session_value() end, hint = "Host or find a co-op session; invites.",
+      run = function() coop8_menu_open_page(session_page()) end },
     { label = function() return "Join a friend" end, hint = "Steam friends playing with this mod. Join any time; you go to their chapter.",
       run = function() M.page, M.sel = "join", 1 end },
-    { label = function() return "Leave co-op" end, hint = "Stops sharing. Your game keeps going; join again any time.",
+    { label = function() return "Leave co-op" end, hint = "Stops sharing (and leaves a session). Your game keeps going.",
       run = function()
+          if coop8_join_force then coop8_join_force(nil) end
           if command("steamleave") then say("You left co-op") else say("Couldn't leave") end
       end },
     { label = function() return "Close" end, hint = "F9 (or both sticks in) opens this again.", run = function() M.open = false end },
@@ -157,7 +180,34 @@ local function join_items()
     list[#list + 1] = { label = function() return "Back" end, hint = "", run = function() M.page, M.sel = nil, 1 end }
     return list
 end
-local function current_items() if M.page == "join" then return join_items() end return MAIN_ITEMS end
+-- a lobby page's lines as menu lines (its build gives them afresh each time they are drawn)
+local function page_items(page)
+    local lines = page.build and page.build() or page.lines or {}
+    local out = {}
+    for _, line in ipairs(lines) do
+        out[#out + 1] = {
+            label = function()
+                local lab = type(line.label) == "function" and line.label() or line.label
+                local val = line.value
+                if type(val) == "function" then val = val() end
+                return tostring(lab or ""), val
+            end,
+            hint = (type(line.hint) == "function" and line.hint() or line.hint) or "",
+            run = line.run or function() end }
+    end
+    return out
+end
+local function current_items()
+    if M.stack and #M.stack > 0 then return page_items(M.stack[#M.stack]) end
+    if M.page == "join" then return join_items() end
+    return MAIN_ITEMS
+end
+-- (bot tests) the lines as they are now: { label, value, run }
+function coop8_menu_items_now()
+    local out = {}
+    for _, it in ipairs(current_items()) do local lab, val = it.label() out[#out + 1] = { label = lab, value = val, run = it.run } end
+    return out
+end
 
 -- Input ------------------------------------------------------------------------------------------------------------
 local function down(vk) return safe(reframework.is_key_down, reframework, vk) == true end
@@ -258,7 +308,8 @@ local function draw_menu(now)
 
     local pad = math.floor(46 * k)
     local cx, cy, cw = x + pad, y + math.floor(34 * k), pw - 2 * pad
-    local title = spaced(M.page == "join" and "JOIN A FRIEND" or "CO-OP")
+    local top = M.stack and M.stack[#M.stack]
+    local title = spaced(top and tostring(top.title or "Co-op"):upper() or (M.page == "join" and "JOIN A FRIEND" or "CO-OP"))
     text(title, x + (pw - text_w(title, "big")) / 2, cy, C.bone, "big")
     cy = cy + math.floor(46 * k)
     local sub = "Village co-op  " .. VERSION
@@ -280,9 +331,11 @@ local function draw_menu(now)
     text("Your friend", cx, cy, C.ash, "body")
     text(fstate, cx + cw - text_w(fstate, "body"), cy, fcol, "body")
     cy = cy + math.floor(30 * k)
-    -- who leads the objectives (coop8_join.lua)
+    -- who leads the objectives (coop8_join.lua; a joiner still behind / ahead follows its own)
     local role = coop8_join_role and coop8_join_role()
-    local lead = (role == "host" and "you") or ((role == "guest" or role == "joiner") and "your friend") or (s and "both" or "-")
+    local following = coop8_join_following and coop8_join_following()
+    if following == nil then following = role == "guest" or role == "joiner" end
+    local lead = (role == "host" and "you") or (following and "your friend") or (s and "both" or "-")
     text("Objectives led by", cx, cy, C.ash, "body")
     text(lead, cx + cw - text_w(lead, "body"), cy, C.bone, "body")
     cy = cy + math.floor(30 * k)
@@ -327,10 +380,11 @@ re.on_frame(function()
     local now = os.clock()
     local ok, err = pcall(function()
         local p = pad_edges()
-        if pressed(OPEN_KEY) or p.toggle then M.open = not M.open M.sel = 1 M.page = nil end
+        if pressed(OPEN_KEY) or p.toggle then M.open = not M.open M.sel = 1 M.page = nil M.stack = nil end
         if not M.open then return end
         if pressed(0x08) or p.back then
-            if M.page then M.page, M.sel = nil, 1 else M.open = false end
+            if M.stack and #M.stack > 0 then coop8_menu_back_page()
+            elseif M.page then M.page, M.sel = nil, 1 else M.open = false end
             return
         end
         local ITEMS = current_items()

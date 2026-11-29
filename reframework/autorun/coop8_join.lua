@@ -46,7 +46,8 @@ function coop8_join_alone() return J.alone end
 function coop8_join_role() return J.role end
 -- A co-op session (coop8_lobby.lua, v0.4) decides the roles: its host (the Steam lobby's owner) is the host, the one
 -- who joined it is the joiner, whoever played alone longer. "host", "joiner" or nil (nil: the pick below). The lobby
--- script sets it again while the session lasts; "Leave co-op" and the friend leaving (LEAVE_AFTER) clear it.
+-- script sets it while the session lasts and clears it when the session ends (the friend is often not "here" then:
+-- at the main menu nobody sends their body); "Leave co-op" clears it too.
 function coop8_join_force(role)
     if role ~= "host" and role ~= "joiner" then role = nil end
     if J.forced ~= role then log("role forced: " .. tostring(role)) end
@@ -290,10 +291,10 @@ re.on_frame(function()
             -- the roles last through a short drop; after LEAVE_AFTER s the friend has left: whoever comes next
             -- is a guest of whoever is here
             J.gone_t = J.gone_t or now
-            if (J.role or J.forced) and now - J.gone_t > LEAVE_AFTER then
+            if J.role and now - J.gone_t > LEAVE_AFTER then
                 log("the friend left (" .. tostring(J.role) .. ", " .. tostring(J.phase) .. ")")
                 if J.role == "guest" or J.role == "joiner" then say("The host left: you're on your own") end
-                J.role, J.phase, J.forced = nil, nil, nil
+                J.role, J.phase = nil, nil        -- (a forced role stays: the session, not the link, decides it)
             end
             J.together = 0
             if playing then J.alone = J.alone + dt end
