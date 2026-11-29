@@ -305,38 +305,81 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
 end
 
 -- Crates (2026-11-27, two bots in the village, crates sm83_015 at 58.1,-34.4,131.2 and 63.1,-33.1,121.0).
--- A real knife break: the crate's behaviour tree goes Init -> "Broken" and its actions run
--- PropsOrder.PropsSuccessGimmickSet(false), PropsBreakSet(true,false,false,false), PropsSuccessGimmickSet(true),
--- then PropsConfigure.OnPropsBreak; the InteractNormal child switches off and a "<name>_PhysicsWoodbox_00_Break"
--- child with the pieces appears. Calling those PropsOrder methods from a script left the tree on "Init"; setting
--- the tree to "Broken" (BehaviorTree.setCurrentNode("Broken", 0, nil)) broke the crate like the knife did.
--- What's inside is an ordinary item placement (st10_ItemSet_ResourceItem_..., the same one in both games), so it
--- comes out in both and coop8_items.lua shares who picks it up: nothing is handed out twice.
---   crate <name@x,y,z>       one game broke it; the other breaks its own (now, or when that crate is placed)
+-- A real knife break: the crate's behaviour tree goes Init -> "Broken", the InteractNormal child switches off and
+-- the "<name>_PhysicsWoodbox_00_Break" child breaks into pieces. Its drop is an item spawn point
+-- (st10_ItemSet_ResourceItem_Separetor_<n>/ItemSpawnInfoRandomDrop_<n>, the same one in both games), so it comes
+-- out in both and coop8_items.lua shares who picks it up: nothing is handed out twice.
+-- (2026-11-29, playtest + bot B) The 11-27 way (setting the tree to "Broken" and nothing else) was wrong, and two
+-- things made the friend's breaks land without breaking anything, though the log said "broken here too ... ok=true"
+-- every time:
+--  * Crates are pool objects. Each crate spot is an app.Spawn.PropsSpawnInfo; the game hands the spots near the
+--    player a few pooled sm83_015 objects, and a spot it fills again can keep the object that stood there before. So
+--    two objects can share one name@position: the live one (GameObject.UpdateSelf true, owned by the spot) and a
+--    stale one, whose tree ignores node changes. The list kept whichever it read last. Only live objects count now.
+--  * Setting the tree alone isn't a break. The box is the child "<name>_PhysicsWoodbox_00_Break"
+--    (PropsBreakItemBoxParam.BreakablePhysicsRigidBodyGameObject, app.PhysicsRigidbody): the knife breaks THAT (its
+--    mesh goes off, its "Break_After" pieces come out), and the game does the rest by itself (traced): the tree goes
+--    Init -> "Broken", PropsOrder.PropsBreakSet / PropsSuccessGimmickSet run (PropsConfigure.OnPropsBreak /
+--    OnPropsGimmickSet), the drop spawns, and the spot is finished when the object goes back to the pool. After the
+--    tree-only "break" the box stayed whole on screen (and could no longer be knifed: its tree was past Init), there
+--    was no drop, and the game put a whole crate back on the spot later. The friend's break is now the knife's way in:
+--    PhysicsRigidbody.startBreak(<box position>) - same look, same calls, spot completed (bot B, PropsSpawnInfo_
+--    ItemBoxNormal_V_001). Tree + PropsBreakSet + PropsSuccessGimmickSet without the box gave the status, the drop and
+--    the finished spot but no pieces: that is only the fallback for a crate without a breakable box.
+--   crate <name@x,y,z>       one game broke it; the other breaks its own (now, or when that crate is live there)
 local CRATE_PENDING_FOR = 1800
 G.crate_state, G.crate_pending, G.crate_applying = G.crate_state or {}, G.crate_pending or {}, {}
+G.crate_broken = G.crate_broken or {}      -- id -> true: broken in this game this session (ours or the friend's)
 local function crates_now()
     local out = {}
     for _, c in ipairs(find_all("app.PropsBreakItemBoxParam") or {}) do
         pcall(function()
             local go = c:call("get_GameObject")
+            if go:call("get_UpdateSelf") ~= true then return end                               -- stale or pooled
             local p = go:call("get_Transform"):call("get_Position")
             if math.abs(p.x) + math.abs(p.y) + math.abs(p.z) < 0.01 then return end       -- not placed (pooled)
             local bt = go:call("getComponent(System.Type)", sdk.typeof("via.behaviortree.BehaviorTree"))
             if not bt then return end
             local id = string.format("%s@%.1f,%.1f,%.1f", go:call("get_Name"):gsub("%s", "_"), p.x, p.y, p.z)
-            out[id] = { bt = bt, node = safe(bt.call, bt, "getCurrentNodeName", 0) }
+            local node = safe(bt.call, bt, "getCurrentNodeName", 0)
+            local boxgo = safe(c.get_field, c, "BreakablePhysicsRigidBodyGameObject")
+            local box = boxgo and safe(boxgo.call, boxgo, "getComponent(System.Type)", sdk.typeof("app.PhysicsRigidbody"))
+            local e = out[id]
+            if not e then e = { list = {} } out[id] = e end
+            e.list[#e.list + 1] = { bt = bt, pc = go:call("getComponent(System.Type)", sdk.typeof("app.PropsConfigure")), box = box, node = node }
+            if e.node == nil or node == "Broken" then e.node = node end          -- broken if any live one is
         end)
     end
     return out
 end
 local function break_crate(id, c, why)
-    if c.node == "Broken" then return true end
-    if safe(c.bt.call, c.bt, "hasNode(System.String)", "Broken") ~= true then log("crate " .. id .. ": no Broken node, left alone") return true end
-    G.crate_applying[id] = os.clock()
-    local ok = pcall(c.bt.call, c.bt, "setCurrentNode(System.String, System.UInt32, via.behaviortree.SetNodeInfo)", "Broken", 0, nil)
-    log("crate " .. id .. ": broken here too (" .. why .. "), ok=" .. tostring(ok))
-    return ok
+    if c.node == "Broken" then G.crate_broken[id] = true return true end
+    local all_ok, any = true, false
+    for _, o in ipairs(c.list) do
+        if safe(o.bt.call, o.bt, "hasNode(System.String)", "Broken") ~= true then
+            log("crate " .. id .. ": no Broken node, left alone")
+        elseif o.box and safe(o.box.call, o.box, "get_IsBroken") == true then
+            any = true                               -- its box is already breaking: the game is on it
+        else
+            any = true
+            G.crate_applying[id] = os.clock()
+            local ok, how = false, "box"
+            local bp = o.box and safe(function() return o.box:call("get_GameObject"):call("get_Transform"):call("get_Position") end)
+            if bp then ok = pcall(o.box.call, o.box, "startBreak(via.vec3)", Vector3f.new(bp.x, bp.y + 0.3, bp.z)) end
+            if not ok then
+                how = "tree+order"
+                local ok_tree = pcall(o.bt.call, o.bt, "setCurrentNode(System.String, System.UInt32, via.behaviortree.SetNodeInfo)", "Broken", 0, nil)
+                local order = o.pc and safe(o.pc.call, o.pc, "get_order")
+                local ok_break = order ~= nil and pcall(order.call, order, "PropsBreakSet", true, false, false, false)
+                local ok_done = order ~= nil and pcall(order.call, order, "PropsSuccessGimmickSet", true)
+                ok = ok_tree and ok_break and ok_done
+            end
+            log(string.format("crate %s: broken here too (%s), by the %s, ok=%s", id, why, how, tostring(ok)))
+            all_ok = all_ok and ok
+        end
+    end
+    if any and all_ok then G.crate_broken[id] = true end
+    return all_ok
 end
 local crate_t = 0
 local function poll_crates(now)
@@ -349,6 +392,7 @@ local function poll_crates(now)
         local mine = not (G.crate_applying[id] and now - G.crate_applying[id] < 5)
         if c.node == "Broken" and was and was ~= "Broken" and mine and coop8_send_event then
             coop8_send_event("crate " .. id)
+            G.crate_broken[id] = true
             log("crate " .. id .. " broken here, told the friend")
         end
         local p = G.crate_pending[id]
@@ -357,10 +401,15 @@ local function poll_crates(now)
         end
     end
 end
+-- The friend's game after a rejoin: every crate broken here this session. A broken crate's object goes back to the
+-- pool once the player walks off, so the live list alone forgets it.
 coop8_resync_providers[#coop8_resync_providers + 1] = function()
     if coop8_gimmicks_gen ~= GEN then return nil end
+    local seen = {}
+    for id, c in pairs(crates_now()) do if c.node == "Broken" then seen[id] = true end end
+    for id in pairs(G.crate_broken) do seen[id] = true end
     local out = {}
-    for id, c in pairs(crates_now()) do if c.node == "Broken" then out[#out + 1] = "crate " .. id end end
+    for id in pairs(seen) do out[#out + 1] = "crate " .. id end
     return out
 end
 coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
