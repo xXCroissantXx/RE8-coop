@@ -153,10 +153,22 @@ local function chapter_text()
     if not a then return "-" end
     return "Chapter " .. a .. (b ~= "" and ("-" .. b) or "")
 end
+-- First or third person: in play the game's mode; at the menu the player's last choice (GameRecordManager.isTPSMode,
+-- what the game's View Mode screen starts on; UtilApp.isTPSGameMode says false there, bot B 2026-11-29).
+local function tps_choice()
+    if coop8_in_play and coop8_in_play() then
+        local m = sdk.find_type_definition("app.UtilApp"):get_method("isTPSGameMode")
+        local ok, v = pcall(m.call, m, nil)
+        if ok and v ~= nil then return v == true end
+    end
+    local grm = sdk.get_managed_singleton("app.GameRecordManager")
+    local v = grm and safe(grm.call, grm, "isTPSMode")
+    if v == nil then return nil end
+    return v == true
+end
 local function mode_text()
-    local m = sdk.find_type_definition("app.UtilApp"):get_method("isTPSGameMode")
-    local ok, v = pcall(m.call, m, nil)
-    if not ok or v == nil then return "-" end
+    local v = tps_choice()
+    if v == nil then return "-" end
     return v and "tps" or "fps"
 end
 local function host_data()
@@ -343,16 +355,199 @@ end
 coop8_lobby_pages = { host = host_page, find = find_page, invites = invites_page, invite_friend = invite_friend_page,
     join_friend = join_friend_page }
 
+-- Starting together: the host (plan Task 7) ---------------------------------------------------------------------
+-- The Start lines open the game's own Continue / Load Game / New Game. The friend hears nothing until the game really
+-- starts loading from the menu (SceneTransitionManager.requestLoadGameJump / requestNewGameJump while not in play):
+-- backing out of the load screen or the difficulty choice sends nothing. The guest always starts from its own save
+-- (Continue and Load Game alike) or its own new game: "lobbystart <continue|new> - <stamp>".
+local function main_menu()
+    local sc = sdk.call_native_func(sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene")
+    local go = sc and safe(sc.call, sc, "findGameObject(System.String)", "GUIMainMenu")
+    return go and safe(go.call, go, "getComponent(System.Type)", sdk.typeof("app.GUIMainMenu")) or nil
+end
+local function in_play() return coop8_in_play ~= nil and coop8_in_play() == true end
+function coop8_lobby_start_lines(menu)
+    if menu ~= "main" then return {} end
+    local s = coop8_session()
+    local who = s.peer ~= "-" and (name_of(s.peer) or "Your friend") or "Your friend"
+    local also = s.peer ~= "-" and (" " .. who .. "'s game starts too, from their own save.") or " Whoever joins later drops in."
+    return {
+        { label = "Start: Continue", hint = "Continues your latest save." .. also,
+          run = function() if coop8_gamemenu_call then coop8_gamemenu_call("main", "onContinue") end end },
+        { label = "Start: Load Game", hint = "Pick one of your saves." .. also,
+          run = function() if coop8_gamemenu_call then coop8_gamemenu_call("main", "onLoadGame") end end },
+        { label = "Start: New Game", hint = "A new game." .. (s.peer ~= "-" and (" " .. who .. " starts a new game too (they're asked first if they have a save).") or ""),
+          run = function() if coop8_gamemenu_call then coop8_gamemenu_call("main", "onNewGame") end end },
+    }
+end
+L.stamp_n = L.stamp_n or 0
+local function send_start(kind)
+    if coop8_lobby_gen ~= GEN or coop8_session().state ~= "hosting" or in_play() then return end
+    local now = os.clock()
+    if L.sent_start_t and now - L.sent_start_t < 10 and now >= L.sent_start_t then return end   -- one start, one event
+    L.sent_start_t = now
+    L.stamp_n = L.stamp_n + 1
+    local text = string.format("lobbystart %s - %d%03d", kind, os.time(), L.stamp_n % 1000)
+    if coop8_send_event then coop8_send_event(text) end
+    log("sent " .. text)
+end
+for _, mt in ipairs(sdk.find_type_definition("app.SceneTransitionManager"):get_methods()) do
+    local n = mt:get_name()
+    if n == "requestLoadGameJump" or n == "requestNewGameJump" then
+        sdk.hook(mt, function(args)
+            if coop8_lobby_gen ~= GEN then return end
+            local ok, err = pcall(send_start, n == "requestNewGameJump" and "new" or "continue")
+            if not ok then log("start error: " .. tostring(err)) end
+        end, function(r) return r end)
+    end
+end
+
+-- Starting together: the guest (plan Task 8) --------------------------------------------------------------------
+-- coop8_ghost.lua reads the friend's events only in play; at the menu this reads coopnet_rx.txt itself (5 times a
+-- second), acts on "lobbystart" only, never on one from before we joined the session, and never changes coop8_ev_ack
+-- (in play the ghost hands them all out again: a start already handled is skipped then). A start that arrives in play
+-- leaves the game alone and says so once.
+local CONTINUE_TYPE = 3262971958          -- GUIMainMenu.getMenuType of Continue (read in bot B, 2026-11-29)
+L.handled = L.handled or {}
+local function has_save()
+    local m = main_menu()
+    local l = m and safe(m.get_field, m, "selectMenuList")
+    for i = 0, (l and safe(l.call, l, "get_Count") or 0) - 1 do
+        if safe(m.call, m, "getMenuType", i) == CONTINUE_TYPE then return true end
+    end
+    return false
+end
+local function tps_now() return tps_choice() == true end
+local function to_game_list() for _ = 1, 8 do if coop8_gamemenu_state and coop8_gamemenu_state("main") == "page" then coop8_gamemenu_back("main") end end end
+local function guest_new(host)
+    to_game_list()
+    if coop8_gamemenu_call then coop8_gamemenu_call("main", "onNewGame") end
+    say("Starting a new game with " .. host .. ": pick the difficulty")
+end
+local function ask_page(host)
+    return { title = "Co-op", build = function()
+        return {
+            { label = "Start a new game", hint = "Start a new game with " .. host .. "? Your autosave will be replaced.",
+              run = function() L.asking = nil guest_new(host) end },
+            { label = "Not now", hint = "Stay here. You can start on your own, or join " .. host .. " later.",
+              run = function() L.asking = nil coop8_gamemenu_back("main") end },
+        }
+    end }
+end
+local function guest_continue(host)
+    to_game_list()
+    local H = sdk.find_type_definition("app.SaveLoadHelper")
+    local ok = pcall(function() H:get_method("StartLoadAuto(System.Object)"):call(nil, nil) end)
+    L.guest = { phase = "loading", t = os.clock(), tps = tps_now(), host = host }
+    say("Starting with " .. host .. "... (your latest save)")
+    log("guest: loading our latest save, ok=" .. tostring(ok) .. (L.guest.tps and " (third person)" or " (first person)"))
+end
+local function on_lobbystart(kind, stamp, n)
+    if L.handled[stamp] then return end
+    L.handled[stamp] = true
+    local s = coop8_session()
+    local host = s.owner_name ~= "-" and s.owner_name or "the host"
+    if s.state ~= "joined" then log("lobbystart " .. kind .. " " .. stamp .. ": not a guest in a session, ignored") return end
+    if L.prev_state ~= "joined" then log("lobbystart " .. stamp .. ": arrived as we joined, ignored") return end
+    if n and n <= (L.joined_n or 0) then log("lobbystart " .. stamp .. ": from before we joined, ignored") return end
+    if in_play() then say(host .. " started from the menu: you're already playing") return end
+    local mm = main_menu()
+    local mgo = mm and safe(mm.call, mm, "get_GameObject")
+    if not (mgo and safe(mgo.call, mgo, "get_DrawSelf") == true) or L.guest then
+        log("lobbystart " .. stamp .. ": not at the main menu (loading?), ignored") return
+    end
+    log("lobbystart " .. kind .. " " .. stamp .. " from " .. host)
+    if kind == "new" then
+        if has_save() then
+            L.asking = true
+            to_game_list()
+            if coop8_gamemenu_open then coop8_gamemenu_open("main", ask_page(host)) end
+            say(host .. " is starting a new game")
+        else guest_new(host) end
+    elseif has_save() then guest_continue(host)
+    else
+        L.asking = true
+        to_game_list()
+        if coop8_gamemenu_open then coop8_gamemenu_open("main", ask_page(host)) end
+        say(host .. " started: you have no save to continue")
+    end
+end
+coop8_event_handlers = coop8_event_handlers or {}
+coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
+    if coop8_lobby_gen ~= GEN then return end
+    local kind, _, stamp = text:match("^lobbystart (%S+) (%S+) (%S+)$")
+    if kind then on_lobbystart(kind, stamp, nil) end
+end
+local function parse_events(text)
+    local in_v, newest = false, 0
+    local found = {}
+    for line in text:gmatch("[^\n]+") do
+        if line:sub(1, 1) == "@" then in_v = (line == "@V")
+        elseif in_v then
+            local n, _, ev = line:match("^(%d+)\t([^\t]*)\t(.*)$")
+            n = tonumber(n)
+            if n then
+                if n > newest then newest = n end
+                local kind, _, stamp = ev:match("^lobbystart (%S+) (%S+) (%S+)$")
+                if kind then found[#found + 1] = { n = n, kind = kind, stamp = stamp } end
+            end
+        end
+    end
+    return newest, found
+end
+local function read_menu_events()
+    local text = fs.read("coopnet_rx.txt")
+    if not text or text == L.rx_text then return end
+    L.rx_text = text
+    local newest, found = parse_events(text)
+    if newest < (L.rx_n or 0) then L.rx_n, L.joined_n = 0, 0 end      -- CoopNet restarted: its count starts again
+    L.rx_newest = newest
+    -- (not compared with coop8_ev_ack: stale after a plugin restart; a start handled in play is skipped by its stamp)
+    for _, f in ipairs(found) do
+        if f.n > (L.rx_n or 0) then on_lobbystart(f.kind, f.stamp, f.n) end
+    end
+    L.rx_n = math.max(L.rx_n or 0, newest)
+end
+-- the guest's load, a second after StartLoadAuto: into the game in its own first / third person
+local function guest_step(now)
+    local G = L.guest
+    if not G or G.phase ~= "loading" then return end
+    local H = sdk.find_type_definition("app.SaveLoadHelper")
+    local busy = safe(function() return H:get_method("IsNowLoad"):call(nil) end)
+    if busy or now - G.t < 1.0 then
+        if now - G.t > 30 then L.guest = nil say("Couldn't load your save") end
+        return
+    end
+    local stm = sdk.get_managed_singleton("app.SceneTransitionManager")
+    local grm = sdk.get_managed_singleton("app.GameRecordManager")
+    pcall(stm.call, stm, "set_isBootTPSModeFlg", G.tps)
+    if grm then pcall(grm.call, grm, "setTPSMode", G.tps) end
+    local ok = pcall(stm.call, stm, "requestLoadGameJump", G.tps)
+    log("guest: into the game, ok=" .. tostring(ok))
+    L.guest = nil
+end
+
 -- Frame ---------------------------------------------------------------------------------------------------------
 local tick_t = -100
+local rx_t = -100
 re.on_frame(function()
     if coop8_lobby_gen ~= GEN then return end
     local ok, err = pcall(function()
         pump_commands()
         local now = os.clock()
+        guest_step(now)
+        if (now - rx_t >= 0.2 or now < rx_t) and not in_play() then rx_t = now read_menu_events() end
         if now - tick_t < 0.5 and now >= tick_t then return end
         tick_t = now
         if coop8_gamemenu_register then coop8_gamemenu_register("main", coop8_lobby_root_page) end
+        local st = coop8_session().state
+        if st == "joined" and L.prev_state ~= "joined" then
+            -- a start from before we joined is never acted on (RF5): the newest event there is now, not acted on
+            local newest = parse_events(fs.read("coopnet_rx.txt") or "")
+            L.joined_n = newest
+            L.rx_n = math.max(L.rx_n or 0, newest)
+        end
+        L.prev_state = st
         apply_roles()
         if now - (L.data_t or -100) >= 2 or now < (L.data_t or 0) then L.data_t = now pcall(host_data) end
     end)
