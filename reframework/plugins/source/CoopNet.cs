@@ -933,7 +933,12 @@ public class CoopNet
         var path = Path.Combine(s_dataDir, "coopnet_command.txt");
         if (!File.Exists(path)) return;
         string cmd;
-        try { cmd = File.ReadAllText(path).Trim(); File.Delete(path); }
+        try
+        {
+            cmd = File.ReadAllText(path).Trim();
+            if (cmd == "") return;          // Lua is writing it right now: read on the next pass (final review 2026-11-29)
+            File.Delete(path);
+        }
         catch (IOException) { return; }
         var parts = cmd.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length >= 2 && parts[0] == "session")
@@ -1017,14 +1022,6 @@ public class CoopNet
             // Not added back from party lists for a while (v0.41: a kick, or they left).
             lock (s_blocked) s_blocked[ParseId(parts[1])] = DateTime.UtcNow.AddSeconds(Math.Min(blockSec, 3600)).Ticks;
             s_lastCommand = "blocked " + parts[1] + " for " + blockSec + " s";
-            WriteStatus("running");
-            return;
-        }
-        else if (parts.Length == 3 && parts[0] == "presence" && parts[1] == "lobby")
-        {
-            // "Hosting a lobby" for friends' co-op menus (Steam rich presence); "-" clears it.
-            if (s_steamReady) Steam.SetPresence("coop_re8_lobby", parts[2] == "-" ? "" : parts[2]);
-            s_lastCommand = parts[2] == "-" ? "lobby closed" : "hosting a lobby";
             WriteStatus("running");
             return;
         }
@@ -2132,6 +2129,7 @@ internal sealed class CoopSession
     const double Timeout = 15;                 // s for Steam to answer a call
     const double MembersEvery = 1.0;           // s between reads of the member list
     const double OrphanFor = 120;              // s to watch a call we gave up on (its lobby is left if it comes)
+    const double LostAfter = 5;                // s without our own place in the lobby: the session is over
     const int CbLobbyEnter = 504, CbLobbyMatchList = 510, CbLobbyCreated = 513;   // Steam callback ids
     static readonly string[] TypeNames = { "invite", "friends", "public" };       // = Steam lobby types 0 / 1 / 2
     static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
@@ -2144,7 +2142,7 @@ internal sealed class CoopSession
     int _members;
     ulong _call;
     bool _callIsCreate;
-    double _callAt, _membersAt = -1000;
+    double _callAt, _membersAt = -1000, _goneSince = -1;
     readonly List<(ulong call, int cb, double at)> _orphans = new List<(ulong, int, double)>();
     readonly List<ulong> _invited = new List<ulong>();
     string _mode = "-", _chapter = "-";
@@ -2173,6 +2171,24 @@ internal sealed class CoopSession
         return s == "" ? "-" : s;
     }
     static long UnixNow() => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+    // Text another player wrote (a public lobby's data, a friend's presence or name): printable only, no invisible or
+    // direction marks, and short (final review 2026-11-29: a stranger's lobby could carry kilobytes or fake a name).
+    static string Short(string s, int max)
+    {
+        var sb = new StringBuilder();
+        foreach (char ch in s ?? "")
+        {
+            if (ch < 0x20 || ch == 0x7F || (ch >= 0x200B && ch <= 0x200F) || (ch >= 0x202A && ch <= 0x202E)
+                || (ch >= 0x2066 && ch <= 0x2069) || ch == 0x2028 || ch == 0x2029 || ch == 0xFEFF) continue;
+            if (sb.Length >= max) break;
+            sb.Append(ch);
+        }
+        if (sb.Length > 0 && char.IsHighSurrogate(sb[sb.Length - 1])) sb.Length--;
+        var t = sb.ToString().Trim();
+        return t == "" ? "-" : t;
+    }
+    static string ModeText(string s) => s == "fps" || s == "tps" ? s : "-";
+    static string IdText(string s) => ulong.TryParse(s, NumberStyles.None, Inv, out var id) && id != 0 ? id.ToString(Inv) : "-";
 
     // "host public", "leave", "find", "join <lobby>", "invite <SteamID64>", "data chapter|mode <value...>"
     public string Command(string args)
@@ -2209,7 +2225,11 @@ internal sealed class CoopSession
     string Join(string arg)
     {
         if (!ulong.TryParse(arg, NumberStyles.None, Inv, out var lobby) || !IsLobbyId(lobby))
-        { End("failed", "not a session"); return "session: " + _error; }
+        {
+            if (Active) return "session: not a session (" + Short(arg, 24) + "); the current one stays";
+            End("failed", "not a session");
+            return "session: " + _error;
+        }
         if (Active) End("none", null);
         if (!_s.Ready) { End("failed", "Steam isn't running"); return "session: " + _error; }
         ulong call = _s.JoinLobby(lobby);
@@ -2265,6 +2285,7 @@ internal sealed class CoopSession
         _invited.Clear();
         _lobby = _owner = _peer = 0;
         _members = 0;
+        _goneSince = -1;
         _state = state; _type = "-"; _error = error ?? "-";
         Changes++;
     }
@@ -2370,7 +2391,17 @@ internal sealed class CoopSession
         int n = _s.GetNumLobbyMembers(_lobby);
         var list = new List<ulong>();
         for (int i = 0; i < n; i++) { ulong m = _s.GetLobbyMemberByIndex(_lobby, i); if (m != 0) list.Add(m); }
-        if (_state == "joined" && n > 0)
+        // our own place in the lobby lost (Steam dropped us, the Steam client restarted): the list reads empty or
+        // without us. After LostAfter s the session is over (final review 2026-11-29: it stayed "joined" for good).
+        if (n <= 0 || !list.Contains(_s.SelfId))
+        {
+            double now = _now();
+            if (_goneSince < 0 || now < _goneSince) _goneSince = now;
+            else if (now - _goneSince >= LostAfter) End("none", "lost the session (Steam)");
+            return;
+        }
+        _goneSince = -1;
+        if (_state == "joined")
         {
             ulong owner = _s.GetLobbyOwner(_lobby);
             // the host left (Steam hands the lobby to the one left, us) or quit
@@ -2396,8 +2427,8 @@ internal sealed class CoopSession
             if (_s.GetLobbyData(l, "coop8") != "1" || _s.GetLobbyData(l, "ver") != _ver) continue;
             string host = _s.GetLobbyData(l, "hostid");
             if (host == self) continue;                               // our own (two copies on one Steam account)
-            _found.Add((l, $"{l.ToString(Inv)}\tpublic\t{Clean(host)}\t{Math.Max(1, _s.GetNumLobbyMembers(l))}/2\t" +
-                $"{Clean(_s.GetLobbyData(l, "mode"))}\t{Clean(_s.GetLobbyData(l, "chapter"))}\t{Clean(_s.GetLobbyData(l, "host"))}\n"));
+            _found.Add((l, $"{l.ToString(Inv)}\tpublic\t{IdText(host)}\t{Math.Max(1, Math.Min(2, _s.GetNumLobbyMembers(l)))}/2\t" +
+                $"{ModeText(_s.GetLobbyData(l, "mode"))}\t{Short(_s.GetLobbyData(l, "chapter"), 24)}\t{Short(_s.GetLobbyData(l, "host"), 32)}\n"));
         }
     }
 
@@ -2410,8 +2441,8 @@ internal sealed class CoopSession
         if (Array.IndexOf(TypeNames, p[1]) < 0) return false;
         type = p[1];
         if (p.Length > 2 && int.TryParse(p[2], NumberStyles.None, Inv, out int m)) members = Math.Max(1, Math.Min(2, m)).ToString(Inv);
-        if (p.Length > 3) mode = Clean(p[3]);
-        if (p.Length > 4) chapter = Clean(p[4]);
+        if (p.Length > 3) mode = ModeText(p[3]);
+        if (p.Length > 4) chapter = Short(p[4], 24);
         return true;
     }
 
@@ -2419,9 +2450,10 @@ internal sealed class CoopSession
     {
         string ownerName = _owner == 0 ? "-" : _owner == _s.SelfId ? _s.SelfName : _s.PersonaName(_owner);
         ulong peer = LinkPeer;
+        string peerName = peer == 0 ? "-" : _s.PersonaName(peer);
         return $"state={_state}\ntype={_type}\nlobby={(_lobby == 0 ? "-" : _lobby.ToString(Inv))}\n" +
-               $"owner={(_owner == 0 ? "-" : _owner.ToString(Inv))}\nownerName={Clean(ownerName)}\n" +
-               $"peer={(peer == 0 ? "-" : peer.ToString(Inv))}\nmembers={_members.ToString(Inv)}\nerror={Clean(_error)}\n";
+               $"owner={(_owner == 0 ? "-" : _owner.ToString(Inv))}\nownerName={Short(ownerName, 32)}\n" +
+               $"peer={(peer == 0 ? "-" : peer.ToString(Inv))}\npeerName={Short(peerName, 32)}\nmembers={_members.ToString(Inv)}\nerror={Clean(_error)}\n";
     }
 
     // Friends' sessions first (from their presence; Invite only ones only through "Invites"), then public ones.
@@ -2435,7 +2467,7 @@ internal sealed class CoopSession
         {
             if (f.Version != _ver || !TryParsePresence(f.Lobby, out ulong l, out string type, out string members, out string mode, out string chapter)) continue;
             if (type == "invite" || l == _lobby || !listed.Add(l)) continue;
-            sb.Append($"{l.ToString(Inv)}\tfriend\t{f.Id.ToString(Inv)}\t{members}/2\t{mode}\t{chapter}\t{Clean(f.Name)}\n");
+            sb.Append($"{l.ToString(Inv)}\tfriend\t{f.Id.ToString(Inv)}\t{members}/2\t{mode}\t{chapter}\t{Short(f.Name, 32)}\n");
         }
         foreach (var row in _found) if (listed.Add(row.lobby)) sb.Append(row.row);
         return sb.ToString();
@@ -2449,7 +2481,7 @@ internal sealed class CoopSession
             if (!f.InvitesMe || f.Version != _ver) continue;
             // (no "out _" discards: REFramework's game types include a namespace "_", CS0118 in game)
             if (!TryParsePresence(f.Lobby, out ulong l, out string type, out string members, out string mode, out string chapter) || l == _lobby) continue;
-            sb.Append($"{l.ToString(Inv)}\t{f.Id.ToString(Inv)}\t{mode}\t{chapter}\t{Clean(f.Name)}\n");
+            sb.Append($"{l.ToString(Inv)}\t{f.Id.ToString(Inv)}\t{mode}\t{chapter}\t{Short(f.Name, 32)}\n");
         }
         return sb.ToString();
     }

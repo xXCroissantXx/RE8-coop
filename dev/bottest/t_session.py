@@ -5,7 +5,7 @@ coopnet_session.txt / coopnet_sessions.txt / coopnet_status.txt in the copy's da
     python -I t_session.py A
 
 Steps: host Invite only -> hosting (type, lobby id); chapter data; leave -> none; host Public; find -> done, Steam
-returned at least our own lobby (raw >= 1), and it isn't listed (ours); join a non-lobby id -> failed "not a
+returned at least our own lobby (raw >= 1), and it isn't listed (ours); a non-lobby id: kept while hosting, else failed "not a
 session"; leave. Every session is left at the end. Prints one PASS / FAIL line per step and "TSE n/m".
 """
 import os, sys, time
@@ -98,7 +98,13 @@ def main(c):
             break
     check("find", first.startswith("find=done") and raw >= 1 and pub not in listed,
           f"{first}; listed {len(listed)}; ours listed={pub in listed}")
-    # 3. a bad join
+    # 3. a bad join: while hosting the session stays; otherwise it fails with why
+    command(c, "session join 1")
+    time.sleep(1.0)
+    st = kv(read(c, "coopnet_session.txt"))
+    check("a bad join keeps the hosted session", st.get("state") == "hosting", f"state={st.get('state')}")
+    command(c, "session leave")
+    wait_state(c, ("none",), 5)
     command(c, "session join 1")
     st = wait_state(c, ("failed",), 5)
     check("join not a lobby", st.get("state") == "failed" and st.get("error") == "not a session", f"state={st.get('state')} error={st.get('error')}")

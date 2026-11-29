@@ -360,6 +360,76 @@ static class Tests
             Expect(bad, s.FindChanges > f0 && s.Changes == c1, "find counts for the list file only");
             return bad;
         });
+        // final review (2026-11-29) ----------------------------------------------------------------------------
+        Run("host_lost_membership", () =>
+        {
+            var (f, s) = Make(); var bad = new List<string>();
+            Hosting(f, s, "public", L1);
+            f.Members[L1] = new List<ulong>();                 // Steam dropped us: the list reads empty
+            s_now += 1.1; s.Tick();
+            Expect(bad, Get(Kv(s.StateText()), "state") == "hosting", "still hosting after 1 s");
+            s_now += 5.5; s.Tick();
+            var st = Kv(s.StateText());
+            Expect(bad, Get(st, "state") == "none" && Get(st, "error") == "lost the session (Steam)", "state/error " + Get(st, "state") + "/" + Get(st, "error"));
+            Expect(bad, f.Presence.GetValueOrDefault("coop_re8_lobby") == "", "presence cleared");
+            return bad;
+        });
+        Run("guest_lost_membership", () =>
+        {
+            var (f, s) = Make(); var bad = new List<string>();
+            s.Command("join " + L1);
+            f.Owners[L1] = Pal; f.Members[L1] = new List<ulong> { Pal, f.SelfId };
+            f.SetLobbyData(L1, "coop8", "1"); f.SetLobbyData(L1, "ver", "0.80");
+            f.AnswerEnter(L1, 1);
+            s.Tick();
+            f.Members[L1] = new List<ulong>(); f.Owners.Remove(L1);
+            s_now += 1.1; s.Tick();
+            s_now += 5.5; s.Tick();
+            var st = Kv(s.StateText());
+            Expect(bad, Get(st, "state") == "none" && !s.Active && s.LinkPeer == 0, "state " + Get(st, "state") + ", link " + s.LinkPeer);
+            return bad;
+        });
+        Run("find_caps_strangers_text", () =>
+        {
+            var (f, s) = Make(); var bad = new List<string>();
+            s.Command("find");
+            f.ListResult.Add(L5);
+            f.SetLobbyData(L5, "coop8", "1"); f.SetLobbyData(L5, "ver", "0.80"); f.SetLobbyData(L5, "hostid", "x123");
+            f.SetLobbyData(L5, "host", new string('A', 5000) + "‮\u0007evil");
+            f.SetLobbyData(L5, "chapter", new string('C', 1000));
+            f.SetLobbyData(L5, "mode", "bogus");
+            f.Members[L5] = new List<ulong> { Stranger };
+            f.AnswerList(1);
+            s.Tick();
+            var row = s.SessionsText().Split('\n', StringSplitOptions.RemoveEmptyEntries).Skip(1).FirstOrDefault() ?? "";
+            var c = row.Split('\t');
+            Expect(bad, c.Length == 7, "row: " + row.Length + " chars, " + c.Length + " fields");
+            if (c.Length == 7)
+            {
+                Expect(bad, c[6].Length <= 32 && !c[6].Any(ch => ch < 0x20 || ch == '‮'), "host name " + c[6].Length + " chars");
+                Expect(bad, c[5].Length <= 24, "chapter " + c[5].Length + " chars");
+                Expect(bad, c[4] == "-", "mode '" + c[4] + "'");
+                Expect(bad, c[2] == "-", "host id '" + c[2] + "'");
+            }
+            return bad;
+        });
+        Run("bad_join_keeps_hosting", () =>
+        {
+            var (f, s) = Make(); var bad = new List<string>();
+            Hosting(f, s, "invite", L1);
+            s.Command("join 1");
+            Expect(bad, Get(Kv(s.StateText()), "state") == "hosting" && !f.Left.Contains(L1), "a bad join id ended the hosted session");
+            return bad;
+        });
+        Run("member_name_in_state", () =>
+        {
+            var (f, s) = Make(); var bad = new List<string>();
+            Hosting(f, s, "public", L1);
+            f.Members[L1].Add(Stranger);
+            s_now += 1.1; s.Tick();
+            Expect(bad, Get(Kv(s.StateText()), "peerName") == "Stranger", "peerName '" + Get(Kv(s.StateText()), "peerName") + "'");
+            return bad;
+        });
         Console.WriteLine(s_failed == 0 ? "ALL PASS" : s_failed + " FAILED");
         return s_failed == 0 ? 0 : 1;
     }
