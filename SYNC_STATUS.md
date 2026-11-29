@@ -84,9 +84,10 @@ owner), jogs when far, teleports when 30 m behind, on another floor or stuck 4 s
 | Host / joiner picked automatically | Bot-tested: right on both sides in 3 runs. |
 | Joiner's save never moves the host | Bot-tested: the joiner's story/chapter/door/item events are held while joining. |
 | Joiner follows the host's chapter | Bot-tested: Chapter1 -> Chapter2_1. A joiner ahead of the host gets a message (not tested). |
-| Joiner catches up the story | Mostly: barn flows caught up; the main flow stopped behind a scene (re-ask rounds added, not yet seen). |
+| Joiner catches up the story | Bot-tested from a Chapter 1 save to c02_1_Main 1800: main flow caught up, no crash. A scene queued but never started held the join for 10 min: such scenes no longer count as running (checked, not re-run end to end). |
 | Joiner ends next to the host | Bot-tested (2 m). |
 | F9 > Join a friend / Leave co-op | Built; needs two Steam accounts to test. |
 | Key items from the friend | Now queued until in play (a key item added while loading crashed a copy). |
 | Guest follows the host's objectives | Bot-tested both ways: the guest's own goal change is undone in ~10 s and never reaches the host; the host's new goal shows on the guest in ~5 s. |
 | Host / guest for the whole session | Built: roles last through drops under 30 s; enemy ties follow the host. |
+| Loading safety | The friend's enemies, key items and the joiner's catch-up wait until the game has been in play 6 s and no chapter change for 10 s (a burst of 10 spawns while loading crashed a copy). |

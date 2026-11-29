@@ -231,6 +231,8 @@ local function poll_presence(now)
     if now - presence_t < 0.25 then return end
     presence_t = now
     local first = next(E.spawned) == nil
+    local settled = coop8_settled == nil or coop8_settled(now) == true      -- (coop8_story.lua)
+    local spawned_one = false
     for id, l in pairs(E.live or {}) do
         local sp = safe(l.info.call, l.info, "get_isSpawned") == true
         local was = E.spawned[id]
@@ -247,7 +249,7 @@ local function poll_presence(now)
         end
         E.done[id] = dn
         local pd = E.pending_done[id]
-        if pd then
+        if pd and settled then
             -- 10 min: a point that isn't out here yet may come out later (the player walks into its zone)
             if now - pd > 600 or done_here(id, l, "the friend's game finished it before it was out here") then E.pending_done[id] = nil end
         end
@@ -266,10 +268,11 @@ local function poll_presence(now)
                 else spawn_here(id, l, "it didn't come out yet") end
             end
         end
+        -- the friend's waiting spawns: only once this game has settled, and one per look (0.25 s), never a burst
         local want = E.pending_spawn[id]
-        if want then
+        if want and settled and not spawned_one then
             E.pending_spawn[id] = nil
-            if now - want < 120 then spawn_here(id, l, "the friend's game brought it out before it was loaded here") end
+            if now - want < 120 then spawn_here(id, l, "the friend's game brought it out before it was loaded here") spawned_one = true end
         end
     end
     for id in pairs(E.spawned) do if not (E.live or {})[id] then E.spawned[id] = nil E.done[id] = nil end end
@@ -346,7 +349,7 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
     end
     local sid = text:match("^espawn (%S+)$")
     if sid then
-        if validate(os.clock()) and E.live and E.live[sid] then spawn_here(sid, E.live[sid], "the friend's game brought it out")
+        if validate(os.clock()) and E.live and E.live[sid] and (coop8_settled == nil or coop8_settled()) then spawn_here(sid, E.live[sid], "the friend's game brought it out")
         else E.pending_spawn[sid] = os.clock() end
         return
     end

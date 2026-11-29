@@ -130,6 +130,7 @@ local function joiner_step(now)
         local mine = coop8_current_chapter and coop8_current_chapter()
         if not mine then return end                         -- still loading
         if mine == J.host_chapter then
+            if coop8_settled and not coop8_settled(now) then return end     -- loaded and steady first
             J.phase, J.t, J.quiet_t = "story", now, nil
             if coop8_send_event then coop8_send_event("joinsync") end
             log("in the friend's chapter (" .. mine .. "): asked for everything again")
@@ -144,7 +145,9 @@ local function joiner_step(now)
         end
     elseif J.phase == "chapter" then
         local mine = coop8_current_chapter and coop8_current_chapter()
-        if mine == J.host_chapter and coop8_in_play and coop8_in_play() then
+        -- in the host's chapter and settled (in play 6 s, 10 s after the chapter change): only then everything
+        -- again (bot B crashed when the host's state arrived 4 s into the new chapter, 2026-11-28 19:56)
+        if mine == J.host_chapter and coop8_settled and coop8_settled(now) then
             J.phase, J.t, J.quiet_t = "story", now, nil
             if coop8_send_event then coop8_send_event("joinsync") end
             log("reached the friend's chapter (" .. mine .. "): asked for everything again")

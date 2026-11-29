@@ -286,7 +286,9 @@ re.on_pre_application_entry("UpdateBehavior", function()
     local now = os.clock()
     if now - inv_t < INV_GAP then return end
     local okm, ready = pcall(function()
-        return (coop8_in_play == nil or coop8_in_play()) and not (coop8_event_running and coop8_event_running(now))
+        -- settled (coop8_story.lua: in play 6 s, no chapter change for 10 s), no scene running
+        local ok_play = coop8_settled ~= nil and coop8_settled(now) or (coop8_settled == nil and (coop8_in_play == nil or coop8_in_play()))
+        return ok_play and not (coop8_event_running and coop8_event_running(now))
     end)
     if not (okm and ready) then return end
     inv_t = now

@@ -54,16 +54,81 @@ local function is_pool_manager(g)
     end
     return v
 end
+-- A scene that is only QUEUED (in _RunningEventHandleList with _IsStarted false) for more than STALE_QUEUED s is
+-- not a running scene (2026-11-28 drop-in test: c21e600_00 sat queued and never started in the joiner's game, even
+-- with its player next to the host; "a scene is running" then held the catch-up, the friend's body and "Go to my
+-- friend" for good). A real scene starts within a second or two of being queued.
+local STALE_QUEUED = 10
+local queued_seen = {}      -- handle address -> os.clock() first seen not started
+local function manager_playing(g, now)
+    local list = safe(g.get_field, g, "_RunningEventHandleList")
+    local n = list and safe(list.call, list, "get_Count") or 0
+    if n == 0 then return true end                       -- can't tell: running
+    for i = 0, n - 1 do
+        local h = safe(list.call, list, "get_Item", i)
+        if not h then return true end
+        if safe(h.get_field, h, "_IsStarted") ~= false then return true end   -- started (or unknown)
+        local a = safe(h.get_address, h)
+        if not a then return true end
+        queued_seen[a] = queued_seen[a] or now
+        if now - queued_seen[a] < STALE_QUEUED then return true end
+    end
+    return false                                         -- only stale queued scenes
+end
 local ev_run, ev_run_t = false, -100
+local stale_logged = {}
 function coop8_event_running(now)
     now = now or os.clock()
     if now - ev_run_t < 0.2 then return ev_run end
     ev_run_t = now
     ev_run = false
     for _, g in ipairs(event_managers()) do
-        if safe(g.call, g, "isRunningEvent(System.Boolean)", false) == true and not is_pool_manager(g) then ev_run = true break end
+        if safe(g.call, g, "isRunningEvent(System.Boolean)", false) == true and not is_pool_manager(g) then
+            if manager_playing(g, now) then ev_run = true break end
+            local a = safe(g.get_address, g)
+            if a and not stale_logged[a] then
+                stale_logged[a] = true
+                log("a scene has been queued for " .. STALE_QUEUED .. " s without starting: not counted as running")
+            end
+        end
     end
     return ev_run
+end
+-- The scenes running now, by name, for the log (2026-11-28: a joiner catching up sat in scenes that took ~22 skips
+-- "ok" each and never ended; which ones?). Each manager's _RunningEventHandleList entries (seen 2026-11-28 at the
+-- truck moment: c21e360_00 queued but not started, c21e400_01 started). The entry's name is read whichever way works.
+local function handle_name(h)
+    for _, getter in ipairs({ "get_EventName", "get_Name", "get_eventName" }) do
+        local v = safe(h.call, h, getter)
+        if type(v) == "string" and v ~= "" then return v end
+    end
+    for _, f in ipairs({ "_EventName", "EventName", "_Name", "Name" }) do
+        local v = safe(h.get_field, h, f)
+        if type(v) == "string" and v ~= "" then return v end
+    end
+    local s = safe(h.call, h, "ToString")
+    return type(s) == "string" and s or "?"
+end
+function coop8_running_scene_names()
+    local out = {}
+    for _, g in ipairs(event_managers()) do
+        if safe(g.call, g, "isRunningEvent(System.Boolean)", false) == true and not is_pool_manager(g) then
+            local list = safe(g.get_field, g, "_RunningEventHandleList")
+            local n = list and safe(list.call, list, "get_Count") or 0
+            for i = 0, n - 1 do
+                local h = safe(list.call, list, "get_Item", i)
+                if h then
+                    local started = safe(h.get_field, h, "_IsStarted")
+                    out[#out + 1] = handle_name(h) .. (started == false and " (not started)" or "")
+                end
+            end
+            if n == 0 then
+                local go = safe(g.call, g, "get_GameObject")
+                out[#out + 1] = "manager " .. tostring(go and safe(go.call, go, "get_Name"))
+            end
+        end
+    end
+    return out
 end
 local function scene_loaded(name)
     local scene = sdk.call_native_func(sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene")
@@ -134,6 +199,22 @@ local function in_play()
     return true
 end
 coop8_in_play = in_play                    -- (coop8_items.lua: key items change only while in play)
+-- Settled (2026-11-28): in play without a break for SETTLE_IN_PLAY s, and no chapter change asked here in the last
+-- SETTLE_AFTER_CHAPTER s. Things from the friend that change this game's world (enemies brought out or finished,
+-- key items) wait for it. Bot B crashed (c0000005) 2.5 s after bringing out 10 of the friend's enemies in one frame,
+-- 3 s into a chapter change, while the new chapter was still loading (drop-in test 2026-11-28 19:56).
+local SETTLE_IN_PLAY, SETTLE_AFTER_CHAPTER = 6, 10
+local settle_since, settle_t = nil, -100
+function coop8_settled(now)
+    now = now or os.clock()
+    if now - settle_t > 0.5 then
+        settle_t = now
+        if in_play() then settle_since = settle_since or now else settle_since = nil end
+    end
+    local last = coop8_last_chapter_ask
+    if last and now - last.t < SETTLE_AFTER_CHAPTER then return false end
+    return settle_since ~= nil and now - settle_since >= SETTLE_IN_PLAY
+end
 local function chapter_settled(now)
     local last = coop8_last_chapter_ask
     if not last then return true end
@@ -187,6 +268,7 @@ end
 -- A skip is asked only while a cutscene is really running here, and never twice within SKIP_GAP s.
 local SKIP_GAP = 5.0
 local skip_last_t = -100
+local skip_last_names, skip_names_t = nil, nil
 local function skip_here(why)
     local es = event_system()
     if not es or safe(es.call, es, "get_isRequestedEventSkip") == true or safe(es.call, es, "isSkipEvent") == true then return false end
@@ -197,7 +279,15 @@ local function skip_here(why)
     skip_applying = true
     local ok = pcall(es.call, es, "requestEventSkip")
     skip_applying = false
-    log("scene skipped here (" .. why .. "), ok=" .. tostring(ok))
+    -- which scene, and what the skip system says, at most once per 30 s per set of scenes
+    local names = table.concat(coop8_running_scene_names and (safe(coop8_running_scene_names) or {}) or {}, ", ")
+    local detail = ""
+    if names ~= skip_last_names or now - (skip_names_t or -100) > 30 then
+        skip_last_names, skip_names_t = names, now
+        detail = string.format(" scenes [%s] requested=%s skipping=%s", names,
+            tostring(safe(es.call, es, "get_isRequestedEventSkip")), tostring(safe(es.call, es, "isSkipEvent")))
+    end
+    log("scene skipped here (" .. why .. "), ok=" .. tostring(ok) .. detail)
     return ok
 end
 -- A cutscene (a scene that can be skipped), as opposed to a scene you play in (carrying the baby).
@@ -341,14 +431,22 @@ local function poll_flow(now)
         if n == p.node then ahead = true break end
     end
     if ahead then
+        -- The 90 s below count from the last step this flow made, not from when the friend's step arrived
+        -- (2026-11-28, drop-in bot test: catching up c02_1_Main 550 -> 1800 walked ~15 nodes and scenes, and the
+        -- step was dropped at 1400 although it was still moving).
+        if p.last_node ~= f.node then p.last_node, p.t = f.node, now end
         -- Not in the middle of our own scene: the friend's scene may have ended a moment before ours. After 20 s of
         -- waiting it is a scene you play in (carrying the baby), and we go on.
         if coop8_event_running(now) then
             p.scene_t = p.scene_t or now
+            p.t = now                -- time spent in a scene of ours doesn't count against the 90 s below
+            -- A game catching up as the joiner (coop8_join.lua) gives a scene that won't skip 45 s, not 120 s
+            -- (2026-11-28 bot test: each such scene in c02_1_Main 1300-1500 took 2 min, ~22 skips each "ok").
+            local wait = (coop8_join_role and coop8_join_role() == "joiner") and 45 or 120
             if can_skip() then
                 -- the friend is past this scene (watched it faster, or skipped it): skip ours, then go on
                 if now - p.scene_t > 3 and now - (p.skip_t or -100) > 5 then p.skip_t = now skip_here("the friend's story is ahead") end
-                if now - p.scene_t < 120 then return end
+                if now - p.scene_t < wait then return end
             elseif now - p.scene_t < 20 then return end
         end
         if p.pushed_from ~= f.node or now - (p.pushed_t or 0) > 5 then      -- once per node; again if nothing moved for 5 s
@@ -358,7 +456,9 @@ local function poll_flow(now)
             local ok = m and pcall(m.call, m, "sendNextNode", p.name)
             log("flow " .. p.name .. " " .. f.node .. " -> " .. tostring(flow_applying[p.name]) .. " (friend is on " .. p.node .. "), ok=" .. tostring(ok))
         end
-        if now - p.t > 90 then table.remove(flow_pending, 1) log("flow " .. p.name .. ": couldn't reach " .. p.node .. " in 90 s, dropped") end
+        -- (a scene of ours gets its own wait above first: the budget starts again when it is over)
+        if p.scene_t and not coop8_event_running(now) then p.scene_t = nil end
+        if now - p.t > 90 then table.remove(flow_pending, 1) log("flow " .. p.name .. ": couldn't reach " .. p.node .. " in 90 s (stuck at " .. f.node .. "), dropped") end
         return
     end
     table.remove(flow_pending, 1)
