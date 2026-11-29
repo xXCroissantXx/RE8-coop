@@ -26,9 +26,10 @@ local REPLAY_WATCHDOG = 120
 --   SCENE_LOAD_WAIT s), story steps of the friend still to apply here -> let them run first (up to SCENE_STORY_WAIT
 --   s, so the people the scene needs are allowed out), then play. Pure:
 local SCENE_MIN_WAIT, SCENE_STORY_WAIT, SCENE_LOAD_WAIT = 0.3, 6, 10
-function coop8_story_scene_action(age, loaded, steps_waiting, pulled)
+function coop8_story_scene_action(age, loaded, steps_waiting, pulled, other_chapter)
     if age < SCENE_MIN_WAIT then return "wait" end
     if not loaded then
+        if other_chapter then return "drop" end      -- never pulled into another chapter: its map wouldn't load
         if not pulled then return "pull" end
         if age > SCENE_LOAD_WAIT then return "drop" end
         return "wait"
@@ -686,9 +687,13 @@ re.on_frame(function()
     local gem = event_manager()
     if not gem then return end
     if coop8_event_running(now) then return end   -- wait for our current scene
-    local act = coop8_story_scene_action(now - p.t, scene_loaded(p.name), #flow_pending, p.pulled == true)
+    local a, b = tostring(p.name):match("^c(%d)(%d)e")           -- c22e201_00 = a Chapter2_2 scene
+    local scene_ch = a and ("Chapter" .. a .. "_" .. b) or nil
+    local mine = coop8_current_chapter and coop8_current_chapter()
+    local other = scene_ch ~= nil and mine ~= nil and scene_ch ~= mine and scene_ch ~= mine:match("^(Chapter%d+)")
+    local act = coop8_story_scene_action(now - p.t, scene_loaded(p.name), #flow_pending, p.pulled == true, other)
     if act == "wait" then return end
-    if act == "drop" then log(p.name .. ": not loaded here " .. SCENE_LOAD_WAIT .. " s after moving to the friend, dropped") table.remove(pending, 1) return end
+    if act == "drop" then log(p.name .. (other and ": a scene of " .. tostring(scene_ch) .. " (we are in " .. tostring(mine) .. "), not played here" or (": not loaded here " .. SCENE_LOAD_WAIT .. " s after moving to the friend, dropped"))) table.remove(pending, 1) return end
     if act == "pull" then
         p.pulled = true
         local ok = coop8_go_to_friend ~= nil and pcall(coop8_go_to_friend, now)

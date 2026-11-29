@@ -6,8 +6,8 @@
 local f = coop8_story_scene_action
 if not f then return "FAIL coop8_story_scene_action missing" end
 local out, bad = {}, 0
-local function check(what, age, loaded, waiting, pulled, want)
-    local got = f(age, loaded, waiting, pulled)
+local function check(what, age, loaded, waiting, pulled, want, other_chapter)
+    local got = f(age, loaded, waiting, pulled, other_chapter)
     if got ~= want then bad = bad + 1 end
     out[#out + 1] = string.format("%s %s: %s (want %s)", got == want and "PASS" or "FAIL", what, tostring(got), want)
 end
@@ -18,4 +18,6 @@ check("story steps still coming after 7 s: play anyway", 7, true, 2, false, "pla
 check("not loaded here", 0.4, false, 0, false, "pull")
 check("pulled, scene still loading", 3, false, 0, true, "wait")
 check("pulled, never loaded in 12 s", 12, false, 0, true, "drop")
+-- a scene of another chapter (the friend is ahead): never pulled there, its map wouldn't load (no chapter jumps)
+check("not loaded, another chapter's scene", 0.4, false, 0, false, "drop", true)
 return (bad == 0 and "PASS all" or ("FAIL " .. bad)) .. "\n" .. table.concat(out, "\n")
