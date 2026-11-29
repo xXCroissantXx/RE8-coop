@@ -13,3 +13,6 @@ __pycache__/
 # old copies
 *.bak
 *.bak[0-9]
+
+# screenshots from testing stay on the PC (public repo)
+/*.png
