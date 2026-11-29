@@ -91,3 +91,4 @@ owner), jogs when far, teleports when 30 m behind, on another floor or stuck 4 s
 | Guest follows the host's objectives | Bot-tested both ways: the guest's own goal change is undone in ~10 s and never reaches the host; the host's new goal shows on the guest in ~5 s. |
 | Host / guest for the whole session | Built: roles last through drops under 30 s; enemy ties follow the host. |
 | Loading safety | The friend's enemies, key items and the joiner's catch-up wait until the game has been in play 6 s and no chapter change for 10 s (a burst of 10 spawns while loading crashed a copy). |
+| Short drop (game or link frozen 1 min, host moves on) | Bot-tested: the friend catches the missed step and is back beside the host 14 s after returning. |
