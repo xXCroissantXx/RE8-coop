@@ -20,3 +20,4 @@ __pycache__/
 MORNING_SUMMARY.md
 dev/bottest/savehash_baseline.json
 dev/bottest/saves_before.json
+.superpowers/
