@@ -44,6 +44,15 @@ function coop8_join_say(text) if coop8_join_gen == GEN then say(text) end end   
 
 function coop8_join_alone() return J.alone end
 function coop8_join_role() return J.role end
+-- A co-op session (coop8_lobby.lua, v0.4) decides the roles: its host (the Steam lobby's owner) is the host, the one
+-- who joined it is the joiner, whoever played alone longer. "host", "joiner" or nil (nil: the pick below). The lobby
+-- script sets it again while the session lasts; "Leave co-op" and the friend leaving (LEAVE_AFTER) clear it.
+function coop8_join_force(role)
+    if role ~= "host" and role ~= "joiner" then role = nil end
+    if J.forced ~= role then log("role forced: " .. tostring(role)) end
+    J.forced = role
+end
+function coop8_join_forced() return J.forced end
 -- Whose objectives this game shows (coop8_goals.lua): a guest follows the host's; a joiner only once it stands in the
 -- host's chapter catching up ("story"). Behind, ahead or still waiting for the host's chapter it plays its own chapter,
 -- maybe for hours: its own goals (review 2026-11-29).
@@ -54,7 +63,7 @@ function coop8_join_following() return J.role == "guest" or (J.role == "joiner" 
 -- lines of coop8_weapons.lua and coop8_carry.lua: they only change how its body looks in the host's game). Held back,
 -- the host saw the joiner with no knife for the whole join (bots).
 local ALLOW = { "^hello", "^join", "^erank ", "^goalsask$", "^gparts ", "^wequip ", "^wres ", "^wpose ", "^wsnd ", "^wshot ",
-    "^wlegs ", "^wext ", "^wjack ", "^wpick ", "^wcarry " }
+    "^wlegs ", "^wext ", "^wjack ", "^wpick ", "^wcarry ", "^lobbystart " }
 function coop8_join_allows(text)
     if coop8_join_gen ~= GEN or J.role ~= "joiner" then return true end
     for _, p in ipairs(ALLOW) do if tostring(text):find(p) then return true end end
@@ -77,6 +86,17 @@ end
 function coop8_join_on_hello(friend_alone)
     if coop8_join_gen ~= GEN then return end
     local now = os.clock()
+    if J.forced == "host" then
+        if J.role ~= "host" then J.role, J.phase, J.t = "host", nil, now say("Your friend is joining your session") end
+        return
+    elseif J.forced == "joiner" then
+        if J.role ~= "joiner" and J.role ~= "guest" then
+            J.role, J.phase, J.t = "joiner", "wait_chapter", now
+            J.host_chapter, J.host_flows, J.rounds, J.ask_t = nil, nil, 0, nil
+            say("Joining the session's host...", "the session decides")
+        end
+        return
+    end
     if friend_alone == nil then J.role, J.phase = nil, nil log("friend's hello has no alone time (older version): sharing both ways") return end
     local mine = J.alone
     if friend_alone - mine > ALONE_TIE then
@@ -95,6 +115,7 @@ end
 -- Both started together (or an older version): the numbers both games drew for enemy ties (coop8_enemies.lua,
 -- "erank") pick the host, the same way on both sides.
 local function pick_by_rank()
+    if J.forced then coop8_join_on_hello(0) return end          -- a session decides (see coop8_join_force)
     local fr = coop8_enemies and coop8_enemies.friend_rank
     if not fr or not coop8_enemy_rank or fr == coop8_enemy_rank then return end
     J.role = coop8_enemy_rank < fr and "host" or "guest"
@@ -269,10 +290,10 @@ re.on_frame(function()
             -- the roles last through a short drop; after LEAVE_AFTER s the friend has left: whoever comes next
             -- is a guest of whoever is here
             J.gone_t = J.gone_t or now
-            if J.role and now - J.gone_t > LEAVE_AFTER then
+            if (J.role or J.forced) and now - J.gone_t > LEAVE_AFTER then
                 log("the friend left (" .. tostring(J.role) .. ", " .. tostring(J.phase) .. ")")
                 if J.role == "guest" or J.role == "joiner" then say("The host left: you're on your own") end
-                J.role, J.phase = nil, nil
+                J.role, J.phase, J.forced = nil, nil, nil
             end
             J.together = 0
             if playing then J.alone = J.alone + dt end
