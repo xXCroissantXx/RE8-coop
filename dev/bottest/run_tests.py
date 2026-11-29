@@ -22,7 +22,7 @@ TESTS = [
     ("t_enemy_handover", None, 0, None), ("t_ghost_parts_fmt", None, 0, None), ("t_join_allows", None, 0, None),
     ("t_puppet_anim", "TPA", 10, None), ("t_puppet_layers", "TPL", 10, None), ("t_gun_cache", "TGC", 12, None),
     ("t_fp_live", None, 0, SPAWN), ("t_crouch_live", None, 0, None), ("t_ghost_parts", None, 0, None),
-    ("t_long_action", "TLA2", 14, None),
+    ("t_long_action", "TLA2", 14, None), ("t_blink", "TBL", 14, None),
     ("t_door_near", "TDN", 10, SPAWN), ("t_door_noecho", "TNE", 12, None), ("t_door_openzero", "TDO2", 10, None),
     ("t_door_push", "TDP2", 12, None), ("t_lockin", "TLI", 8, None),
     ("t_gimmick_pe", "TGP", 22, (4.0, -34.6, 85.0)), ("t_pe_noback", "TNB", 6, None),

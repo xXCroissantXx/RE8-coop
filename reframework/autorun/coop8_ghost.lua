@@ -1017,10 +1017,57 @@ local function apply_bend()
     end
 end
 coop8_ghost_bend_state = function() return bend, look end
+
+-- Blinking (2026-11-29, owner: "can you also add blinking onto the character"). Third-person Ethan's Face object plays
+-- the facial bank's idle loop (ch01_1000_Facial.motbank, clip 0 FacialBasic_Idle_Loop), and its eyelids blink about
+-- every 2-3 s: upper lids ~1 cm down, lower lids ~4 mm up (local to Head; read on bot A's own face). Our body's face
+-- part only follows the body's joints, so its eyes never closed - and a Motion added to it played that clip without
+-- moving its joints (bot B). So the blink is drawn here, like the head look: the four eyelids between those open and
+-- closed places, a quick close (BLINK_CLOSE s) and open (BLINK_OPEN s) every 2-5 s.
+local LIDS = {
+    { "L_UpperEyelid", { 0.0260, 0.0635, 0.1075 }, { 0.0248, 0.0531, 0.1075 } },
+    { "R_UpperEyelid", { -0.0330, 0.0615, 0.1040 }, { -0.0332, 0.0517, 0.1039 } },
+    { "L_LowerEyelid", { 0.0280, 0.0515, 0.1045 }, { 0.0279, 0.0549, 0.1063 } },
+    { "R_LowerEyelid", { -0.0345, 0.0505, 0.1025 }, { -0.0340, 0.0543, 0.1033 } },
+}
+local BLINK_CLOSE, BLINK_OPEN = 0.06, 0.11
+local blink = { list = nil, root = nil, next_t = nil, start = nil, err = false }
+local function apply_blink(now)
+    if coop8_ghost_gen ~= GEN or G.state ~= "ready" or not G.shown or not G.root then return end
+    if blink.root ~= G.root then blink.list, blink.root = nil, G.root end
+    if blink.list == nil then
+        blink.list = {}
+        for _, go in ipairs(G.objs) do
+            if go:call("get_Name") == "coop8_friend_Face" then
+                local tr = go:call("get_Transform")
+                for _, l in ipairs(LIDS) do
+                    local j = tr:call("getJointByName", l[1])
+                    if j then blink.list[#blink.list + 1] = { j = j, open = l[2], closed = l[3] } end
+                end
+            end
+        end
+        log("blink: " .. #blink.list .. " eyelids")
+    end
+    blink.next_t = blink.next_t or (now + 1.0 + math.random() * 2.0)
+    local amt = 0
+    if not blink.start and now >= blink.next_t then blink.start = now end
+    if blink.start then
+        local t = now - blink.start
+        if t < BLINK_CLOSE then amt = t / BLINK_CLOSE
+        elseif t < BLINK_CLOSE + BLINK_OPEN then amt = 1 - (t - BLINK_CLOSE) / BLINK_OPEN
+        else blink.start, blink.next_t = nil, now + 2.0 + math.random() * 3.0 end
+    end
+    for _, e in ipairs(blink.list) do
+        local o, c = e.open, e.closed
+        e.j:call("set_LocalPosition", Vector3f.new(o[1] + (c[1] - o[1]) * amt, o[2] + (c[2] - o[2]) * amt, o[3] + (c[3] - o[3]) * amt))
+    end
+end
 re.on_pre_application_entry("PrepareRendering", function()
     if coop8_ghost_gen ~= GEN then return end
     local ok, err = pcall(apply_bend)
     if not ok and not bend.err then bend.err = true log("aim bend error: " .. tostring(err)) end
+    ok, err = pcall(apply_blink, os.clock())
+    if not ok and not blink.err then blink.err = true log("blink error: " .. tostring(err)) end
 end)
 
 -- Pose streaming (2026-11-27, ladders): while an event's motion jack drives our body (a ladder's PlayerLadder_Up /
