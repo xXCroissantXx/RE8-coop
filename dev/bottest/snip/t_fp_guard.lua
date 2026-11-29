@@ -18,7 +18,16 @@ check(nil, 0, 490, 0, "-", 492)            -- ClimbOver renumbered
 check(nil, 0, 9030, 0, "-", nil)           -- no third-person clip
 check("ch01_0000_Handgun_051_Aim_Loop", 100, 2100, 0, "2101 100", nil)
 check("ch01_0000_Handgun_051_Aim_Loop", 100, 2100, 1.0, "2130 100", nil)
-check("ch01_0000_Knife_100_Attack_L", 30, 2440, 0, "2151 30", 2151, 30)   -- knife swing: arms and legs
+-- knife (bots A / B 2026-11-29, both modes recorded): third person sends a stab as AimAttackC 2152, slashes as
+-- MeleeAttackL 2150 / MeleeAttackR 2151, on the arms and the legs; the aim as 2100 -> 2101 -> 2102
+check("ch01_0000_Knife_150_PoseAttack", 30, 2407, 0, "2152 30", 2152, 30)  -- the stab (right click held, attack)
+check("ch01_0000_MeleeAttackL", 30, 2400, 0, "2150 30", 2150, 30)          -- slash, left
+check("ch01_0000_MeleeAttackR", 30, 2401, 0, "2151 30", 2151, 30)          -- slash, right
+check("ch01_0000_Knife_100_Attack_L", 30, 2440, 0, "2150 30", 2150, 30)
+check("ch01_0000_Knife_104_Attack_R_Down", 30, 2446, 0, "2151 30", 2151, 30)
+check("ch01_0000_Knife_050_Pose_Start", 30, 2205, 0, "2100 30", nil)
+check("ch01_0000_Knife_051_Pose_Loop", 30, 2200, 0, "2101 30", nil)
+check("ch01_0000_Knife_053_Pose_End", 30, 2208, 0, "2102 30", nil)
 check("ch01_0000_Handgun_100_AimShoot", 100, 2400, 0, "2153 100", nil)
 -- first person's live layer-1 clips (bot B, 2026-11-29): 2420-2423 and 2500
 check("ch01_0000_Handgun_Idle", 100, 2420, 0, "2001 100", nil)

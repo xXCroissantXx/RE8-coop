@@ -239,9 +239,17 @@ local function fp_decide(bt, id, name, speed)
     local slot = name and fp_slot(name)
     if not slot then return "-", nil end
     if slot == 2101 and speed > AIM_MOVE_ABOVE then slot = 2130 end
-    -- Knife swings: a third-person player sends 2150 / 2151 (QuickShotStart / QuickShot) with bank type 30 on the
-    -- arms AND the legs (owner's log 2026-11-29: "wpose 2150 30", "wpose 2151 30"), so the whole body swings.
-    if slot == 2153 and KNIFE_TYPES[bt] then return "2151 " .. tostring(bt), 2151, bt end
+    -- Knife attacks go on the arms AND the legs (the whole body), as a third-person player sends them. Recorded in
+    -- both modes (bots A / B, 2026-11-29): third person stabs (aim held, Attack) with AimAttackC 2152 and slashes
+    -- with MeleeAttackL 2150 / MeleeAttackR 2151; first person plays Knife_150_PoseAttack 2407 for the stab and
+    -- MeleeAttackL 2400 / R 2401 (or Knife_100_Attack_L / R) for slashes. Every knife attack used to go out as 2151:
+    -- the friend's stab showed as a slash (owner, 2026-11-29), a left slash as a right one.
+    if slot == 2153 and KNIFE_TYPES[bt] then
+        local k = 2151
+        if name:find("PoseAttack", 1, true) then k = 2152
+        elseif name:find("AttackL", 1, true) or name:find("Attack_L", 1, true) then k = 2150 end
+        return tostring(k) .. " " .. tostring(bt), k, bt
+    end
     return tostring(slot) .. " " .. tostring(bt), nil
 end
 W.fp_decide = fp_decide
