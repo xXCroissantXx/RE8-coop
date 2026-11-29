@@ -96,7 +96,11 @@ end
 -- FOLLOW_EVERY s. The host ignores the guest's goals. No roles (alone, or the first seconds together): both ways.
 local FOLLOW_EVERY = 5
 local function role() return coop8_join_role and coop8_join_role() or nil end
-local function following() local r = role() return r == "guest" or r == "joiner" end
+local function following()
+    -- (review 2026-11-29) a joiner behind / ahead plays its own chapter: coop8_join.lua says when to follow
+    if coop8_join_following then return coop8_join_following() == true end
+    local r = role() return r == "guest" or r == "joiner"
+end
 coop8_goals_following = following
 
 local last_poll = -100

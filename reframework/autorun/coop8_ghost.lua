@@ -81,9 +81,26 @@ local PARTS = {   -- root first; the others follow its joints (SameJointsConstra
 }
 
 -- Our player ------------------------------------------------------------------------------------------------
+-- At the title screen and the main menu the game's player is the menu's own Ethan (pl9000 in the MainMenu folder;
+-- found 2026-11-29): that is not play. Before, the mod sent the menu Ethan's place to the friend and handled the
+-- friend's events there. Looked up again when the player object changes, and once a second.
+local menu_pl = { addr = nil, t = -100, v = false }
+function coop8_menu_player(go)
+    local a = go and safe(go.get_address, go)
+    if not a then return false end
+    local now = os.clock()
+    if menu_pl.addr ~= a or now - menu_pl.t > 1.0 or now < menu_pl.t then
+        local f = safe(go.call, go, "get_Folder")
+        local path = f and safe(f.call, f, "get_Path")
+        menu_pl.addr, menu_pl.t, menu_pl.v = a, now, (type(path) == "string" and path:find("^MainMenu") ~= nil)
+    end
+    return menu_pl.v
+end
 local function get_player()
     local props = safe(sdk.get_managed_singleton, "app.PropsManager")
-    return props and safe(props.get_field, props, "<Player>k__BackingField")
+    local p = props and safe(props.get_field, props, "<Player>k__BackingField")
+    if p and coop8_menu_player(p) then return nil end
+    return p
 end
 local function mesh_path(m) return safe(function() return m:call("getMesh"):call("get_ResourcePath") end) end
 local function player_is_tps(p)

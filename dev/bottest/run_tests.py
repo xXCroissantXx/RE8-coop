@@ -28,6 +28,9 @@ TESTS = [
     ("t_gimmick_pe", "TGP", 22, (4.0, -34.6, 85.0)), ("t_pe_noback", "TNB", 6, None),
     ("t_plank_break", "TPB", 8, (108.5, -2.0, -44.5)),
     ("t_no_chapter_jump", "TNJ", 26, SPAWN),
+    # review fixes 2026-11-29 (instant)
+    ("t_scene_other", None, 0, None), ("t_join_hostchapter", None, 0, None), ("t_goals_follow", None, 0, None),
+    ("t_eresync_validate", None, 0, None), ("t_slot_resync_memory", None, 0, None), ("t_menu_not_play", None, 0, None),
 ]
 
 

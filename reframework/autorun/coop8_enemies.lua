@@ -361,6 +361,9 @@ end
 coop8_resync_providers = coop8_resync_providers or {}
 coop8_resync_providers[#coop8_resync_providers + 1] = function()
     if coop8_enemies_gen ~= GEN then return nil end
+    -- the SAFETY RULE: the re-sync can come at any moment (a hello, a load), so the enemies are confirmed here first
+    -- (review 2026-11-29: it read health from enemies a story step may just have destroyed)
+    if not validate(os.clock()) then return { "erank " .. coop8_enemy_rank } end
     local out = { "erank " .. coop8_enemy_rank }
     -- damaged enemies' health too (2026-11-29: damage done before the friend connected stayed missing in their game,
     -- 700 there against 640 here); "ehp" only ever lowers health on the other side

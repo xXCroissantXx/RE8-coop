@@ -33,6 +33,8 @@ local ASK_ROUNDS = 3          -- times to ask for everything again while still b
 local NEAR = 12               -- m: nearer than this to the host, no move at the end
 local ASK_AGAIN, ASK_LIMIT = 10, 60   -- s: ask the host for its state again / give up
 local LEAVE_AFTER = 30        -- s without the friend: they left, the roles end
+local STEP_EVERY = 0.5        -- s between joiner steps (each reads our chapter: a scene-wide search; review 2026-11-29)
+local WHERE_EVERY = 20        -- s: a joiner behind / ahead asks the host which chapter it is in now ("joinwhere")
 
 local J = coop8_join_state or { alone = 0, together = 0, role = nil, phase = nil }
 coop8_join_state = J
@@ -42,6 +44,10 @@ function coop8_join_say(text) if coop8_join_gen == GEN then say(text) end end   
 
 function coop8_join_alone() return J.alone end
 function coop8_join_role() return J.role end
+-- Whose objectives this game shows (coop8_goals.lua): a guest follows the host's; a joiner only once it stands in the
+-- host's chapter catching up ("story"). Behind, ahead or still waiting for the host's chapter it plays its own chapter,
+-- maybe for hours: its own goals (review 2026-11-29).
+function coop8_join_following() return J.role == "guest" or (J.role == "joiner" and J.phase == "story") end
 
 -- What a joiner may send: only the join talk (and the enemy tie-break number, which carries no state).
 -- (2026-11-29) and the joiner's own body: its look (gparts) and its weapon / arms / sounds / what it carries (the w...
@@ -98,7 +104,7 @@ local function pick_by_rank()
 end
 
 coop8_event_handlers = coop8_event_handlers or {}
-coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
+local function on_event(text)
     if coop8_join_gen ~= GEN then return end
     local fname, fnode = text:match("^flowsync (%S+) (%S+)$")
     if fname then J.host_flows = J.host_flows or {} J.host_flows[fname] = fnode return end
@@ -106,6 +112,20 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
     if ch then
         J.host_chapter = ch
         if J.role == "joiner" and J.phase == "wait_chapter" then J.phase_check = true end
+        return
+    end
+    -- The host's own chapter changes (review 2026-11-29): a joiner behind, ahead or catching up must compare with the
+    -- host's chapter now, not the one it had when we joined (an ahead joiner waiting for the host stayed a joiner for
+    -- good; a behind one reached the host's old chapter and was sent to its side in another chapter's map).
+    local _, to = text:match("^chapter (%S+) (%S+)$")
+    if to then
+        if J.role == "joiner" and J.host_chapter ~= to then J.host_chapter = to log("the host went on to " .. to) end
+        return
+    end
+    -- a joiner behind / ahead asks which chapter we are in (some chapter changes never reach the hook above)
+    if text == "joinwhere" then
+        local mine = coop8_current_chapter and coop8_current_chapter()
+        if mine and coop8_send_event then coop8_send_event("chapternow " .. mine) end
         return
     end
     local behind = text:match("^joinbehind (%S+)$")
@@ -123,8 +143,14 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
         say("Your friend has joined you and follows your objectives")
     end
 end
+coop8_event_handlers[#coop8_event_handlers + 1] = on_event
+coop8_join_on_event = on_event          -- (for the bot tests)
 
 local function joiner_step(now)
+    -- twice a second is plenty, and the behind / ahead phases can last hours (review 2026-11-29: every frame cost
+    -- about half of the mod's frame time)
+    if J.step_t and now >= J.step_t and now - J.step_t < STEP_EVERY then return end
+    J.step_t = now
     if J.phase == "wait_chapter" then
         if not J.host_chapter then
             -- the host answers our hello with its state; if that got lost (bot test 2026-11-28: the host's network
@@ -164,6 +190,9 @@ local function joiner_step(now)
             J.phase, J.t, J.quiet_t = "story", now, nil
             if coop8_send_event then coop8_send_event("joinsync") end
             log("reached the friend's chapter by playing on (" .. mine .. "): asked for everything again")
+        elseif now - (J.where_t or -WHERE_EVERY) >= WHERE_EVERY or (J.where_t and now < J.where_t) then
+            J.where_t = now
+            if coop8_send_event then coop8_send_event("joinwhere") end
         end
     elseif J.phase == "chapter" then
         local mine = coop8_current_chapter and coop8_current_chapter()
@@ -178,6 +207,14 @@ local function joiner_step(now)
             say("Couldn't go to your friend's chapter")
         end
     elseif J.phase == "story" then
+        -- the host moved on to another chapter meanwhile (review 2026-11-29): not caught up after all. Decide again
+        -- (same chapter / behind / ahead) instead of finishing and going to the host's side in another chapter's map.
+        local here_ch = coop8_current_chapter and coop8_current_chapter()
+        if here_ch and J.host_chapter and here_ch ~= J.host_chapter then
+            J.phase, J.t, J.quiet_t = "wait_chapter", now, nil
+            log("the host is in " .. J.host_chapter .. " now and we are in " .. here_ch .. ": deciding again")
+            return
+        end
         local waiting = coop8_story_pending_count and coop8_story_pending_count() or 0
         local busy = waiting > 0 or (coop8_event_running and coop8_event_running(now)) or not (coop8_in_play and coop8_in_play())
         if busy then J.quiet_t = nil
@@ -212,6 +249,7 @@ local function joiner_step(now)
         end
     end
 end
+coop8_join_step = joiner_step            -- (for the bot tests)
 
 local last_t = nil
 re.on_frame(function()

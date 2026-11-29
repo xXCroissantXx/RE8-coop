@@ -500,6 +500,14 @@ local function set_prog(tid, t, n, why)
     log(string.format("progress %s: %s -> %d here too (%s), ok=%s", tid, tostring(t.prog), n, why, tostring(ok)))
     return ok
 end
+-- The friend's slot and picture changes wait for a safe moment here (review 2026-11-29): the slot's tree takes the
+-- item out of the inventory, and inventory changes during a load or a scene crashed the game twice (coop8_items.lua
+-- queues its own for the same reason). Safe = settled, no cutscene, and the slot's tree past Init.
+local function slot_ready(now, s)
+    if coop8_settled and not coop8_settled(now) then return false end
+    if coop8_event_running and coop8_event_running(now) then return false end
+    return s == nil or (s.node ~= nil and s.node ~= "Init")
+end
 local slot_t = 0
 local function poll_slots(now)
     if now - slot_t < 0.5 then return end
@@ -515,7 +523,7 @@ local function poll_slots(now)
             log("item slot " .. id .. ": used here, told the friend")
         end
         local p = G.slot_pending[id]
-        if p and (now - p > SLOT_PENDING_FOR or use_slot(id, s, "friend's, waited for it")) then G.slot_pending[id] = nil end
+        if p and (now - p > SLOT_PENDING_FOR or (slot_ready(now, s) and use_slot(id, s, "friend's, waited for it"))) then G.slot_pending[id] = nil end
     end
     for tid, t in pairs(progs) do
         local was = G.prog_state[tid]
@@ -526,7 +534,7 @@ local function poll_slots(now)
             log(string.format("progress %s: %d here, told the friend", tid, t.prog))
         end
         local p = G.prog_pending[tid]
-        if p and (now - p.t > SLOT_PENDING_FOR or set_prog(tid, t, p.n, "friend's, waited for it")) then G.prog_pending[tid] = nil end
+        if p and (now - p.t > SLOT_PENDING_FOR or (slot_ready(now, nil) and set_prog(tid, t, p.n, "friend's, waited for it"))) then G.prog_pending[tid] = nil end
     end
 end
 coop8_resync_providers[#coop8_resync_providers + 1] = function()
@@ -535,14 +543,21 @@ coop8_resync_providers[#coop8_resync_providers + 1] = function()
     local slots, progs = slots_now()
     for id, s in pairs(slots) do if s.node == "Success" then out[#out + 1] = "useslot " .. id end end
     for tid, t in pairs(progs) do if (t.prog or 0) > 0 then out[#out + 1] = string.format("prog %s %d", tid, t.prog) end end
+    -- and the ones seen placed earlier this session where they aren't loaded now (review 2026-11-29: the friend
+    -- reloaded at the crest gate while this game had moved on, nothing came back, and the gate stayed shut there)
+    for id, node in pairs(G.slot_state) do if node == "Success" and not slots[id] then out[#out + 1] = "useslot " .. id end end
+    for tid, n in pairs(G.prog_state) do
+        if not progs[tid] and (tonumber(n) or 0) > 0 then out[#out + 1] = string.format("prog %s %d", tid, tonumber(n)) end
+    end
     return out
 end
 coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
     if coop8_gimmicks_gen ~= GEN then return end
+    local now = os.clock()
     local sid = text:match("^useslot (%S+)$")
     if sid then
         local s = (slots_now())[sid]
-        if not (s and use_slot(sid, s, "friend's")) then G.slot_pending[sid] = os.clock() end
+        if not (s and slot_ready(now, s) and use_slot(sid, s, "friend's")) then G.slot_pending[sid] = now end
         return
     end
     local tid, n = text:match("^prog (%S+) (%d+)$")
@@ -550,7 +565,7 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
         n = tonumber(n)
         local _, progs = slots_now()
         local t = progs[tid]
-        if not (t and set_prog(tid, t, n, "friend's")) then G.prog_pending[tid] = { t = os.clock(), n = n } end
+        if not (t and slot_ready(now, nil) and set_prog(tid, t, n, "friend's")) then G.prog_pending[tid] = { t = now, n = n } end
     end
 end
 

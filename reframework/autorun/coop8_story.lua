@@ -37,6 +37,18 @@ function coop8_story_scene_action(age, loaded, steps_waiting, pulled, other_chap
     if steps_waiting > 0 and age < SCENE_STORY_WAIT then return "wait" end
     return "play"
 end
+-- Is the friend's scene from another chapter than the one we stand in? Scene names carry the chapter as c<A><B>e...
+-- (c22e201_00 = Chapter2_2; B = 0 for a chapter without parts: Chapter 1's scenes are c10e...), our chapter is
+-- "Chapter<A>" or "Chapter<A>_<B>" (coop8_current_chapter). (Review 2026-11-29: "Chapter1_0" was compared with
+-- "Chapter1", so every Chapter 1 scene counted as another chapter's and was dropped.) Unknown either side: false. Pure.
+function coop8_story_scene_other_chapter(scene_name, mine)
+    local a, b = tostring(scene_name):match("^c(%d)(%d)e")
+    local ma, mb = tostring(mine):match("^Chapter(%d+)_?(%d*)$")
+    if not a or not ma then return false end
+    if a ~= ma then return true end
+    if b == "0" or mb == "" then return false end
+    return b ~= mb
+end
 coop8_scenes_played_here = coop8_scenes_played_here or {}
 local played_here = coop8_scenes_played_here
 local RESEND_GUARD = 30     -- s: a scene we just played or applied isn't sent / applied again (no echo loops)
@@ -201,6 +213,7 @@ local function in_play()
     local pm = sdk.get_managed_singleton("app.PropsManager")
     local go = pm and safe(pm.get_field, pm, "<Player>k__BackingField")
     if not go then return false end
+    if coop8_menu_player and coop8_menu_player(go) then return false end     -- the main menu's own Ethan (2026-11-29)
     local v = safe(function() return go:call("get_Transform"):call("get_Position") end)
     if not v or math.abs(v.x) + math.abs(v.y) + math.abs(v.z) < 0.01 then return false end
     local H = sdk.find_type_definition("app.SaveLoadHelper")
@@ -690,7 +703,7 @@ re.on_frame(function()
     local a, b = tostring(p.name):match("^c(%d)(%d)e")           -- c22e201_00 = a Chapter2_2 scene
     local scene_ch = a and ("Chapter" .. a .. "_" .. b) or nil
     local mine = coop8_current_chapter and coop8_current_chapter()
-    local other = scene_ch ~= nil and mine ~= nil and scene_ch ~= mine and scene_ch ~= mine:match("^(Chapter%d+)")
+    local other = coop8_story_scene_other_chapter(p.name, mine)
     local act = coop8_story_scene_action(now - p.t, scene_loaded(p.name), #flow_pending, p.pulled == true, other)
     if act == "wait" then return end
     if act == "drop" then log(p.name .. (other and ": a scene of " .. tostring(scene_ch) .. " (we are in " .. tostring(mine) .. "), not played here" or (": not loaded here " .. SCENE_LOAD_WAIT .. " s after moving to the friend, dropped"))) table.remove(pending, 1) return end
