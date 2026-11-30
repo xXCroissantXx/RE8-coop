@@ -11,6 +11,11 @@ win  the unpacked Windows zip's Install.cmd / install-village-coop.ps1 (-NoPause
      older installs, the .NET installer cancelled or failing, run from inside the zip, another mod's dinput8.dll,
      a damaged bundled .NET installer, a friend's SteamID given, uninstall. Microsoft's .NET installer is never
      started: when this PC lacks .NET 10, every run gets -TestNoDotnet (the installer then only acts out the step).
+lin  the unpacked Linux tar's install-linux.sh, run with Git Bash on Windows (bash on Linux), against stand-in Steam
+     libraries (steamapps/common/<game>/re8.exe and steamapps/compatdata/1196590/pfx/drive_c): fresh install found
+     through the library, the same version again, an update from v0.3, no Proton prefix yet, a damaged .NET zip,
+     another mod's dinput8.dll, run from inside the archive, a friend's SteamID given, uninstall.
+     Microsoft's files are fed through -ZipDir / --zip-dir from dist/cache, so no test downloads anything.
 
 Prints PASS / FAIL lines and "<group> n/m"; exits 1 when anything failed.
 """
@@ -164,8 +169,9 @@ def has_net10():
     return os.path.isdir(d) and any(n.startswith("10.") for n in os.listdir(d))
 
 
-def run(cmd, stdin=b""):
-    p = subprocess.run(cmd, input=stdin, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=900)
+def run(cmd, stdin=b"", env=None):
+    p = subprocess.run(cmd, input=stdin, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=900,
+                       env=None if env is None else dict(os.environ, **env))
     return p.returncode, p.stdout.decode("utf-8", "replace")
 
 
@@ -333,7 +339,152 @@ def group_win(r):
         shutil.rmtree(base, ignore_errors=True)
 
 
-GROUPS = {"pkg": group_pkg, "win": group_win}
+def git_bash():
+    """bash to run install-linux.sh with: Git Bash on Windows (never WSL's bash.exe), bash elsewhere"""
+    if os.name != "nt":
+        return shutil.which("bash")
+    for p in (r"C:\Program Files\Git\bin\bash.exe", r"C:\Program Files (x86)\Git\bin\bash.exe"):
+        if os.path.isfile(p):
+            return p
+    return None
+
+
+def fwd(path):
+    return path.replace("\\", "/")
+
+
+def fake_library(base, name, prefix=True, dinput=None):
+    """a stand-in Steam library <base>/<name>: steamapps/common/<game> with an empty re8.exe, and the game's Proton
+    prefix steamapps/compatdata/1196590/pfx/drive_c (prefix=False: the game was never started)"""
+    lib = os.path.join(base, name)
+    g = os.path.join(lib, "steamapps", "common", GAME)
+    os.makedirs(g)
+    put(g, "re8.exe", b"")
+    if dinput is not None:
+        put(g, "dinput8.dll", dinput)
+    pfx = os.path.join(lib, "steamapps", "compatdata", "1196590", "pfx")
+    if prefix:
+        os.makedirs(os.path.join(pfx, "drive_c"))
+    return lib, g, pfx
+
+
+def prefix_net(pfx):
+    d = os.path.join(pfx, "drive_c", "Program Files", "dotnet", "shared", "Microsoft.NETCore.App")
+    return os.path.isdir(d) and any(n.startswith("10.") for n in os.listdir(d))
+
+
+def group_lin(r):
+    bash = git_bash()
+    if not bash:
+        r.check("bash to run install-linux.sh (Git Bash on Windows)", False)
+        return
+    if not os.path.isfile(TGZ):
+        r.check("Linux tar built", False, TGZ + " is missing (python -I dev/build_zip.py)")
+        return
+    base = tempfile.mkdtemp(prefix="vcl-")
+
+    def sh(script_dir, *args, stdin=b"", env=None):
+        return run([bash, fwd(os.path.join(script_dir, "install-linux.sh")), *args], stdin, env)
+
+    try:
+        with tarfile.open(TGZ) as t:
+            t.extractall(os.path.join(base, "pkg"), filter="data")
+        pkg = os.path.join(base, "pkg", NAME)
+        with zipfile.ZipFile(os.path.join(pkg, "bundled", "REFramework.zip")) as z:
+            ours = z.read("dinput8.dll")
+        net_dir = os.path.join(base, "net")                 # what the installer would download from Microsoft
+        os.makedirs(net_dir)
+        if not BUNDLE_DOTNET:
+            shutil.copy(os.path.join(CACHE, NET_ZIP), net_dir)
+        zd = ["--zip-dir", fwd(net_dir)]
+        old, dev, other = ("reframework/autorun/coop8_old.lua", "reframework/autorun/coop8_dev.lua",
+                           "reframework/autorun/other_mod.lua")
+
+        lib1, g1, pfx1 = fake_library(base, "lib1")
+        code, out = sh(pkg, *zd, env={"STEAM_ROOT": fwd(lib1)})
+        r.check(f"fresh install, the game found in the Steam library: exit 0, 'Installing village-coop v{VERSION}'",
+                code == 0 and f"Installing village-coop v{VERSION}" in out, tail(out))
+        d = get(g1, "dinput8.dll")
+        r.check(f"fresh install: REFramework's dinput8.dll, the mod's files, version file {VERSION}",
+                d is not None and hashlib.sha256(d).hexdigest() == OUR_DINPUT and not mod_differs(pkg, g1)
+                and get(g1, VERSION_FILE) == VERSION.encode(), mod_differs(pkg, g1))
+        r.check("fresh install: .NET 10 put in the game's Proton prefix", prefix_net(pfx1), tail(out))
+        cfg = config(g1)
+        r.check("fresh install: Steam mode, no friend, no SteamID question; the launch option shown",
+                cfg.get("mode") == "steam" and not cfg.get("peerSteamId") and "Friend's SteamID64" not in out
+                and 'WINEDLLOVERRIDES="dinput8=n,b" %command%' in out, tail(out))
+
+        code, out = sh(pkg, "--game-dir", fwd(g1), *zd)
+        r.check(f"the same version again: 'Reinstalling village-coop v{VERSION}', .NET already in the prefix",
+                code == 0 and f"Reinstalling village-coop v{VERSION}" in out
+                and "already in the game's Proton prefix" in out, tail(out))
+
+        lib2, g2, pfx2 = fake_library(base, "lib2", dinput=ours)
+        make_older(g2, pkg, b'local VERSION = "0.3"')
+        code, out = sh(pkg, "--game-dir", fwd(g2), *zd)
+        r.check(f"update from v0.3: 'Updating village-coop v0.3 -> v{VERSION}', nothing asked, exit 0",
+                code == 0 and f"Updating village-coop v0.3 -> v{VERSION}" in out, tail(out))
+        r.check("update: the obsolete script and the dev tool removed, another mod's script kept",
+                get(g2, old) is None and get(g2, dev) is None and get(g2, other) is not None
+                and "Removed old reframework/autorun/coop8_old.lua" in out, tail(out))
+        r.check(f"update: the friend's SteamID and the menu settings kept, the mod's files new, version file {VERSION}",
+                config(g2).get("peerSteamId") == PEER and get(g2, "reframework/data/coop8_menu.json") == b'{"open_key": 120}'
+                and not mod_differs(pkg, g2) and get(g2, VERSION_FILE) == VERSION.encode(), config(g2))
+
+        lib3, g3, pfx3 = fake_library(base, "lib3", prefix=False)
+        code, out = sh(pkg, "--game-dir", fwd(g3), *zd)
+        r.check("no Proton prefix yet: the mod installed, says to start the game once and run this again",
+                code == 0 and not mod_differs(pkg, g3) and "Start Resident Evil Village once" in out, tail(out))
+
+        if BUNDLE_DOTNET:                                   # damage the bundled zip in a copy of the package
+            script_dir = os.path.join(base, "bad")
+            shutil.copytree(pkg, script_dir)
+            zpath, extra = os.path.join(script_dir, "bundled", NET_ZIP), zd
+        else:                                               # or the one "downloaded" (given with --zip-dir)
+            script_dir, bad_net = pkg, os.path.join(base, "badnet")
+            shutil.copytree(net_dir, bad_net)
+            zpath, extra = os.path.join(bad_net, NET_ZIP), ["--zip-dir", fwd(bad_net)]
+        with open(zpath, "r+b") as f:
+            f.seek(os.path.getsize(zpath) // 2)
+            b = f.read(1)
+            f.seek(-1, 1)
+            f.write(bytes([b[0] ^ 0xFF]))
+        lib4, g4, pfx4 = fake_library(base, "lib4")
+        code, out = sh(script_dir, "--game-dir", fwd(g4), *extra)
+        r.check("a damaged .NET zip: 'damaged', exit 1, nothing changed in the game or the prefix",
+                code == 1 and "damaged" in out and only_exe(g4) and not prefix_net(pfx4), tail(out))
+
+        lib5, g5, _ = fake_library(base, "lib5", dinput=OTHER_DINPUT)
+        code, out = sh(pkg, "--game-dir", fwd(g5), *zd, stdin=b"n\n")
+        r.check("another mod's dinput8.dll, answer n: stops, nothing changed",
+                code == 1 and "nothing was changed" in out and get(g5, "dinput8.dll") == OTHER_DINPUT
+                and sorted(os.listdir(g5)) == ["dinput8.dll", "re8.exe"], tail(out))
+
+        lone = os.path.join(base, "lone")
+        os.makedirs(lone)
+        shutil.copy(os.path.join(pkg, "install-linux.sh"), lone)
+        lib6, g6, _ = fake_library(base, "lib6")
+        code, out = sh(lone, "--game-dir", fwd(g6), *zd)
+        r.check("the script alone (not extracted with the rest): 'Extract the whole archive' first, exit 1",
+                code == 1 and "Extract the whole archive" in out and only_exe(g6), tail(out))
+        code, out = sh(pkg, "--game-dir", fwd(g6), *zd, "--friend-id", "12345")
+        r.check("--friend-id that isn't a SteamID64: exit 1, nothing changed", code == 1 and only_exe(g6), tail(out))
+        code, out = sh(pkg, "--game-dir", fwd(g6), *zd, "--friend-id", PEER)
+        r.check("--friend-id <SteamID64>: saved as the friend", code == 0 and config(g6).get("peerSteamId") == PEER, tail(out))
+
+        put(g1, old, b"-- left by an older version\n")
+        put(g1, other, b"-- someone else's script\n")
+        code, out = sh(pkg, "--game-dir", fwd(g1), "--uninstall")
+        left = [f for f in OURS + [VERSION_FILE, "dinput8.dll", old] if get(g1, f) is not None]
+        r.check("uninstall: the mod's files, old coop8 scripts, the version file and dinput8.dll removed",
+                code == 0 and not left, left or tail(out))
+        r.check("uninstall: the settings, another mod's script and the prefix's .NET left",
+                get(g1, CONFIG) is not None and get(g1, other) is not None and prefix_net(pfx1))
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+
+
+GROUPS = {"pkg": group_pkg, "win": group_win, "lin": group_lin}
 
 
 def main(argv):
