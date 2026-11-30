@@ -828,13 +828,24 @@ coop8_resync_providers[#coop8_resync_providers + 1] = function()
     return out
 end
 
+-- Our gun and pose are read only in play: while a load builds the player, asking it for the gun in hand throws inside
+-- the game (third person: ~16 "get_equipWeaponObject" exception lines per load, bots 2026-11-30, t_load_quiet.py).
+-- The friend's gun model (move_gun) keeps its own guards.
+local function reading_ok()
+    if coop8_in_play and not coop8_in_play() then return false end
+    local stm = sdk.get_managed_singleton("app.SceneTransitionManager")
+    return not (stm and safe(stm.call, stm, "get_isRunningTransition") == true)
+end
 re.on_frame(function()
     if coop8_weapons_gen ~= GEN then return end
     local now = os.clock()
-    local ok, err = pcall(poll_equip, now)
-    if not ok then log("equip error: " .. tostring(err)) end
-    ok, err = pcall(poll_pose, now)
-    if not ok then log("pose error: " .. tostring(err)) end
+    local ok, err = true, nil
+    if reading_ok() then
+        ok, err = pcall(poll_equip, now)
+        if not ok then log("equip error: " .. tostring(err)) end
+        ok, err = pcall(poll_pose, now)
+        if not ok then log("pose error: " .. tostring(err)) end
+    end
     ok, err = pcall(move_gun)
     if not ok then log("gun error: " .. tostring(err)) end
 end)
