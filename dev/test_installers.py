@@ -212,9 +212,14 @@ def group_win(r):
         with zipfile.ZipFile(os.path.join(pkg, "bundled", "csharp-api.zip")) as z:
             addon = [n for n in z.namelist() if not n.endswith("/")]
         net = [] if has_net10() else ["-TestNoDotnet"]      # Microsoft's installer is never started by a test
+        net_dir = os.path.join(base, "net")                 # what the installer would download from Microsoft
+        os.makedirs(net_dir)
+        if not BUNDLE_DOTNET:
+            shutil.copy(os.path.join(CACHE, NET_EXE), net_dir)
+        zd = ["-ZipDir", net_dir]
 
         g1 = fake_game(base, "g1")
-        code, out = run(["cmd", "/c", os.path.join(pkg, "Install.cmd"), "-GameDir", g1, "-NoPause",
+        code, out = run(["cmd", "/c", os.path.join(pkg, "Install.cmd"), "-GameDir", g1, "-NoPause", *zd,
                          "-TestNoDotnet", "-TestDotnetExit", "0"])
         r.check(f"fresh install through Install.cmd: exit 0, 'Installing village-coop v{VERSION}'",
                 code == 0 and f"Installing village-coop v{VERSION}" in out, tail(out))
@@ -229,7 +234,7 @@ def group_win(r):
         r.check("fresh install: no SteamID question; the .NET step ran (acted out)",
                 "Friend's SteamID64" not in out and ".NET 10 runtime installed." in out, tail(out))
 
-        code, out = ps(pkg, g1, *net)
+        code, out = ps(pkg, g1, *zd, *net)
         r.check(f"the same version again: 'Reinstalling village-coop v{VERSION}', REFramework left as it is",
                 code == 0 and f"Reinstalling village-coop v{VERSION}" in out and "already installed" in out, tail(out))
         if not net:
@@ -238,7 +243,7 @@ def group_win(r):
 
         g2 = fake_game(base, "g2", ours)
         make_older(g2, pkg, b'local VERSION = "0.3"')
-        code, out = ps(pkg, g2, *net)
+        code, out = ps(pkg, g2, *zd, *net)
         r.check(f"update from v0.3: 'Updating village-coop v0.3 -> v{VERSION}', nothing asked, exit 0",
                 code == 0 and f"Updating village-coop v0.3 -> v{VERSION}" in out, tail(out))
         r.check("update: the obsolete script and the dev tool removed, another mod's script kept",
@@ -253,16 +258,16 @@ def group_win(r):
 
         g3 = fake_game(base, "g3", ours)
         make_older(g3, pkg, b"-- no version line (v0.1)")
-        code, out = ps(pkg, g3, *net)
+        code, out = ps(pkg, g3, *zd, *net)
         r.check(f"update from an install without a version: 'Updating village-coop (older version) -> v{VERSION}'",
                 code == 0 and f"Updating village-coop (older version) -> v{VERSION}" in out, tail(out))
 
         g4 = fake_game(base, "g4")
-        code, out = ps(pkg, g4, "-TestNoDotnet", "-TestDotnetExit", "1602")
+        code, out = ps(pkg, g4, *zd, "-TestNoDotnet", "-TestDotnetExit", "1602")
         r.check(".NET permission declined: the mod is installed, the message says to run Install.cmd again",
                 code == 0 and not mod_differs(pkg, g4) and "cancelled" in out and "Install.cmd again" in out, tail(out))
         g5 = fake_game(base, "g5")
-        code, out = ps(pkg, g5, "-TestNoDotnet", "-TestDotnetExit", "1603")
+        code, out = ps(pkg, g5, *zd, "-TestNoDotnet", "-TestDotnetExit", "1603")
         r.check(".NET installer failed: the mod is installed, Microsoft's download page shown",
                 code == 0 and not mod_differs(pkg, g5) and "https://dotnet.microsoft.com/download/dotnet/10.0" in out, tail(out))
 
@@ -270,7 +275,7 @@ def group_win(r):
         os.makedirs(lone)
         shutil.copy(os.path.join(pkg, "install-village-coop.ps1"), lone)
         g6 = fake_game(base, "g6")
-        code, out = ps(lone, g6, *net)
+        code, out = ps(lone, g6, *zd, *net)
         r.check("the script alone (run inside the zip): 'Extract All' first, exit 1, nothing changed",
                 code == 1 and "Extract All" in out and only_exe(g6), tail(out))
         lone2 = os.path.join(base, "lone2")
@@ -281,39 +286,44 @@ def group_win(r):
                 code == 1 and "Extract All" in out, tail(out))
 
         g7 = fake_game(base, "g7", OTHER_DINPUT)
-        code, out = ps(pkg, g7, *net, stdin=b"n\r\n")
+        code, out = ps(pkg, g7, *zd, *net, stdin=b"n\r\n")
         r.check("another mod's dinput8.dll, answer n: stops, nothing changed",
                 code == 1 and "nothing was changed" in out and get(g7, "dinput8.dll") == OTHER_DINPUT
                 and sorted(os.listdir(g7)) == ["dinput8.dll", "re8.exe"], tail(out))
         g8 = fake_game(base, "g8", OTHER_DINPUT)
-        code, out = ps(pkg, g8, *net, stdin=b"y\r\n")
+        code, out = ps(pkg, g8, *zd, *net, stdin=b"y\r\n")
         d = get(g8, "dinput8.dll")
         r.check("another mod's dinput8.dll, answer y: replaced, the old one kept as dinput8.dll.backup",
                 code == 0 and d is not None and hashlib.sha256(d).hexdigest() == OUR_DINPUT
                 and get(g8, "dinput8.dll.backup") == OTHER_DINPUT, tail(out))
 
-        bad = os.path.join(base, "bad")
-        shutil.copytree(pkg, bad)
-        exe = os.path.join(bad, "bundled", "dotnet-runtime-10.0.15-win-x64.exe")
+        if BUNDLE_DOTNET:                                   # damage the bundled installer in a copy of the package
+            script_dir = os.path.join(base, "bad")
+            shutil.copytree(pkg, script_dir)
+            exe, extra = os.path.join(script_dir, "bundled", NET_EXE), zd
+        else:                                               # or the one "downloaded" (given with -ZipDir)
+            script_dir, bad_net = pkg, os.path.join(base, "badnet")
+            shutil.copytree(net_dir, bad_net)
+            exe, extra = os.path.join(bad_net, NET_EXE), ["-ZipDir", bad_net]
         with open(exe, "r+b") as f:
             f.seek(os.path.getsize(exe) // 2)
             b = f.read(1)
             f.seek(-1, 1)
             f.write(bytes([b[0] ^ 0xFF]))
         g9 = fake_game(base, "g9")
-        code, out = ps(bad, g9, "-TestNoDotnet")
+        code, out = ps(script_dir, g9, *extra, "-TestNoDotnet")
         r.check("a damaged bundled .NET installer: 'damaged', exit 1, nothing changed, never started",
                 code == 1 and "damaged" in out and only_exe(g9) and "Starting Microsoft" not in out, tail(out))
 
         g10 = fake_game(base, "g10")
-        code, out = ps(pkg, g10, *net, "-FriendId", "12345")
+        code, out = ps(pkg, g10, *zd, *net, "-FriendId", "12345")
         r.check("-FriendId that isn't a SteamID64: exit 1, nothing changed", code == 1 and only_exe(g10), tail(out))
-        code, out = ps(pkg, g10, *net, "-FriendId", PEER)
+        code, out = ps(pkg, g10, *zd, *net, "-FriendId", PEER)
         r.check("-FriendId <SteamID64>: saved as the friend", code == 0 and config(g10).get("peerSteamId") == PEER, tail(out))
 
         put(g1, "reframework/autorun/coop8_old.lua", b"-- left by an older version\n")
         put(g1, "reframework/autorun/other_mod.lua", b"-- someone else's script\n")
-        code, out = ps(pkg, g1, "-Uninstall")
+        code, out = ps(pkg, g1, *zd, "-Uninstall")
         left = [f for f in OURS + [VERSION_FILE, "dinput8.dll", "reframework/autorun/coop8_old.lua"] if get(g1, f) is not None]
         r.check("uninstall: the mod's files, old coop8 scripts, the version file and dinput8.dll removed",
                 code == 0 and not left, left or tail(out))

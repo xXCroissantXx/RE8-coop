@@ -1,27 +1,38 @@
-# install-village-coop.ps1: installs (or removes) village-coop, an online co-op prototype for
-# Resident Evil Village on Steam. Run it through Install.cmd / Uninstall.cmd.
+# install-village-coop.ps1: installs, updates or removes village-coop, an online co-op prototype for Resident Evil
+# Village on Steam. Double-click Install.cmd / Uninstall.cmd in the unzipped folder: they run this script.
 #
 # What it does:
-#   1. Finds Resident Evil Village in your Steam libraries.
-#   2. Downloads REFramework (nightly-01433) from its official GitHub release and checks each file's SHA-256.
-#      Only dinput8.dll from REFramework.zip is used, plus the C# add-on (csharp-api.zip).
-#   3. Copies the mod's files into the game's reframework folder.
-#   4. Asks for your friend's SteamID64 and writes reframework\data\coopnet_config.json.
+#   1. Finds Resident Evil Village in your Steam libraries (and stops while the game is running).
+#   2. Takes REFramework (nightly-01433) from the bundled folder (a git checkout without it downloads it from
+#      REFramework's official GitHub release) and checks each file's SHA-256. Only dinput8.dll from REFramework.zip
+#      is used, plus the C# add-on (csharp-api.zip).
+#   3. If the .NET 10 runtime is missing, gets Microsoft's .NET 10 installer (bundled, or downloaded from Microsoft)
+#      and checks its SHA-512. Every file is checked before anything in the game folder changes.
+#   4. Copies the mod's files into the game's reframework folder, removes scripts an older version had and this one
+#      doesn't, and keeps your settings. Updating is the same: run the new Install.cmd over the old version.
+#   5. Starts Microsoft's .NET installer when .NET 10 was missing (Windows asks for permission first).
 # Nothing of the game itself is changed: the mod is a dinput8.dll and a reframework folder next to re8.exe.
 #
-# Options (for testing): -GameDir <folder>  -ZipDir <folder with the two zips>  -FriendId <id>  -Uninstall
+# Options: -GameDir <folder with re8.exe>  -ZipDir <folder searched first for the REFramework / .NET files>
+#          -FriendId <SteamID64, for F9 > Join a friend>  -Uninstall  -NoPause
+# For the tests only: -TestNoDotnet (act as if .NET 10 were missing) and -TestDotnetExit <code> (don't start
+# Microsoft's installer; act as if it had returned <code>; 0 when -TestNoDotnet comes without it).
 
 param(
     [string]$GameDir = "",
     [string]$ZipDir = "",
     [string]$FriendId = "",
     [switch]$Uninstall,
-    [switch]$NoPause
+    [switch]$NoPause,
+    [switch]$TestNoDotnet,
+    [int]$TestDotnetExit = -1
 )
 $ErrorActionPreference = "Stop"
 function Say($m) { Write-Host $m }
 function Warn($m) { Write-Host $m -ForegroundColor Yellow }
-function Fail($m) { Write-Host $m -ForegroundColor Red; if (-not $NoPause) { Read-Host "Press Enter to close" | Out-Null }; exit 1 }
+function Finish($code) { if (-not $NoPause) { Read-Host "Press Enter to close" | Out-Null }; exit $code }
+function Fail($m) { Write-Host $m -ForegroundColor Red; Finish 1 }
+if ($TestNoDotnet -and $TestDotnetExit -lt 0) { $TestDotnetExit = 0 }
 
 # Pinned REFramework (the build village-coop is tested with; same as Molded Together for RE7).
 $Release = "https://github.com/praydog/REFramework-nightly/releases/download/nightly-01433-d4611aef1d63effd3a736bdf9404ea702428017d"
@@ -40,6 +51,20 @@ $Dotnet = @{
 $GameFolderName = "Resident Evil Village BIOHAZARD VILLAGE"
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 
+function Get-ModVersion($menu) {   # the VERSION line of a coop8_menu.lua, or $null
+    if (-not (Test-Path -LiteralPath $menu)) { return $null }
+    $m = Select-String -LiteralPath $menu -Pattern 'local VERSION = "([0-9][0-9.]*)"' | Select-Object -First 1
+    if ($m) { return $m.Matches[0].Groups[1].Value }
+    return $null
+}
+$NewVersion = Get-ModVersion (Join-Path $Here "reframework\autorun\coop8_menu.lua")
+if (-not $Uninstall -and -not $NewVersion) {
+    Fail "The installer's files aren't next to it (was it started from inside the zip?). Unzip first: right-click the village-coop zip > Extract All... > Extract, then double-click Install.cmd in the folder that opens."
+}
+if ($FriendId -and $FriendId -notmatch '^7656119\d{10}$') {
+    Fail "-FriendId: that doesn't look like a SteamID64 (17 digits starting with 7656119). Nothing was changed."
+}
+
 function Find-Game {
     $roots = @()
     $steam = (Get-ItemProperty "HKCU:\Software\Valve\Steam" -ErrorAction SilentlyContinue).SteamPath
@@ -47,29 +72,31 @@ function Find-Game {
         $steam = $steam -replace '/', '\'
         $roots += $steam
         $vdf = Join-Path $steam "steamapps\libraryfolders.vdf"
-        if (Test-Path $vdf) {
-            foreach ($line in Get-Content $vdf) {
+        if (Test-Path -LiteralPath $vdf) {
+            foreach ($line in Get-Content -LiteralPath $vdf) {
                 if ($line -match '"path"\s+"(.+)"') { $roots += ($Matches[1] -replace '\\\\', '\') }
             }
         }
     }
     foreach ($r in ($roots | Select-Object -Unique)) {
         $p = Join-Path $r "steamapps\common\$GameFolderName"
-        if (Test-Path (Join-Path $p "re8.exe")) { return $p }
+        if (Test-Path -LiteralPath (Join-Path $p "re8.exe")) { return $p }
     }
     return $null
 }
 
 if (-not $GameDir) { $GameDir = Find-Game }
-if (-not $GameDir -or -not (Test-Path (Join-Path $GameDir "re8.exe"))) {
+if (-not $GameDir -or -not (Test-Path -LiteralPath (Join-Path $GameDir "re8.exe"))) {
     Fail "Resident Evil Village (Steam) was not found. Is it installed through Steam? (You can also run: install-village-coop.ps1 -GameDir `"<folder with re8.exe>`")"
 }
 Say "Resident Evil Village found: $GameDir"
-$exeHere = (Resolve-Path (Join-Path $GameDir "re8.exe")).Path
+$exeHere = (Resolve-Path -LiteralPath (Join-Path $GameDir "re8.exe")).Path
 $running = Get-Process re8 -ErrorAction SilentlyContinue | Where-Object { $_.Path -and ($_.Path -ieq $exeHere) }
 if ($running) { Fail "Resident Evil Village is running. Close the game and run this again." }
 
 $Rf = Join-Path $GameDir "reframework"
+$Autorun = Join-Path $Rf "autorun"
+$VersionFile = Join-Path $Rf "data\village-coop-version.txt"
 $OurFiles = @(
     "reframework\autorun\coop8_ghost.lua",
     "reframework\autorun\coop8_story.lua",
@@ -90,60 +117,109 @@ $OurFiles = @(
 # Research and test tools from development builds; never part of a release (the save guard blocks saving).
 $DevFiles = @("reframework\autorun\coop8_dev.lua", "reframework\autorun\coop8_probe.lua", "reframework\autorun\coop8_saveguard.lua",
               "reframework\autorun\coop8_flowtrace.lua", "reframework\data\coop8_run.lua")
+$OurNames = $OurFiles | ForEach-Object { Split-Path $_ -Leaf }
+function Remove-OldScripts {   # coop8_*.lua this version doesn't have: left by older versions
+    foreach ($o in @(Get-ChildItem -LiteralPath $Autorun -Filter "coop8_*.lua" -File -ErrorAction SilentlyContinue)) {
+        if ($o.Extension -eq ".lua" -and $OurNames -notcontains $o.Name) {
+            Remove-Item -LiteralPath $o.FullName -Force
+            Say "Removed old reframework\autorun\$($o.Name)"
+        }
+    }
+}
 
 if ($Uninstall) {
     $d = Join-Path $GameDir "dinput8.dll"
-    if (Test-Path $d) {
-        if ((Get-FileHash $d -Algorithm SHA256).Hash.ToLower() -eq $OurDinput) { Remove-Item $d; Say "Removed REFramework's dinput8.dll." }
+    if (Test-Path -LiteralPath $d) {
+        if ((Get-FileHash -LiteralPath $d -Algorithm SHA256).Hash.ToLower() -eq $OurDinput) { Remove-Item -LiteralPath $d; Say "Removed REFramework's dinput8.dll." }
         else { Warn "dinput8.dll is not the one this installer puts there (another mod?): left alone." }
     }
-    foreach ($f in $OurFiles + $DevFiles) { $p = Join-Path $GameDir $f; if (Test-Path $p) { Remove-Item $p; Say "Removed $f" } }
-    Say "village-coop is off. The reframework folder is left in place (it does nothing without dinput8.dll); delete it if you like."
-    if (-not $NoPause) { Read-Host "Press Enter to close" | Out-Null }
-    exit 0
+    foreach ($f in $OurFiles + $DevFiles + "reframework\data\village-coop-version.txt") {
+        $p = Join-Path $GameDir $f
+        if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force; Say "Removed $f" }
+    }
+    Remove-OldScripts
+    Say "village-coop is off. Your settings and the reframework folder are left in place (it does nothing without dinput8.dll); delete it if you like."
+    Say "Microsoft .NET stays installed (other programs may use it; Windows Settings > Apps removes it)."
+    Finish 0
 }
 
-# .NET 10 runtime (REFramework's C# add-on compiles the network plugin with it)
-$hasNet = $false
-try { $hasNet = [bool]((& dotnet --list-runtimes 2>$null) -match '^Microsoft\.NETCore\.App 10\.') } catch { }
-if (-not $hasNet) {
-    Warn "The .NET 10 runtime was not found. Install '.NET Runtime 10' (Windows x64) from https://dotnet.microsoft.com/download/dotnet/10.0, then start the game."
-} else { Say ".NET 10 runtime: found." }
+# Installing, updating or reinstalling?
+$oldVersion = $null
+if (Test-Path -LiteralPath $VersionFile) {
+    $v = ([string](Get-Content -LiteralPath $VersionFile -Raw -ErrorAction SilentlyContinue)).Trim()
+    if ($v -match '^[0-9][0-9.]*$') { $oldVersion = $v }
+}
+if (-not $oldVersion) { $oldVersion = Get-ModVersion (Join-Path $Autorun "coop8_menu.lua") }
+$hadMod = [bool](Get-ChildItem -LiteralPath $Autorun -Filter "coop8_*.lua" -File -ErrorAction SilentlyContinue)
+if ($oldVersion -and $oldVersion -eq $NewVersion) { Say "Reinstalling village-coop v$NewVersion" }
+elseif ($oldVersion) { Say "Updating village-coop v$oldVersion -> v$NewVersion" }
+elseif ($hadMod) { Say "Updating village-coop (older version) -> v$NewVersion" }
+else { Say "Installing village-coop v$NewVersion" }
 
-# Downloads (or the zips given with -ZipDir), each checked against its pinned SHA-256.
+$pf = if ($env:ProgramW6432) { $env:ProgramW6432 } else { $env:ProgramFiles }
+function Test-Dotnet10 {   # REFramework's C# add-on compiles the network plugin with the .NET 10 runtime
+    if ($TestNoDotnet) { return $false }
+    if (Get-ChildItem -LiteralPath (Join-Path $pf "dotnet\shared\Microsoft.NETCore.App") -Directory -Filter "10.*" -ErrorAction SilentlyContinue) { return $true }
+    try { return [bool]((& dotnet --list-runtimes 2>$null) -match '^Microsoft\.NETCore\.App 10\.') } catch { return $false }
+}
+function Set-Field($o, $name, $value) {
+    if ($o.PSObject.Properties[$name]) { $o.$name = $value } else { $o | Add-Member -NotePropertyName $name -NotePropertyValue $value }
+}
+
 $tmp = Join-Path $env:TEMP ("village-coop-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory $tmp | Out-Null
+$netOk = $true
 try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-    foreach ($f in $Files) {
-        $dst = Join-Path $tmp $f.Name
-        if ($ZipDir) { Copy-Item (Join-Path $ZipDir $f.Name) $dst }
-        else {
-            Say "Downloading $($f.Name) from REFramework's official release..."
-            $ProgressPreference = "SilentlyContinue"
-            Invoke-WebRequest -Uri "$Release/$($f.Name)" -OutFile $dst -UseBasicParsing
+    $Bundled = Join-Path $Here "bundled"
+    function Get-Pinned($name, $url, $algo, $want) {
+        # -ZipDir first, then bundled\, then the official download. The copy in the temp folder is checked and used.
+        $dst = Join-Path $tmp $name
+        $src = $null
+        foreach ($dir in @($ZipDir, $Bundled)) {
+            if ($dir -and (Test-Path -LiteralPath (Join-Path $dir $name))) { $src = Join-Path $dir $name; break }
         }
-        $h = (Get-FileHash $dst -Algorithm SHA256).Hash.ToLower()
-        if ($h -ne $f.Sha) { Fail "$($f.Name): SHA-256 mismatch (got $h). Nothing was installed." }
-        Say "  $($f.Name): SHA-256 OK"
+        if ($src) { Copy-Item -LiteralPath $src -Destination $dst }
+        else {
+            Say "Downloading $name ..."
+            $ProgressPreference = "SilentlyContinue"
+            try { Invoke-WebRequest -Uri $url -OutFile $dst -UseBasicParsing }
+            catch { Fail "Downloading $name failed (internet connection?). Nothing was changed; run Install.cmd again." }
+        }
+        $h = (Get-FileHash -LiteralPath $dst -Algorithm $algo).Hash.ToLower()
+        if ($h -ne $want) {
+            Remove-Item -LiteralPath $dst -Force
+            if ($src) { Fail "$src is damaged (its $algo doesn't match the published one). Nothing was changed: download village-coop again, Extract All, and run Install.cmd." }
+            Fail "$name was damaged on the way (its $algo doesn't match the published one). Nothing was changed: run Install.cmd again."
+        }
+        Say "  ${name}: $algo OK"
+        return $dst
     }
 
+    $refZip = Get-Pinned $Files[0].Name "$Release/$($Files[0].Name)" "SHA256" $Files[0].Sha
+    $csZip = Get-Pinned $Files[1].Name "$Release/$($Files[1].Name)" "SHA256" $Files[1].Sha
+    $needNet = -not (Test-Dotnet10)
+    if ($needNet) {
+        Say ".NET 10 runtime: not found. Getting Microsoft's .NET 10 installer."
+        $netExe = Get-Pinned $Dotnet.Name $Dotnet.Url "SHA512" $Dotnet.Sha512
+    } else { Say ".NET 10 runtime: found." }
+
     # dinput8.dll: ours, or ask before replacing someone else's (kept as a backup)
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
     $dGame = Join-Path $GameDir "dinput8.dll"
     $replace = $true
-    if (Test-Path $dGame) {
-        $cur = (Get-FileHash $dGame -Algorithm SHA256).Hash.ToLower()
+    if (Test-Path -LiteralPath $dGame) {
+        $cur = (Get-FileHash -LiteralPath $dGame -Algorithm SHA256).Hash.ToLower()
         if ($cur -eq $OurDinput) { $replace = $false; Say "REFramework (the tested version) is already installed." }
         else {
             Warn "A different dinput8.dll is already in the game folder (another REFramework version or another mod)."
             $a = Read-Host "Replace it with the tested REFramework? The old one is kept as dinput8.dll.backup (y/n)"
             if ($a -notmatch '^[yY]') { Fail "Stopped: nothing was changed." }
-            Copy-Item $dGame "$dGame.backup" -Force
+            Copy-Item -LiteralPath $dGame -Destination "$dGame.backup" -Force
         }
     }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
     if ($replace) {
-        $zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $tmp "REFramework.zip"))
+        $zip = [IO.Compression.ZipFile]::OpenRead($refZip)
         try {
             $entry = $zip.Entries | Where-Object { $_.FullName -eq "dinput8.dll" }
             if (-not $entry) { Fail "dinput8.dll not found in REFramework.zip" }
@@ -151,42 +227,64 @@ try {
         } finally { $zip.Dispose() }
         Say "REFramework installed (dinput8.dll)."
     }
-    Expand-Archive -Path (Join-Path $tmp "csharp-api.zip") -DestinationPath $GameDir -Force
+    Expand-Archive -LiteralPath $csZip -DestinationPath $GameDir -Force
     Say "REFramework C# add-on installed."
-} finally { Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue }
 
-# The mod's files
-foreach ($f in $OurFiles) {
-    $src = Join-Path $Here $f
-    $dst = Join-Path $GameDir $f
-    New-Item -ItemType Directory -Force (Split-Path $dst) | Out-Null
-    Copy-Item $src $dst -Force
-}
-foreach ($f in $DevFiles) { $p = Join-Path $GameDir $f; if (Test-Path $p) { Remove-Item $p; Say "Removed development tool $f" } }
-Say "village-coop files installed."
+    # The mod's files; older versions' leftovers and development tools go
+    foreach ($f in $OurFiles) {
+        $dst = Join-Path $GameDir $f
+        [IO.Directory]::CreateDirectory((Split-Path $dst)) | Out-Null
+        Copy-Item -LiteralPath (Join-Path $Here $f) -Destination $dst -Force
+    }
+    foreach ($f in $DevFiles) { $p = Join-Path $GameDir $f; if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force; Say "Removed development tool $f" } }
+    Remove-OldScripts
+    Say "village-coop files installed."
 
-# Friend's SteamID64 -> coopnet_config.json (kept on updates unless a new id is given)
-$cfgPath = Join-Path $Rf "data\coopnet_config.json"
-New-Item -ItemType Directory -Force (Split-Path $cfgPath) | Out-Null
-$cfg = $null
-if (Test-Path $cfgPath) { try { $cfg = Get-Content $cfgPath -Raw | ConvertFrom-Json } catch { $cfg = $null } }
-if (-not $cfg) { $cfg = Get-Content (Join-Path $Here "reframework\data\coopnet_config.json") -Raw | ConvertFrom-Json }
-if (-not $FriendId) {
-    Say ""
-    Say "Your friend's SteamID64 is the 17-digit number starting with 7656119 (Steam > their profile >"
-    Say "the number in the profile address, or ask them: this installer shows nothing of yours)."
-    Say "You can skip it: in the game's main menu, Co-op > Host a session / Find a session needs no SteamID."
-    $FriendId = Read-Host "Friend's SteamID64 (Enter to keep: '$($cfg.peerSteamId)', or to skip)"
-}
-if ($FriendId) {
-    if ($FriendId -notmatch '^7656119\d{10}$') { Fail "That doesn't look like a SteamID64 (17 digits starting with 7656119). Run Install.cmd again." }
-    $cfg.peerSteamId = $FriendId
-}
-$cfg.mode = "steam"
-[IO.File]::WriteAllText($cfgPath, ($cfg | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
-$friendText = if ($cfg.peerSteamId) { "friend $($cfg.peerSteamId)" } else { "no friend set (use Co-op > sessions in the game)" }
-Say "Co-op settings saved: Steam mode, $friendText."
+    # Settings: kept as they are (Steam mode); the default ones only when there are none yet
+    $cfgPath = Join-Path $Rf "data\coopnet_config.json"
+    [IO.Directory]::CreateDirectory((Split-Path $cfgPath)) | Out-Null
+    $cfg = $null
+    if (Test-Path -LiteralPath $cfgPath) { try { $cfg = Get-Content -LiteralPath $cfgPath -Raw | ConvertFrom-Json } catch { $cfg = $null } }
+    $kept = [bool]$cfg
+    if (-not $cfg) { $cfg = Get-Content -LiteralPath (Join-Path $Here "reframework\data\coopnet_config.json") -Raw | ConvertFrom-Json }
+    if ($FriendId) { Set-Field $cfg "peerSteamId" $FriendId }
+    Set-Field $cfg "mode" "steam"
+    $utf8 = New-Object Text.UTF8Encoding $false
+    [IO.File]::WriteAllText($cfgPath, ($cfg | ConvertTo-Json), $utf8)
+    [IO.File]::WriteAllText($VersionFile, $NewVersion, $utf8)
+    $friendText = if ($cfg.peerSteamId) { "friend $($cfg.peerSteamId) (F9 > Join a friend)" } else { "no friend's SteamID set (sessions need none)" }
+    Say ("Co-op settings " + $(if ($kept) { "kept" } else { "saved" }) + ": Steam mode, $friendText.")
+
+    # .NET 10: Microsoft's installer, after the mod (a declined prompt or a failure leaves the mod installed)
+    if ($needNet) {
+        Say ""
+        Say "Microsoft .NET is Microsoft's software, under Microsoft's licence terms (the Microsoft .NET Library License)."
+        Say "Starting Microsoft's .NET 10 installer: Windows asks for permission. Yes installs it (accepting those terms), No skips it."
+        $code = $null
+        if ($TestDotnetExit -ge 0) { $code = $TestDotnetExit }
+        else {
+            try {
+                Unblock-File -LiteralPath $netExe -ErrorAction SilentlyContinue
+                $p = Start-Process -FilePath $netExe -ArgumentList "/install", "/passive", "/norestart" -Verb RunAs -Wait -PassThru
+                $code = $p.ExitCode
+            } catch { $code = 1223 }   # the permission prompt was declined
+        }
+        $netOk = $code -in 0, 3010, 1641
+        if (-not $netOk -and $TestDotnetExit -lt 0) { $netOk = Test-Dotnet10 }
+        $get = "install '.NET Runtime 10' (Windows x64) from https://dotnet.microsoft.com/download/dotnet/10.0"
+        if ($netOk) {
+            Say ".NET 10 runtime installed."
+            if ($code -in 3010, 1641) { Warn "Windows wants a restart to finish installing .NET: restart the PC before starting the game." }
+        }
+        elseif ($code -in 1602, 1223) { Warn ".NET 10 was not installed (cancelled). village-coop is installed, but its network part needs .NET 10: run Install.cmd again and click Yes, or $get." }
+        elseif ($code -eq 1618) { Warn "Another installation is running (Windows Update?), so .NET 10 was not installed. village-coop is installed: run Install.cmd again in a few minutes." }
+        else { Warn "Microsoft's .NET installer stopped (code $code), so .NET 10 is still missing. village-coop is installed, but its network part needs .NET 10: run Install.cmd again, or $get." }
+    }
+} finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
+
 Say ""
-Say "Done. Start Resident Evil Village from Steam and load into the game (first or third person)."
+Say "Done: village-coop v$NewVersion. Start Resident Evil Village from Steam and load into the game (first or third person)."
 Say "The first start takes a few minutes longer while REFramework sets itself up."
-if (-not $NoPause) { Read-Host "Press Enter to close" | Out-Null }
+Say "In the main menu, pick Co-op to host or join a session; in the game, F9 opens the co-op menu."
+if (-not $netOk) { Warn "Remember: .NET 10 is still missing (see above): run Install.cmd again." }
+Finish 0
