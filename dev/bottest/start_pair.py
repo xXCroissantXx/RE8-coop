@@ -89,9 +89,23 @@ def set_fw_config(game_dir):
         f.write("\n".join(lines) + "\n")
 
 
+STEAM_BOOKKEEPING = {"remotecache.vdf"}   # Steam's own cloud-sync record: rewritten whenever a copy closes
+
+
+def take_save_fingerprints():
+    with open(SAVES_BEFORE, "w") as f:
+        json.dump(v8bots.savehash(), f, indent=1)
+    log("save fingerprints taken")
+
+
 def prepare(only=None):
     # only="A" or "B": that copy alone (rejoin.py; 2026-11-28 preparing both rewrote the running copy's CoopNet.cs,
     # REFramework reloaded its plugin mid-game and the restarted copy's first events were lost)
+    # The owner's saves are fingerprinted whenever a session of copies starts (every start script prepares; before
+    # 2026-11-30 only start_pair.py did, and --down compared with a day-old fingerprint: "SAVES CHANGED" for the owner's
+    # own play since)
+    if not copy_pids():
+        take_save_fingerprints()
     for c, info in COPIES.items():
         if only and c != only:
             continue
@@ -385,7 +399,8 @@ def down():
         with open(SAVES_BEFORE) as f:
             before = json.load(f)
         after = v8bots.savehash()
-        changed = [k for k in set(before) | set(after) if before.get(k) != after.get(k)]
+        changed = [k for k in set(before) | set(after)
+                   if before.get(k) != after.get(k) and os.path.basename(k) not in STEAM_BOOKKEEPING]
         log("saves unchanged" if not changed else f"SAVES CHANGED: {changed}")
         return 1 if changed else 0
     return 0
@@ -401,10 +416,7 @@ def main(argv):
             return 1
         return finish(pids)
     stop_copies()
-    prepare()
-    with open(SAVES_BEFORE, "w") as f:
-        json.dump(v8bots.savehash(), f, indent=1)
-    log("save fingerprints taken")
+    prepare()                    # copies stopped: takes the save fingerprints
 
     # copy A is a test copy too now: started from its own re8.exe like copy B (not through Steam)
     DETACHED_PROCESS0, CREATE_NEW_PROCESS_GROUP0 = 0x00000008, 0x00000200
