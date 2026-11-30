@@ -14,6 +14,7 @@ sys.path.insert(0, HERE)
 import v8bots  # noqa: E402
 
 SPAWN = (26.75, -34.33, 91.6)            # slot 3: the house the save starts in (doors around)
+CAGE_FAR = (38.0, -34.0, 106.0)          # slot 3, 38 m from cage 002 (not live there), 40 m from cage 020 (live)
 # name, result global (None: answers at once), longest wait (s), place (None: where the bot is)
 TESTS = [
     ("t_fp_guard", None, 0, None), ("t_crouch", None, 0, None), ("t_edone_event", None, 0, None),
@@ -36,6 +37,12 @@ TESTS = [
     # review minors 2026-11-29 (M3 M6 M8 M9 M11 M13; M6 / M13 are cases in t_scene_rule / t_fp_guard)
     ("t_out_in_scene", "TOS", 4, None), ("t_gun_player", "TGP2", 6, None), ("t_door_sp", "TDS", 8, SPAWN),
     ("t_hello_retry", "THR", 48, None),
+    # hanging item cages (2026-11-30). A cage breaks once per loaded save, so they take turns on a fresh slot 3, with
+    # bot A at the house: B's t_cage_pending (cage 002, out of reach at CAGE_FAR, then B comes back to the house) and
+    # t_cage_recv (cage 020, live at CAGE_FAR); then A's t_cage_send (A's cage 002, live from the house; nothing came
+    # back from B, so it's still whole there); t_cage_resync on both after.
+    ("t_cage_pending", "TCP", 20, CAGE_FAR), ("t_cage_recv", "TCR", 6, CAGE_FAR), ("t_cage_send", "TCS", 6, None),
+    ("t_cage_resync", None, 0, None),
 ]
 
 
@@ -45,6 +52,11 @@ SETUP = {
     "t_door_near": 'NEAR_DOOR = "sm81_133_WoodDoor_00_Door_Dynamic@25.5,-34.3,91.9"',
     "t_door_noecho": 'NOECHO_DOOR = "sm81_133_WoodDoor_00_Door_Dynamic@19.1,-34.4,88.0"',
     "t_lockin": 'LOCKIN_DOOR = "Door@11.7,-35.1,87.1"',
+    # the cage tests move the bot by warps: its walker would take it back to its friend (BOT_WALK.follow2 off)
+    "t_cage_pending": 'if BOT_WALK then BOT_WALK.follow2 = false end '
+                      'CP_ID = "st10_ItemSet_ResourceItem_Separetor_03/PropsSpawnInfo_ItemBoxHangingCage_002" '
+                      'CP_NEAR = {23.6, -35.0, 90.8}',
+    "t_cage_recv": 'if BOT_WALK then BOT_WALK.follow2 = false end CR_ID = nil',
 }
 
 

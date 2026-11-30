@@ -13,7 +13,8 @@ What is shared:
   change isn't forced on the other game (that loaded the story without the map): whoever is behind is told and plays
   on to it.
 - **The world**: doors and their locks, drawers, cabinets and story props, key items placed in puzzles (the crests
-  in the village gate), breakable crates and barricades, enemies (who's out,
+  in the village gate), breakable crates and barricades, hanging item cages (one shot down comes down in both games),
+  enemies (who's out,
   their health, who's dead), and items lying around. Key items go to both of you. Supplies (ammo, herbs, scrap) are picked up
   once for both by default; the co-op menu switches that to "each your own".
 - **Going down and getting back up** instead of an instant game over.
@@ -63,7 +64,7 @@ can play together: the connection goes through Steam either way.
 > in this build. Sessions (v0.4) were tested on one Steam account: hosting each kind, Steam's public list, the pages,
 > both games starting together (over the test link). A second player joining a session through Steam needs two
 > accounts and is the next thing to try. Not shared yet: bosses' fights checked by eye, the merchant and upgrades (each your own), saving
-> (each game saves its own), hanging item cages. A first-person player doesn't get the third-person-only cutscenes.
+> (each game saves its own). A first-person player doesn't get the third-person-only cutscenes.
 
 ## What you both need
 

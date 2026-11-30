@@ -424,6 +424,120 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
     if not (c and break_crate(id, c, "friend's")) then G.crate_pending[id] = os.clock() end
 end
 
+-- Hanging item cages (2026-11-30, bots A / B in the village, cages 002 and 020 of slot 3's area).
+-- A cage is a pooled sm83_207 hung at a cage spot: an app.Spawn.PropsSpawnInfo "PropsSpawnInfo_ItemBoxHangingCage_<n>"
+-- in a "st10_ItemSet_ResourceItem_Separetor_<n>" folder, whose get_spawnInstance() is the cage hanging there now (live
+-- only near the player; the pool keeps stale copies at the same place). No behaviour tree: its app.PropsHangingCage core
+-- takes a shot's damage (PropsDamageController), the cage falls, breaks on the ground (PhysicsRigidbody pieces,
+-- PropsOrder.PropsBreakSet / PropsSuccessGimmickSet) and the spot's supply comes out: a normal ResourceItem placement
+-- (SpawnInfo_Material_ScrapA_002 ...), so coop8_items.lua already shares who picks it up. From then on the spot's
+-- PastSpawnItem is true. So:
+--  * our break = a cage spot's PastSpawnItem going false -> true while in play, not on the friend's word (or its live
+--    cage's physics broken, should the game not have finished the break yet);
+--  * the friend's break = the game's own manual damage on the live cage at that spot, from our player
+--    (PropsDamageController.addManualDamage): it falls, breaks and drops its supply as from a shot, 40 m away too (bot B).
+--    Not PhysicsRigidbody.startBreak (the crates' way): that shatters a cage in the air, and 40 m away the game never
+--    finished that break (no supply, spot not done; bot B). A cage that isn't hanging here now waits until it is.
+--   cage <folder>/<spot>      one game broke it; the other breaks its own (now, or once that cage is live there)
+-- Ids as coop8_items.lua's: the folder's NAME and the spot's name (the folder PATH differs between first person,
+-- Chapter/..., and third person, DLCRoot_GE/.../ChapterTPS/...).
+local CAGE_PENDING_FOR, CAGE_RETRY = 1800, 5
+G.cage_state, G.cage_pending, G.cage_friend = G.cage_state or {}, G.cage_pending or {}, G.cage_friend or {}
+G.cage_broken = G.cage_broken or {}      -- id -> true: broken in this game this session (ours or the friend's)
+local function cages_now()
+    local out = {}
+    for _, s in ipairs(find_all("app.Spawn.PropsSpawnInfo") or {}) do
+        pcall(function()
+            local go = s:call("get_GameObject")
+            local name = go:call("get_Name")
+            if not name:find("HangingCage", 1, true) then return end
+            local id = (go:call("get_Folder"):call("get_Name") .. "/" .. name):gsub("%s", "_")
+            local inst = safe(s.call, s, "get_spawnInstance")
+            if inst and safe(inst.call, inst, "get_UpdateSelf") ~= true then inst = nil end   -- not hanging here now
+            local done = safe(s.get_field, s, "PastSpawnItem") == true
+            if not done and inst then
+                local rb = safe(inst.call, inst, "getComponent(System.Type)", sdk.typeof("app.PhysicsRigidbody"))
+                done = rb ~= nil and safe(rb.call, rb, "get_IsBroken") == true
+            end
+            out[id] = { addr = safe(s.get_address, s), done = done, inst = inst }
+        end)
+    end
+    return out
+end
+local function cage_player()
+    local pm = sdk.get_managed_singleton("app.PropsManager")
+    return pm and safe(pm.get_field, pm, "<Player>k__BackingField")
+end
+-- The friend broke cage `id`: hit ours the way a shot does (it falls, breaks, drops its supply). False while it isn't
+-- hanging here now.
+local function hit_cage(id, c, why)
+    if not c.inst then return false end
+    local up = safe(c.inst.call, c.inst, "getComponent(System.Type)", sdk.typeof("app.PropsUpdater"))
+    local dc = up and safe(up.get_field, up, "MyPropsDamageController")
+    local pl = cage_player()
+    if not (dc and pl) then return false end
+    local hp = safe(dc.call, dc, "get_maxHealth") or 0
+    local ok = pcall(dc.call, dc, "addManualDamage(via.GameObject, System.Single)", pl, math.max(10000.0, hp + 1.0))
+    log(string.format("cage %s: hit here too (%s), ok=%s", id, why, tostring(ok)))
+    return ok
+end
+local function cage_ready(now) return not coop8_settled or coop8_settled(now) end
+-- A friend's break waits here until it is seen done: the cage is hit once it hangs here and this game has settled
+-- after a load, and again every CAGE_RETRY s while it still isn't broken; dropped after CAGE_PENDING_FOR s.
+local function cage_try(id, c, p, now, why)
+    if c.done then G.cage_broken[id] = true G.cage_pending[id] = nil return end
+    if now - p.t > CAGE_PENDING_FOR then G.cage_pending[id] = nil return end
+    if p.hit and now - p.hit < CAGE_RETRY then return end
+    if cage_ready(now) and hit_cage(id, c, why) then p.hit = now end
+end
+local cage_t = 0
+local function poll_cages(now)
+    if now - cage_t < 0.5 then return end
+    cage_t = now
+    local play = not coop8_in_play or coop8_in_play()
+    for id, c in pairs(cages_now()) do
+        local was = G.cage_state[id]
+        G.cage_state[id] = { addr = c.addr, done = c.done }
+        -- ours: the same spot object seen whole, now broken, in play (a load brings new spot objects: not a break), and
+        -- not a cage the friend broke first (theirs landing here, however long the fall takes, isn't sent back)
+        if c.done and was and not was.done and was.addr == c.addr and play then
+            G.cage_broken[id] = true
+            if not G.cage_friend[id] and coop8_send_event then
+                coop8_send_event("cage " .. id)
+                log("cage " .. id .. " broken here, told the friend")
+            end
+        end
+        local p = G.cage_pending[id]
+        if p then cage_try(id, c, p, now, "friend's, waited for it") end
+    end
+    for id, p in pairs(G.cage_pending) do                         -- spots not in this scene: only the clock
+        if now - p.t > CAGE_PENDING_FOR then G.cage_pending[id] = nil end
+    end
+end
+-- The friend's game after a rejoin: every cage broken here (a broken cage's spot stays done, the session list keeps
+-- the ones out of this scene).
+coop8_resync_providers[#coop8_resync_providers + 1] = function()
+    if coop8_gimmicks_gen ~= GEN then return nil end
+    local seen = {}
+    for id, c in pairs(cages_now()) do if c.done then seen[id] = true end end
+    for id in pairs(G.cage_broken) do seen[id] = true end
+    local out = {}
+    for id in pairs(seen) do out[#out + 1] = "cage " .. id end
+    return out
+end
+coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
+    if coop8_gimmicks_gen ~= GEN then return end
+    local id = text:match("^cage (%S+)$")
+    if not id then return end
+    local now = os.clock()
+    G.cage_friend[id] = true
+    local c = cages_now()[id]
+    if c and c.done then G.cage_broken[id] = true return end
+    local p = G.cage_pending[id] or { t = now }
+    G.cage_pending[id] = p
+    if c then cage_try(id, c, p, now, "friend's") end
+end
+
 -- Item-use slots (2026-11-29, playtest + bots A / B). The crest gate (sm80_075_TempleGate_00_3KeyLock) has three
 -- slots, CheckTemplateGate_ItemPos{A,B,C}, each with an "ItemUseCheck" object (app.ItemUseCheckParam): its tree goes
 -- InteractCheck -> ... -> RemoveItem (the crest out of the inventory) -> Success when a crest is used there, and the
@@ -585,5 +699,7 @@ re.on_frame(function()
     if not ok then log("poll error: " .. tostring(err)) end
     ok, err = pcall(poll_crates, os.clock())
     if not ok then log("crate poll error: " .. tostring(err)) end
+    ok, err = pcall(poll_cages, os.clock())
+    if not ok then log("cage poll error: " .. tostring(err)) end
 end)
 log("loaded (generation " .. GEN .. ")")
