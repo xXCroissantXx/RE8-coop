@@ -11,9 +11,10 @@ still opens the co-op menu as before.
 - **Starting together, as the guest:** when the host started, the guest's game loaded its latest save through a path
   that ignored third person: a third-person player came in **first person on a black screen**. The guest now loads
   through the main menu's own Continue, in their own first or third person, and the screen is drawn.
-- If the host starts while the guest has one of the game's screens open over the main menu (Options, the difficulty
-  or view choice, the load screen, a question box), the guest's game now waits until that screen is closed (at most a
-  minute) instead of starting underneath it, and says so.
+- If the host starts while the guest has one of the game's screens open over the main menu (Options, Bonuses, the
+  difficulty or view choice, the load screen, a question box), the guest's game now waits until that screen is closed
+  (at most a minute) instead of starting underneath it, and says so. If the guest starts a game themselves from that
+  screen, their own start is kept (the usual join then puts you together).
 - Waiting on the game's "press F" screen after loading no longer shows "Couldn't load your save".
 - Our cutscene is no longer cut short when the friend moves on to the next chapter.
 - A friend's cutscene waiting for your story to catch up now waits while your story is still moving (up to 20 s),
