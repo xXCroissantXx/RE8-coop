@@ -210,3 +210,5 @@ touched, and Microsoft .NET stays installed (other programs may use it).
   THIRD-PARTY.txt. Microsoft's .NET runtime is Microsoft's, downloaded from Microsoft when needed.
 - Made with **coop-anything** (github.com/cranebeaker/coop-anything); research notes are in
   `games/resident-evil-village` there.
+- The code, tests and these notes were written with **Claude Code** (Anthropic's Claude Opus 5.5), directed and
+  playtested by the owner; every change was checked on two copies of the game before release.

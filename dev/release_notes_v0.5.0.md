@@ -53,3 +53,5 @@ pause menu's Co-op page with real keys since the new layout (its lines are check
 be killed by a script), the story's own strip in a real chapter, the map in other areas (the castle, the factory), and
 two real players. Send `re2_framework_log.txt` and `reframework\data\coopnet_status.txt` with any report (they show
 your Steam name and SteamID, nothing else).
+
+Written with Claude Code (Anthropic's Claude Opus 5.5), directed and playtested by the owner.
