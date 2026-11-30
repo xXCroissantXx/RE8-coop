@@ -32,6 +32,15 @@ function Say($m) { Write-Host $m }
 function Warn($m) { Write-Host $m -ForegroundColor Yellow }
 function Finish($code) { if (-not $NoPause) { Read-Host "Press Enter to close" | Out-Null }; exit $code }
 function Fail($m) { Write-Host $m -ForegroundColor Red; Finish 1 }
+# Anything unexpected (a file another program holds, an antivirus blocking dinput8.dll, ...): say so before the window
+# closes, and clean up the temp folder.
+$tmp = $null
+trap {
+    if ($tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
+    Write-Host "Something went wrong: $($_.Exception.Message)" -ForegroundColor Red
+    Write-Host "The installer stopped there. Run it again; if this happens again, send this message with your report."
+    Finish 1
+}
 if ($TestNoDotnet -and $TestDotnetExit -lt 0) { $TestDotnetExit = 0 }
 
 # Pinned REFramework (the build village-coop is tested with; same as Molded Together for RE7).
@@ -213,7 +222,7 @@ try {
         else {
             Warn "A different dinput8.dll is already in the game folder (another REFramework version or another mod)."
             $a = Read-Host "Replace it with the tested REFramework? The old one is kept as dinput8.dll.backup (y/n)"
-            if ($a -notmatch '^[yY]') { Fail "Stopped: nothing was changed." }
+            if ([string]$a -notmatch '^[yY]') { Fail "Stopped: nothing was changed." }   # no answer (closed input) = no
             Copy-Item -LiteralPath $dGame -Destination "$dGame.backup" -Force
         }
     }

@@ -93,6 +93,10 @@ def check_package(r, label, files, read, plat_files, bundled, net, foreign, inst
             all(w in third for w in (b"REFramework", b".NET", b"MIT", b"Copyright (c) 2019 praydog", b"Microsoft")))
     differ = [m for m in MOD if m in files and read(files[m]) != repo(m)]
     r.check(f"{label}: the mod's files are the repo's, byte for byte", not differ, differ)
+    scripts = [f for f in plat_files if f.endswith((".cmd", ".ps1", ".sh"))]
+    stale = [f for f in scripts if f not in files
+             or read(files[f]).replace(b"\r\n", b"\n") != repo(f).replace(b"\r\n", b"\n")]
+    r.check(f"{label}: the installer scripts are the repo's (no stale build)", not stale, stale)
 
 
 def group_pkg(r):
@@ -175,9 +179,12 @@ def run(cmd, stdin=b"", env=None):
     return p.returncode, p.stdout.decode("utf-8", "replace")
 
 
-def ps(pkg, game, *args, stdin=b""):
+def ps(pkg, game, *args, stdin=b"", env=None):
+    """the Windows installer, never starting Microsoft's .NET installer: a run without -TestDotnetExit gets
+    -TestDotnetExit 0, so a missing .NET is only acted out even if this PC's check and the installer's disagree"""
+    act = [] if "-TestDotnetExit" in args else ["-TestDotnetExit", "0"]
     return run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
-                os.path.join(pkg, "install-village-coop.ps1"), "-GameDir", game, "-NoPause", *args], stdin)
+                os.path.join(pkg, "install-village-coop.ps1"), "-GameDir", game, "-NoPause", *args, *act], stdin, env)
 
 
 def mod_differs(pkg, game):
@@ -287,7 +294,7 @@ def group_win(r):
         lone2 = os.path.join(base, "lone2")
         os.makedirs(lone2)
         shutil.copy(os.path.join(pkg, "Install.cmd"), lone2)
-        code, out = run(["cmd", "/c", os.path.join(lone2, "Install.cmd")])
+        code, out = run(["cmd", "/c", os.path.join(lone2, "Install.cmd"), "-GameDir", g6, "-NoPause"])
         r.check("Install.cmd alone (double-clicked inside the zip): 'Extract All' first, exit 1",
                 code == 1 and "Extract All" in out, tail(out))
 
@@ -296,6 +303,11 @@ def group_win(r):
         r.check("another mod's dinput8.dll, answer n: stops, nothing changed",
                 code == 1 and "nothing was changed" in out and get(g7, "dinput8.dll") == OTHER_DINPUT
                 and sorted(os.listdir(g7)) == ["dinput8.dll", "re8.exe"], tail(out))
+        g7b = fake_game(base, "g7b", OTHER_DINPUT)
+        code, out = ps(pkg, g7b, *zd, *net)                 # stdin closed: nobody answers
+        r.check("another mod's dinput8.dll, nobody answers (stdin closed): stops, nothing changed",
+                code == 1 and "nothing was changed" in out and get(g7b, "dinput8.dll") == OTHER_DINPUT
+                and sorted(os.listdir(g7b)) == ["dinput8.dll", "re8.exe"], tail(out))
         g8 = fake_game(base, "g8", OTHER_DINPUT)
         code, out = ps(pkg, g8, *zd, *net, stdin=b"y\r\n")
         d = get(g8, "dinput8.dll")
@@ -320,6 +332,15 @@ def group_win(r):
         code, out = ps(script_dir, g9, *extra, "-TestNoDotnet")
         r.check("a damaged bundled .NET installer: 'damaged', exit 1, nothing changed, never started",
                 code == 1 and "damaged" in out and only_exe(g9) and "Starting Microsoft" not in out, tail(out))
+
+        g11 = fake_game(base, "g11")
+        put(g11, "reframework", b"a file where the reframework folder goes")
+        tdir = os.path.join(base, "temp11")
+        os.makedirs(tdir)
+        code, out = ps(pkg, g11, *zd, "-TestNoDotnet", env={"TEMP": tdir, "TMP": tdir})
+        r.check("an unexpected error (reframework is a file): 'Something went wrong', exit 1, temp folder removed",
+                code == 1 and "Something went wrong" in out
+                and not [n for n in os.listdir(tdir) if n.startswith("village-coop-")], tail(out))
 
         g10 = fake_game(base, "g10")
         code, out = ps(pkg, g10, *zd, *net, "-FriendId", "12345")
@@ -383,8 +404,12 @@ def group_lin(r):
         return
     base = tempfile.mkdtemp(prefix="vcl-")
 
+    home = os.path.join(base, "home")                       # never the real HOME: no real Steam can be found
+    os.makedirs(home)
+
     def sh(script_dir, *args, stdin=b"", env=None):
-        return run([bash, fwd(os.path.join(script_dir, "install-linux.sh")), *args], stdin, env)
+        return run([bash, fwd(os.path.join(script_dir, "install-linux.sh")), *args], stdin,
+                   dict(env or {}, HOME=fwd(home)))
 
     try:
         with tarfile.open(TGZ) as t:
@@ -459,6 +484,12 @@ def group_lin(r):
         r.check("another mod's dinput8.dll, answer n: stops, nothing changed",
                 code == 1 and "nothing was changed" in out and get(g5, "dinput8.dll") == OTHER_DINPUT
                 and sorted(os.listdir(g5)) == ["dinput8.dll", "re8.exe"], tail(out))
+
+        lib7, g7, _ = fake_library(base, "lib7", dinput=OTHER_DINPUT)
+        code, out = sh(pkg, "--game-dir", fwd(g7), *zd)      # stdin closed: nobody answers
+        r.check("another mod's dinput8.dll, nobody answers (stdin closed): stops, nothing changed",
+                code == 1 and "nothing was changed" in out and get(g7, "dinput8.dll") == OTHER_DINPUT
+                and sorted(os.listdir(g7)) == ["dinput8.dll", "re8.exe"], tail(out))
 
         lone = os.path.join(base, "lone")
         os.makedirs(lone)
