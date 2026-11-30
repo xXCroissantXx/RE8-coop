@@ -28,14 +28,18 @@ every one, each in your own world (before, whoever picked one up first took it f
 own upgrades. And the mod keeps a record of your Lei, your weapons and each weapon's upgrades and attachments, and
 puts it back whenever you load a game (Continue or Load Game): when you join your friend's chapter, go back to your own
 save, or load an older one, you have what you had. A New Game starts the record fresh. The game's own retry after a
-death keeps the game's values (the Lei you'd picked up since comes back to the world, as in the game).
+death should keep the game's values (the Lei you'd picked up since comes back to the world, as in the game).
 
 The other 30 characters of v0.4.4 are gone for now (owner's call: get these right first).
 
 **Fixed:** "Chris" in v0.4.4 wasn't Chris (it was a third-person Ethan model with a different face).
 
 **Notes:** a test build. Both players should have v0.4.5: a v0.4.4 friend's character shows here as Ethan if it isn't
-one of these five. Tested on two copies of the game on one PC, one in first person and one in third: every character
-looked at from four sides in both; the coats' bones swing 16-47 degrees on a turn; the gun models in hand and on the
-back in both games; the in-game suite (see the release page). Send `re2_framework_log.txt` and
+one of these five, and v0.4.4 still takes Lei out of its world when you pick it up. Tested on two copies of the game on
+one PC, one in first person and one in third: every character looked at from four sides in both games; the coats'
+bones swing 16-47 degrees on a turn; each character's guns in hand and on the back in both games; a third-person game
+seeing itself as its character; 18 quick character changes in each game with no errors; your Lei, an upgrade and a
+weapon put back after loading a save that had none of them; loading a save with no engine errors; the in-game suite
+(52 pass, 0 fail; the skipped ones need a fight, the main menu or a cage); the installers (80 checks). Not tried yet: a
+retry after a death, weapon attachments being put back, and two real players. Send `re2_framework_log.txt` and
 `reframework\data\coopnet_status.txt` with any report (they show your Steam name and SteamID, nothing else).
