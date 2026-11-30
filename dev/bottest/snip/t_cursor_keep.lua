@@ -13,7 +13,8 @@ local function menu()
     return go and go:call("getComponent(System.Type)", sdk.typeof("app.GUIMainMenu"))
 end
 local m = menu()
-if not m or coop8_gamemenu_state("main") ~= "game" then return "FAIL: not at the main menu's own list" end
+if not m then return "SKIP: not at the main menu" end      -- (run_tests.py runs it in play too)
+if coop8_gamemenu_state("main") ~= "game" then return "FAIL: not at the main menu's own list" end
 local sl = m:call("get_scrollList")
 local function sel() return sl:call("get_SelectedIndex") end
 local function cursor(i) sl:call("setCursorIndex(System.Int32, System.Boolean)", i, false) sl:call("setSelectedIndex(System.Int32, System.Boolean)", i, false) end

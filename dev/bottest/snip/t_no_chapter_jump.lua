@@ -7,7 +7,12 @@ local orig = coop8_join_say
 local ME = { t0 = os.clock(), said = {} }
 TNJ = ME
 coop8_join_say = function(t) ME.said[#ME.said + 1] = t if orig then return orig(t) end end
-local ok = coop8_story_follow_chapter and pcall(coop8_story_follow_chapter, NJ_TO or "Chapter2_2")
+-- the player is told once per chapter in a game: each run in the same game takes the next later chapter (2026-11-30:
+-- a second run in one game was never told again, by design)
+TNJ_RUNS = (TNJ_RUNS or 0) + 1
+local LATER = { "Chapter2_2", "Chapter2_3", "Chapter2_4", "Chapter2_5", "Chapter2_6", "Chapter2_7" }
+local to = NJ_TO or LATER[(TNJ_RUNS - 1) % #LATER + 1]
+local ok = coop8_story_follow_chapter and pcall(coop8_story_follow_chapter, to)
 re.on_frame(function()
     if TNJ ~= ME or ME.result then return end
     if os.clock() - ME.t0 > 20 then

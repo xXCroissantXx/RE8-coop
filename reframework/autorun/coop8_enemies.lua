@@ -279,6 +279,9 @@ local function poll_presence(now)
             if not (ap and now - ap < 10) and coop8_send_event then coop8_send_event("edone " .. id) E.presence.sent = E.presence.sent + 1 end
         end
         E.done[id] = dn
+        -- gone again here: the next time it comes out is judged afresh (review M3, 2026-11-29: once it had come out in
+        -- a scene, every later "finished" from the friend for it was dropped for the whole session)
+        if not sp and E.out_in_scene[id] then E.out_in_scene[id] = nil end
         local pd = E.pending_done[id]
         if pd then
             local scene_now = coop8_event_running ~= nil and coop8_event_running(now) == true

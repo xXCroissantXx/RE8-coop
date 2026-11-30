@@ -25,6 +25,10 @@ check("ch01_0000_MeleeAttackL", 30, 2400, 0, "2150 30", 2150, 30)          -- sl
 check("ch01_0000_MeleeAttackR", 30, 2401, 0, "2151 30", 2151, 30)          -- slash, right
 check("ch01_0000_Knife_100_Attack_L", 30, 2440, 0, "2150 30", 2150, 30)
 check("ch01_0000_Knife_104_Attack_R_Down", 30, 2446, 0, "2151 30", 2151, 30)
+-- "Attack_L" / "AttackL" as a whole word only (review M13): a name like "Attack_Low" is no left slash
+check("ch01_0000_Knife_105_Attack_Low", 30, 2447, 0, "2151 30", 2151, 30)
+check("ch01_0000_MeleeAttackLow", 30, 2448, 0, "2151 30", 2151, 30)
+check("ch01_0000_MeleeAttackL_02", 30, 2449, 0, "2150 30", 2150, 30)
 check("ch01_0000_Knife_050_Pose_Start", 30, 2205, 0, "2100 30", nil)
 check("ch01_0000_Knife_051_Pose_Loop", 30, 2200, 0, "2101 30", nil)
 check("ch01_0000_Knife_053_Pose_End", 30, 2208, 0, "2102 30", nil)

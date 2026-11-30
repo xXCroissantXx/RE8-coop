@@ -445,6 +445,7 @@ end
 local SLOT_PENDING_FOR = 1800
 G.slot_state, G.prog_state = G.slot_state or {}, G.prog_state or {}
 G.slot_pending, G.prog_pending, G.slot_applying = G.slot_pending or {}, G.prog_pending or {}, {}
+G.slot_dup_logged = G.slot_dup_logged or {}
 local function anchored_id(go)
     local up = go:call("get_Transform")
     for _ = 1, 4 do
@@ -469,6 +470,12 @@ local function slots_now()
             if not id then return end
             local bt = go:call("getComponent(System.Type)", sdk.typeof("via.behaviortree.BehaviorTree"))
             if not bt or (safe(bt.call, bt, "getTreeCount") or 0) == 0 then return end
+            -- two slots whose parents share a name under one set model get the same id: the last one read wins.
+            -- Logged once per id (review M15, 2026-11-29); the ids stay as they are (both games make the same ones)
+            if slots[id] and not G.slot_dup_logged[id] then
+                G.slot_dup_logged[id] = true
+                log("two item slots share the id " .. id .. ": only one of them is shared")
+            end
             slots[id] = { bt = bt, node = safe(bt.call, bt, "getCurrentNodeName", 0) }
             local pp = go:call("getComponent(System.Type)", sdk.typeof("app.PropsProgressSetParam"))
             local list = pp and safe(pp.get_field, pp, "PropsProgressSetObjectList")

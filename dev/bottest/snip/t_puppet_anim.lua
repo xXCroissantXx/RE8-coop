@@ -2,6 +2,7 @@
 -- clip the runner's lines say (bank and clip). The playtest: combat animations weren't seen on the other player.
 local function safe(f, ...) local ok, r = pcall(f, ...) if ok then return r end return nil end
 local id = PA_ID
+if not id then return "SKIP PA_ID not set (an enemy the friend runs, in a fight here)" end
 local ME = { t0 = os.clock(), frames = 0, match = 0, clips = {}, mism = {} }
 TPA = ME
 re.on_frame(function()

@@ -25,8 +25,11 @@ local REPLAY_WATCHDOG = 120
 --   dropped as played), not loaded here -> pull our player to the friend, then wait for it to load (up to
 --   SCENE_LOAD_WAIT s), story steps of the friend still to apply here -> let them run first (up to SCENE_STORY_WAIT
 --   s, so the people the scene needs are allowed out), then play. Pure:
-local SCENE_MIN_WAIT, SCENE_STORY_WAIT, SCENE_LOAD_WAIT = 0.3, 6, 10
-function coop8_story_scene_action(age, loaded, steps_waiting, pulled, other_chapter)
+-- hop_age: s since our story last moved on the friend's steps (or since the scene came, if later). The story wait
+-- counts from there, SCENE_STORY_MAX at most (review M6, 2026-11-29: 6 s in all was short for a catch-up of several
+-- steps, and the people the scene needs could still be missing). nil: the same as age.
+local SCENE_MIN_WAIT, SCENE_STORY_WAIT, SCENE_LOAD_WAIT, SCENE_STORY_MAX = 0.3, 6, 10, 20
+function coop8_story_scene_action(age, loaded, steps_waiting, pulled, other_chapter, hop_age)
     if age < SCENE_MIN_WAIT then return "wait" end
     if not loaded then
         if other_chapter then return "drop" end      -- never pulled into another chapter: its map wouldn't load
@@ -34,7 +37,7 @@ function coop8_story_scene_action(age, loaded, steps_waiting, pulled, other_chap
         if age > SCENE_LOAD_WAIT then return "drop" end
         return "wait"
     end
-    if steps_waiting > 0 and age < SCENE_STORY_WAIT then return "wait" end
+    if steps_waiting > 0 and (hop_age or age) < SCENE_STORY_WAIT and age < SCENE_STORY_MAX then return "wait" end
     return "play"
 end
 -- Is the friend's scene from another chapter than the one we stand in? Scene names carry the chapter as c<A><B>e...
@@ -378,6 +381,7 @@ end
 local flow_known, flow_t = nil, 0
 local flow_applying = {}     -- flow -> node we moved to on the friend's word (not sent back)
 local flow_pending = {}      -- list of { name, node, t } from the friend, applied in order
+local story_hop_t = -100     -- when our story last moved on the friend's steps (a waiting scene counts from it)
 local flow_off, flow_off_t = false, -100
 local function find_all(tn)
     local scene = sdk.call_native_func(sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene")
@@ -480,7 +484,7 @@ local function poll_flow(now)
         if now - p.t > 60 then table.remove(flow_pending, 1) log("flow " .. p.name .. " " .. p.node .. ": not loaded here after 60 s, dropped") end
         return
     end
-    if f.node == p.node then table.remove(flow_pending, 1) return end
+    if f.node == p.node then table.remove(flow_pending, 1) story_hop_t = now return end
     -- Walk there one node at a time with the game's own "next", as playing would. Putting the tree straight on a
     -- later node (the load path, changeProgressiveNumber(node, true)) skipped a node's work: bot B froze three times
     -- at c02_1_Main 1300 -> 1400 when 1350 was skipped (2026-11-27). The jump is only for a node that is not ahead.
@@ -494,7 +498,7 @@ local function poll_flow(now)
         -- The 90 s below count from the last step this flow made, not from when the friend's step arrived
         -- (2026-11-28, drop-in bot test: catching up c02_1_Main 550 -> 1800 walked ~15 nodes and scenes, and the
         -- step was dropped at 1400 although it was still moving).
-        if p.last_node ~= f.node then p.last_node, p.t = f.node, now end
+        if p.last_node ~= f.node then p.last_node, p.t = f.node, now story_hop_t = now end
         -- Not in the middle of our own scene: the friend's scene may have ended a moment before ours. After 20 s of
         -- waiting it is a scene you play in (carrying the baby), and we go on.
         if coop8_event_running(now) then
@@ -522,6 +526,7 @@ local function poll_flow(now)
         return
     end
     table.remove(flow_pending, 1)
+    story_hop_t = now
     if p.ahead_only then return end         -- a re-sync line for a step we're already past: nothing to do
     flow_applying[p.name] = p.node
     local ok = tonumber(p.node) and pcall(f.c.call, f.c, "changeProgressiveNumber", tonumber(p.node), true)
@@ -610,8 +615,10 @@ re.on_frame(function()
         local arr = safe(function() return scene:call("findComponents(System.Type)", sdk.typeof("app.ChapterFolderController")) end)
         local cfc = arr and (safe(arr.get_elements, arr) or {})[1]
         local gem = event_manager()
-        -- our own cutscene is still running and the friend has left the chapter: skip ours (never change under it)
-        if coop8_event_running(os.clock()) and can_skip() and os.clock() - (pc.skip_t or -100) > 5 then
+        -- our own cutscene is still running and the friend has left the chapter: skip ours (never change under it).
+        -- Only when a scripted chapter change follows (CHAPTER_JUMPS): with none, nothing changes under the scene, and
+        -- skipping it only cut our cutscene short because the friend moved on (playtest review M4, 2026-11-29).
+        if CHAPTER_JUMPS and coop8_event_running(os.clock()) and can_skip() and os.clock() - (pc.skip_t or -100) > 5 then
             pc.skip_t = os.clock()
             skip_here("the friend changed chapter")
         end
@@ -704,7 +711,8 @@ re.on_frame(function()
     local scene_ch = a and ("Chapter" .. a .. "_" .. b) or nil
     local mine = coop8_current_chapter and coop8_current_chapter()
     local other = coop8_story_scene_other_chapter(p.name, mine)
-    local act = coop8_story_scene_action(now - p.t, scene_loaded(p.name), #flow_pending, p.pulled == true, other)
+    local act = coop8_story_scene_action(now - p.t, scene_loaded(p.name), #flow_pending, p.pulled == true, other,
+        now - math.max(p.t, story_hop_t))
     if act == "wait" then return end
     if act == "drop" then log(p.name .. (other and ": a scene of " .. tostring(scene_ch) .. " (we are in " .. tostring(mine) .. "), not played here" or (": not loaded here " .. SCENE_LOAD_WAIT .. " s after moving to the friend, dropped"))) table.remove(pending, 1) return end
     if act == "pull" then

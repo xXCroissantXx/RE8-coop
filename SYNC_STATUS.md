@@ -250,5 +250,17 @@ Facts for the in-game "Co-op" line (docs/superpowers/plans/2026-11-29-coop-in-ga
   bots' saves have none). M12 the lock-in pull fires on any door our own game locks, but only with the friend within
   8 m of it and us 12 m from both, once per 20 s: narrowing it further could bring the barn-house lock-out back.
   M11 ApplySessionLink has no unit test (it calls Steam directly; the two-account playtest covers it).
+* **Sync review minors, done overnight 2026-11-29/30 (bots, slot 3, B first person, A third person):** M3 an enemy
+  that came out during a scene here no longer drops the friend's later "finished" for the whole session: the mark goes
+  once that spawn point isn't out (t_out_in_scene). M6 the friend's scene waiting for our story to catch up counts its
+  6 s from the last story step we made, 20 s at most (t_scene_rule +4 cases). M8 the friend's weapon models kept for
+  later are forgotten when our player object changes (a load), not found dead by an exception (t_gun_player). M9 one
+  door request object per door id for the session, not one per door load (t_door_sp). M11 the hello owed after our
+  link restarted goes out once the 10 s between hellos have passed (t_hello_retry: 2 restarts 3 s apart, 2 hellos).
+  M13 a knife slash counts as left only for "AttackL" / "Attack_L" as a whole word (t_fp_guard +3 cases). M15 two
+  item slots with the same id are logged once (ids unchanged: both games make the same ones). M7 checked, left: no
+  material slot is off on third-person Ethan (bot A, Chapter2, all 8 meshes), so the copy the friend parts skip
+  changes nothing. The in-game suite (run_tests.py B) gives the door tests slot 3's doors now and skips the enemy
+  puppet tests without an enemy set (PA_ID / PL_ID: a fight the friend runs).
 * **Not tested yet:** a second Steam account joining a session (Friends only, Public), an invite arriving through
   Steam, the link between two different PCs in a session. The pause menu has no Co-op line yet: F9 has a Session line.

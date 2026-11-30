@@ -605,10 +605,14 @@ function coop8_send_resync(why)
     end
     log("re-sync sent (" .. tostring(why) .. "): " .. n .. " lines")
 end
+-- the hello after our link restarted is owed until a hello goes out: one sent less than 10 s before (a load's) held
+-- it back, and it was never sent again (review M11, 2026-11-29), though the friend's answer to that earlier one may
+-- have been lost in the restart
+local hello_due = nil
 local function say_hello(why)
     local now = os.clock()
     if now - hello_t < 10 or not coop8_send_event then return false end
-    hello_t = now
+    hello_t, hello_due = now, nil
     -- "hello <s>": s = seconds this game has been playing without the friend (coop8_join.lua picks host / joiner)
     local alone = coop8_join_alone and coop8_join_alone()
     coop8_send_event(alone and string.format("hello %.0f", alone) or "hello")
@@ -630,8 +634,9 @@ local function watch_link(now)
     if recv and coop8_ev_ack and coop8_ev_ack - recv > 10 and recv < coop8_ev_ack / 2 then
         log("CoopNet restarted (evRecv " .. recv .. " < our ack " .. coop8_ev_ack .. "): ack starts again")
         coop8_ev_ack = 0
-        say_hello("our link restarted")
+        hello_due = "our link restarted"
     end
+    if hello_due then say_hello(hello_due) end
     local here = coop8_friend_pos and coop8_friend_pos(now) ~= nil
     if here and not friend_was_here then
         -- the answer changes this game's world: only once it is settled (loaded and steady); and again at the next

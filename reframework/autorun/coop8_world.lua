@@ -28,7 +28,8 @@ local SEND_EVERY = 0.25      -- s: at most this often per door while it moves
 local ANGLE_STEP = 3.0       -- degrees a door's target must change before it is sent again
 local APPLY_GUARD = 1.5      -- s: a change we made on the friend's word isn't sent back
 
-coop8_world = { doors = {}, pending = {}, sent = 0, applied = 0 }
+-- door_sp: each door's request sub-parameter object by door id, kept for the session (and over a script reload)
+coop8_world = { doors = {}, pending = {}, sent = 0, applied = 0, door_sp = (coop8_world and coop8_world.door_sp) or {} }
 local W = coop8_world
 
 local function find_all(tn)
@@ -52,6 +53,8 @@ local SHUT_LIKE = { [474011919] = true, [3360157036] = true }                   
 local REQ = {}
 -- One sub-parameter object per door, made once and kept (the door may still read it after the call; nothing the
 -- game might use is ever thrown away while it runs - the friend's crash, 2026-11-29, came right after objects were).
+-- Kept by door id in W.door_sp: a door's entry here is made again each time the door loads, and one object per
+-- entry made a new one on every visit, never released (review M9, 2026-11-29).
 local function door_request(d, name, front, angle)
     if REQ[name] == nil then
         local N = sdk.find_type_definition("app.DoorRequestStateChangeNames")
@@ -59,10 +62,13 @@ local function door_request(d, name, front, angle)
         REQ[name] = (f and safe(f.get_data, f, nil)) or false
     end
     if not REQ[name] then return false end
+    if not d.sp then d.sp = W.door_sp[d.id] end
     if not d.sp then
         local sp = sdk.create_instance("app.DoorRequestStateSubParam", true)   -- (the plain call returns nil)
         if not sp then return false end
         d.sp = sp:add_ref()
+        W.door_sp[d.id] = d.sp
+        W.door_sp_made = (W.door_sp_made or 0) + 1
         -- (no ".ctor" call: its only constructor takes 11 arguments; the 0-argument call never ran and only logged
         --  "Invalid number of arguments ... DoorRequestStateSubParam..ctor". The fields are set below.)
     end

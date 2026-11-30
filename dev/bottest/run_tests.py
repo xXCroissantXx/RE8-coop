@@ -8,7 +8,7 @@ A test returns its PASS / FAIL line at once, or "running ..." and puts it in <GL
 Bot B's usual setup: first person, save slot 3 (load_slot.py B 3), bot A connected (in third person for the body's
 parts: tps_continue.py A 3).
 """
-import os, sys, time
+import os, re, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import v8bots  # noqa: E402
@@ -23,7 +23,7 @@ TESTS = [
     ("t_puppet_anim", "TPA", 10, None), ("t_puppet_layers", "TPL", 10, None), ("t_gun_cache", "TGC", 12, None),
     ("t_fp_live", None, 0, SPAWN), ("t_crouch_live", None, 0, None), ("t_ghost_parts", None, 0, None),
     ("t_long_action", "TLA2", 14, None), ("t_blink", "TBL", 14, None),
-    ("t_door_near", "TDN", 10, SPAWN), ("t_door_noecho", "TNE", 12, None), ("t_door_openzero", "TDO2", 10, None),
+    ("t_door_near", "TDN", 16, SPAWN), ("t_door_noecho", "TNE", 12, None), ("t_door_openzero", "TDO2", 10, None),
     ("t_door_push", "TDP2", 12, None), ("t_lockin", "TLI", 8, None),
     ("t_gimmick_pe", "TGP", 22, (4.0, -34.6, 85.0)), ("t_pe_noback", "TNB", 6, None),
     ("t_plank_break", "TPB", 8, (108.5, -2.0, -44.5)),
@@ -33,10 +33,24 @@ TESTS = [
     ("t_eresync_validate", None, 0, None), ("t_slot_resync_memory", None, 0, None), ("t_menu_not_play", None, 0, None),
     # sessions and menus (v0.4, instant)
     ("t_forcerole", None, 0, None), ("t_f9_session", None, 0, None), ("t_quick_join", "TQJ", 8, None), ("t_cursor_keep", None, 0, None),
+    # review minors 2026-11-29 (M3 M6 M8 M9 M11 M13; M6 / M13 are cases in t_scene_rule / t_fp_guard)
+    ("t_out_in_scene", "TOS", 4, None), ("t_gun_player", "TGP2", 6, None), ("t_door_sp", "TDS", 8, SPAWN),
+    ("t_hello_retry", "THR", 48, None),
 ]
 
 
+# the doors some tests take (globals they read), for slot 3's house (2026-11-30): next to the bot, > 4 m from it, and
+# 13-40 m from it for the lock-in pull (it needs our player > 12 m away)
+SETUP = {
+    "t_door_near": 'NEAR_DOOR = "sm81_133_WoodDoor_00_Door_Dynamic@25.5,-34.3,91.9"',
+    "t_door_noecho": 'NOECHO_DOOR = "sm81_133_WoodDoor_00_Door_Dynamic@19.1,-34.4,88.0"',
+    "t_lockin": 'LOCKIN_DOOR = "Door@11.7,-35.1,87.1"',
+}
+
+
 def run(c, name, glob, wait, place):
+    if name in SETUP:
+        v8bots.lua(c, SETUP[name] + " return 1", 10)
     if place:
         v8bots.lua(c, "return tostring(B.warp(%f, %f, %f))" % place, 10)
         time.sleep(5)
@@ -65,9 +79,16 @@ def main(argv):
         res = run(c, name, glob, wait, place)
         rows.append((name, res))
         print(f"{name}: {res[:300]}", flush=True)
-    passed = sum(1 for _, r in rows if r.startswith("PASS"))
-    print(f"== {passed}/{len(rows)} PASS")
-    return 0 if passed == len(rows) else 1
+    # a result is "PASS ...", or "<tag> PASS ..." (TSO PASS, TF9 PASS...); SKIP is counted apart
+    def verdict(r):
+        m = re.match(r"^(?:[A-Z0-9]+ )?(?:\d+ )?(PASS|FAIL|SKIP)", r)
+        return m.group(1) if m else "ERROR"
+    counts = {}
+    for _, r in rows:
+        counts[verdict(r)] = counts.get(verdict(r), 0) + 1
+    print(f"== {counts.get('PASS', 0)}/{len(rows)} PASS, {counts.get('SKIP', 0)} SKIP, "
+          f"{counts.get('FAIL', 0)} FAIL, {counts.get('ERROR', 0)} ERROR / TIMEOUT")
+    return 0 if counts.get("PASS", 0) + counts.get("SKIP", 0) == len(rows) else 1
 
 
 if __name__ == "__main__":

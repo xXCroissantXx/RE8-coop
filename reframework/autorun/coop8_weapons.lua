@@ -247,7 +247,8 @@ local function fp_decide(bt, id, name, speed)
     if slot == 2153 and KNIFE_TYPES[bt] then
         local k = 2151
         if name:find("PoseAttack", 1, true) then k = 2152
-        elseif name:find("AttackL", 1, true) or name:find("Attack_L", 1, true) then k = 2150 end
+        -- (a whole word: "Attack_L" alone would also take a name like "Attack_Low", review M13)
+        elseif name:find("AttackL%f[%A]") or name:find("Attack_L%f[%A]") then k = 2150 end
         return tostring(k) .. " " .. tostring(bt), k, bt
     end
     return tostring(slot) .. " " .. tostring(bt), nil
@@ -644,6 +645,20 @@ local function friend_gun_pose()
     return Vector3f.new(jp.x + ox, jp.y + oy, jp.z + oz), qmul(jr, Quaternion.new(i.qw, i.qx, i.qy, i.qz)), shown
 end
 local function move_gun()
+    -- our player object changed (a load made a new one): the models we kept went with the old one, in hand or not.
+    -- Before, only the model in hand noticed (below), and a cached one was found dead by get_Transform throwing
+    -- (review M8, 2026-11-29).
+    local me = player()
+    local pk = me and safe(me.get_address, me) or nil
+    if pk ~= F.player_key then
+        if F.player_key ~= nil and (F.go or next(F.cache)) then
+            F.go, F.fx, F.snd, F.motion, F.posed, F.entry = nil, nil, nil, nil, false, nil
+            F.cache = {}
+            if F.info then F.lost_t = os.clock() end
+            log("friend's weapon: our player changed (a load): models kept are gone, built again once in play")
+        end
+        F.player_key = pk
+    end
     if not F.go then
         -- built again after a load took it away (below), once we're in play, at most every 5 s
         if F.info and F.lost_t and (coop8_in_play == nil or coop8_in_play()) and os.clock() - F.lost_t > 5 then
