@@ -7,6 +7,8 @@ local go = B.player()
 local mo = go:call("getComponent(System.Type)", sdk.typeof("via.motion.Motion"))
 local bt = mo:call("get_TargetBankType")
 local l1 = mo:call("getLayer", 1)
+-- (no weapon in hand: nothing to read; the owner's castle save starts with none drawn, 2026-11-30)
+if bt == 0 then return "SKIP setup: no weapon in hand (bank type 0)" end
 local want, legs = W.fp_live(go, mo, os.clock())
 local ok = bt ~= 0 and want ~= "-" and want:match(" " .. bt .. "$") ~= nil
 return string.format("%s bank type %d, L1 clip %s -> wpose '%s', legs %s (want a pose with bank type %d)",

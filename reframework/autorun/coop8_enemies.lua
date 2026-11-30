@@ -54,6 +54,16 @@ coop8_enemies = { tracked = {}, puppets = {}, pending_kill = {}, sent = 0, appli
     move = { sent = 0, recv = 0, taken = 0, released = 0 } }
 local E = coop8_enemies
 
+-- Never run from the friend's game (2026-11-30, the owner's castle save: bot A's game took its Duke over from B's, his
+-- AI off and moved by the other game): the Duke (em4070: him and his carriage). His shop is each player's own, so his
+-- AI and his talk belong to the game whose player stands at his counter. He still comes out in both games (espawn).
+local OWN_ONLY = { "/em4070_" }
+local function puppetable(id)
+    for _, p in ipairs(OWN_ONLY) do if id:find(p, 1, true) then return false end end
+    return true
+end
+coop8_enemies_puppetable = puppetable         -- (for the tests)
+
 -- Host for ties (2026-11-27, owner: "one glitched through the wall and was able to hit the second bot through the
 -- wall"). An enemy is run by the game whose player is nearer by OWN_MARGIN; with the two players side by side
 -- neither was, so BOTH games ran the enemy with its own AI, the two copies drifted apart, and when one game took it
@@ -527,7 +537,7 @@ coop8_snapshot_providers[#coop8_snapshot_providers + 1] = function(now)
     if not mp then return nil end
     local lines = {}
     for id, e in pairs(E.tracked) do
-        if not e.dead and not E.puppets[id] then
+        if not e.dead and not E.puppets[id] and puppetable(id) then
             local tr = safe(e.go.call, e.go, "get_Transform")
             local p = tr and safe(tr.call, tr, "get_Position")
             if p and p.y > POOL_Y then
@@ -557,7 +567,7 @@ coop8_snapshot_handlers[#coop8_snapshot_handlers + 1] = function(lines, t_friend
     for _, line in ipairs(lines) do
         local id, rest = line:match("^e (%S+) (.+)$")
         local e = id and E.tracked[id]
-        if e and not e.dead then
+        if e and not e.dead and puppetable(id) then                -- (a friend before v0.5 still sends its Duke)
             local f, xl = {}, nil
             for w in rest:gmatch("%S+") do
                 local li, lb, lm, lf = w:match("^L(%d+):(%d+):(%d+):(-?[%d%.]+)$")

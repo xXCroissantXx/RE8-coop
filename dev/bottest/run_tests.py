@@ -56,6 +56,8 @@ TESTS = [
     ("t_give_rules", None, 0, None), ("t_give_menu", None, 0, None),
     # the friend marker (2026-11-30): when it shows and where
     ("t_marker", None, 0, None),
+    # the Duke stays each game's own (2026-11-30, the castle save)
+    ("t_merchant_own", None, 0, None),
 ]
 
 
