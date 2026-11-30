@@ -1058,16 +1058,17 @@ local function apply_blink(now)
     if coop8_ghost_gen ~= GEN or G.state ~= "ready" or not G.shown or not G.root then return end
     if blink.root ~= G.root then blink.list, blink.root = nil, G.root end
     if blink.list == nil then
-        blink.list = {}
+        local list = {}
         for _, go in ipairs(G.objs) do
-            if go:call("get_Name") == "coop8_friend_Face" then
-                local tr = go:call("get_Transform")
+            if safe(go.call, go, "get_Name") == "coop8_friend_Face" then
+                local tr = safe(go.call, go, "get_Transform")
                 for _, l in ipairs(LIDS) do
-                    local j = tr:call("getJointByName", l[1])
-                    if j then blink.list[#blink.list + 1] = { j = j, open = l[2], closed = l[3] } end
+                    local j = tr and safe(tr.call, tr, "getJointByName", l[1])
+                    if j then list[#list + 1] = { j = j, open = l[2], closed = l[3] } end
                 end
             end
         end
+        blink.list = list
         log("blink: " .. #blink.list .. " eyelids")
     end
     blink.next_t = blink.next_t or (now + 1.0 + math.random() * 2.0)
@@ -1081,11 +1082,18 @@ local function apply_blink(now)
     end
     for _, e in ipairs(blink.list) do
         local o, c = e.open, e.closed
-        e.j:call("set_LocalPosition", Vector3f.new(o[1] + (c[1] - o[1]) * amt, o[2] + (c[2] - o[2]) * amt, o[3] + (c[3] - o[3]) * amt))
+        local ok = pcall(e.j.call, e.j, "set_LocalPosition", Vector3f.new(o[1] + (c[1] - o[1]) * amt, o[2] + (c[2] - o[2]) * amt, o[3] + (c[3] - o[3]) * amt))
+        if not ok then blink.list = nil return end      -- the body went (a load): looked up again when it is back
     end
 end
 re.on_pre_application_entry("PrepareRendering", function()
     if coop8_ghost_gen ~= GEN then return end
+    -- not while loading: the friend's body goes with a load, and its eyelids' joints threw once as it went (bot A,
+    -- 2026-11-30, "blink error: Invoke threw an exception" at a save's load and at a jump to the main menu, while
+    -- "in play" still said yes for a moment): no posing while a scene transition runs either
+    if coop8_in_play and not coop8_in_play() then return end
+    local stm = sdk.get_managed_singleton("app.SceneTransitionManager")
+    if stm and safe(stm.call, stm, "get_isRunningTransition") == true then return end
     local ok, err = pcall(apply_bend)
     if not ok and not bend.err then bend.err = true log("aim bend error: " .. tostring(err)) end
     ok, err = pcall(apply_blink, os.clock())
