@@ -52,7 +52,9 @@ SETUP = {
     "t_door_near": 'NEAR_DOOR = "sm81_133_WoodDoor_00_Door_Dynamic@25.5,-34.3,91.9"',
     "t_door_noecho": 'NOECHO_DOOR = "sm81_133_WoodDoor_00_Door_Dynamic@19.1,-34.4,88.0"',
     "t_lockin": 'LOCKIN_DOOR = "Door@11.7,-35.1,87.1"',
-    # the cage tests move the bot by warps: its walker would take it back to its friend (BOT_WALK.follow2 off)
+    # far warps: the bot's walker takes it back to its friend (> 30 m) before the test runs (BOT_WALK.follow2 off;
+    # 2026-11-30, t_plank_break found no barricade with it on)
+    "t_plank_break": 'if BOT_WALK then BOT_WALK.follow2 = false end',
     "t_cage_pending": 'if BOT_WALK then BOT_WALK.follow2 = false end '
                       'CP_ID = "st10_ItemSet_ResourceItem_Separetor_03/PropsSpawnInfo_ItemBoxHangingCage_002" '
                       'CP_NEAR = {23.6, -35.0, 90.8}',
