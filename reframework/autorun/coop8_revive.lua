@@ -184,7 +184,45 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
     elseif text == "gameover" then
         R.friend_down, R.friend_dead_t = false, now
         if R.downed then die_for_real("the friend died for real", now) end
+    else
+        local hp = text:match("^hp (%d[%d%.]*)$")
+        if hp then R.friend_hp, R.friend_hp_t = math.max(0, math.min(1, tonumber(hp) or 0)), now end
     end
+end
+
+-- Health for the friend marker (v0.5, 2026-11-30): our health as a share of the most (0..1, two decimals), sent as
+-- "hp <share>" when it changes by HP_STEP or more (looked at every HP_EVERY s) and again every HP_AGAIN s, and in the
+-- re-sync; the friend's is kept in R.friend_hp / R.friend_hp_t (coop8_marker.lua draws it under their name and drops
+-- it when none came for 20 s). A game before v0.5 ignores the line.
+local HP_EVERY, HP_STEP, HP_AGAIN = 0.5, 0.02, 10.0
+R.hp_sent, R.hp_sent_t, R.hp_look_t = R.hp_sent, R.hp_sent_t or -100, -100
+local function our_health()
+    local dc = player_dc()
+    local mx = dc and safe(dc.call, dc, "get_maxHealth")
+    local h = dc and safe(dc.call, dc, "get_health")
+    if not (mx and h) or mx <= 0 then return nil end
+    return math.floor(math.max(0, math.min(1, h / mx)) * 100 + 0.5) / 100
+end
+coop8_revive_our_health = our_health          -- (for the tests)
+local function share_health(now)
+    if now - R.hp_look_t < HP_EVERY and now >= R.hp_look_t then return end
+    R.hp_look_t = now
+    if not coop8_send_event or not friend_sample(now) then return end
+    if coop8_in_play and not coop8_in_play() then return end
+    local h = our_health()
+    if not h then return end
+    -- (whole percents: 0.57 - 0.55 came out under 0.02 as floats, review 2026-11-30)
+    local pct, sent = math.floor(h * 100 + 0.5), R.hp_sent and math.floor(R.hp_sent * 100 + 0.5) or nil
+    local changed = sent == nil or math.abs(pct - sent) >= HP_STEP * 100 or (pct ~= sent and (pct == 0 or pct == 100))
+    if not changed and now - R.hp_sent_t < HP_AGAIN then return end
+    R.hp_sent, R.hp_sent_t = h, now
+    coop8_send_event(string.format("hp %.2f", h), true)            -- (quiet: not one log line per change)
+end
+coop8_resync_providers = coop8_resync_providers or {}
+coop8_resync_providers[#coop8_resync_providers + 1] = function()
+    if coop8_revive_gen ~= GEN then return nil end
+    local h = our_health()
+    return h and { string.format("hp %.2f", h) } or nil
 end
 
 local function frame(now)
@@ -290,6 +328,8 @@ re.on_frame(function()
     if not ok then log("frame error: " .. tostring(err)) end
     ok, err = pcall(friend_pose, now)
     if not ok then log("friend pose error: " .. tostring(err)) end
+    ok, err = pcall(share_health, now)
+    if not ok and now - (R.hp_err_t or -100) > 10 then R.hp_err_t = now log("health share error: " .. tostring(err)) end
     -- on-screen words
     pcall(function()
         local text = nil

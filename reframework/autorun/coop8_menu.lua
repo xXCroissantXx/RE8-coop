@@ -13,7 +13,7 @@ local function safe(f, ...) local ok, r = pcall(f, ...) if ok then return r end 
 local ref_log = log
 local function log(msg) if ref_log then pcall(ref_log.info, "[coop8_menu] " .. tostring(msg)) end end
 
-local VERSION = "0.4.5"
+local VERSION = "0.5.0"
 local OPEN_KEY = 0x78     -- F9
 local SETTINGS_FILE = "coop8_menu.json"
 
@@ -30,7 +30,7 @@ coop8_menu_state = M
 M.open = false
 
 -- Settings ---------------------------------------------------------------------------------------------------------
-local S = { show_body = true, messages = true, shared_supplies = true, look = "ethan" }
+local S = { show_body = true, messages = true, shared_supplies = true, look = "ethan", marker = "far" }
 pcall(function()
     local raw = fs.read(SETTINGS_FILE)
     if not raw or not raw:find("{") then return end      -- first run: no file (or an empty one) yet; json.load_file would log an error
@@ -43,6 +43,9 @@ local function apply()
     coop8_ui_messages = S.messages
     coop8_share_supplies = S.shared_supplies
     coop8_my_look = S.look                    -- coop8_ghost.lua sends it to the friend
+    if S.marker ~= "far" and S.marker ~= "always" and S.marker ~= "off" then S.marker = "far" end
+    coop8_marker_show = S.marker ~= "off"     -- coop8_marker.lua
+    coop8_marker_always = S.marker == "always"
 end
 apply()
 
@@ -195,19 +198,94 @@ local function look_item(open, back)
         run = function() open(coop8_look_pages(open, back)) end }
 end
 
+-- Give an item (2026-11-30). Village has no item box a player opens (its boxes are the story's: coop8_kit.lua), so this
+-- page hands supplies over: the ones we carry that may be given (coop8_items_giveable: ammo, healing items, crafting
+-- materials), as many as the page holds with "More..." for the next ones, then how many (one, half, all); the item
+-- goes to the friend's bag (coop8_items_give), or comes back if their bag is full. open / back / refresh are the
+-- menu's (F9's or the pause menu's), max its lines.
+local function note_line(text, hint) return { label = text, hint = hint or "", note = true, run = function() end } end
+function coop8_give_page(open, back, refresh, max)
+    local P = { from = 1 }
+    local function amount_page(id, name)
+        return { title = name, build = function()
+            local cur = nil
+            for _, g in ipairs(coop8_items_giveable and coop8_items_giveable() or {}) do if g.id == id then cur = g end end
+            local lines = {}
+            if not cur then
+                lines[#lines + 1] = note_line("None left to give")
+            else
+                local opts = { { "One", 1 } }
+                if cur.n >= 4 then opts[#opts + 1] = { "Half", math.floor(cur.n / 2) } end
+                if cur.n >= 2 then opts[#opts + 1] = { "All", cur.n } end
+                for _, o in ipairs(opts) do
+                    local label, n = o[1], o[2]
+                    lines[#lines + 1] = { label = label, value = "x" .. n,
+                        hint = "Your friend gets " .. cur.name .. " x" .. n .. " in their bag (it comes back if their bag is full).",
+                        run = function() if coop8_items_give and coop8_items_give(cur.id, n) then back() end end }
+                end
+            end
+            lines[#lines + 1] = { label = "Back", hint = "", run = function() back() end }
+            return lines
+        end }
+    end
+    return { title = "Give an item", build = function()
+        local lines = {}
+        local here = coop8_friend_pos and coop8_friend_pos(os.clock()) ~= nil
+        local list = here and coop8_items_giveable and coop8_items_giveable() or {}
+        if not here then lines[#lines + 1] = note_line("Your friend isn't connected", "Giving needs your friend in the game with you.")
+        elseif #list == 0 then lines[#lines + 1] = note_line("Nothing you can give", "Ammo, healing items and crafting materials can be given.") end
+        local n = #list
+        local room = max - 1 - #lines                              -- (Back, the note)
+        local paged = n > room
+        if paged then room = room - 1 end                          -- (More...)
+        local from = P.from
+        if not paged or from > n then from = 1 end
+        local last = math.min(n, from + room - 1)
+        for i = from, last do
+            local g = list[i]
+            lines[#lines + 1] = { label = g.name, value = "x" .. g.n, hint = "Give your friend some of your " .. g.name .. ".",
+                run = function() open(amount_page(g.id, g.name)) end }
+        end
+        if paged then
+            lines[#lines + 1] = { label = "More...", value = from .. "-" .. last .. " of " .. n, hint = "The next items.",
+                run = function() P.from = last < n and last + 1 or 1 if refresh then refresh() end end }
+        end
+        lines[#lines + 1] = { label = "Back", hint = "", run = function() back() end }
+        return lines
+    end }
+end
+local function give_item(open, back, refresh, max)
+    return { label = function() return "Give an item" end, hint = "Ammo, healing items, crafting materials: to your friend's bag.",
+        run = function() open(coop8_give_page(open, back, refresh, max)) end }
+end
+
 -- Items ------------------------------------------------------------------------------------------------------------
+local GO = { label = function() return "Go to my friend" end, hint = "Puts you just behind your friend. Not during a cutscene.",
+    run = function(now) go_to_friend(now) end }
+local BODY = { label = function() return "Friend's body", S.show_body and "Shown" or "Hidden" end,
+    hint = "Their character in your world. It's always hidden in cutscenes.",
+    run = function() S.show_body = not S.show_body apply() save() end }
+local MARKER_NEXT = { far = "always", always = "off", off = "far" }
+local MARKER_TEXT = { far = "When far", always = "Always", off = "Off" }
+local MARKER = { label = function() return "Friend marker", MARKER_TEXT[S.marker] or "When far" end,
+    hint = "Over your friend's head: how far they are and how they are. When they're 10 m off or more (and when they're down), always, or never.",
+    run = function() S.marker = MARKER_NEXT[S.marker] or "far" apply() save() end }
+local MSGS = { label = function() return "Co-op messages", S.messages and "On" or "Off" end,
+    hint = "Words on screen about your friend. Being down is always shown.",
+    run = function() S.messages = not S.messages apply() save() end }
+local SUPPLIES = { label = function() return "Supplies", S.shared_supplies and "One shared world" or "Each your own" end,
+    hint = "Ammo, herbs, scrap: picked up once for both, or once by each of you. Key items go to both.",
+    run = function() S.shared_supplies = not S.shared_supplies apply() save() end }
+local LEAVE = { label = function() return "Leave co-op" end, hint = "Stops sharing (and leaves a session). Your game keeps going.",
+    run = function()
+        if coop8_join_force then coop8_join_force(nil) end
+        if command("steamleave") then say("You left co-op") else say("Couldn't leave") end
+    end }
 local ITEMS = {
-    { label = function() return "Go to my friend" end, hint = "Puts you just behind your friend. Not during a cutscene.",
-      run = function(now) go_to_friend(now) end },
-    { label = function() return "Friend's body", S.show_body and "Shown" or "Hidden" end,
-      hint = "Their Ethan in your world. It's always hidden in cutscenes.",
-      run = function() S.show_body = not S.show_body apply() save() end },
-    { label = function() return "Co-op messages", S.messages and "On" or "Off" end,
-      hint = "Words on screen about your friend. Being down is always shown.",
-      run = function() S.messages = not S.messages apply() save() end },
-    { label = function() return "Supplies", S.shared_supplies and "One shared world" or "Each your own" end,
-      hint = "Ammo, herbs, scrap: picked up once for both, or once by each of you. Key items go to both.",
-      run = function() S.shared_supplies = not S.shared_supplies apply() save() end },
+    GO,
+    -- (F9 builds its page every frame: after "More..." the cursor goes back onto "More...", review 2026-11-30)
+    give_item(coop8_menu_open_page, coop8_menu_back_page, function() M.want_label = "More..." end, 9),
+    BODY, MARKER, MSGS, SUPPLIES,
     look_item(coop8_menu_open_page, coop8_menu_back_page),
     { label = function() return "Session", session_value() end, hint = "Host or find a co-op session; invites.",
       run = function() coop8_menu_open_page(session_page()) end },
@@ -217,38 +295,51 @@ local ITEMS = {
           if coop8_lobby_pages and coop8_lobby_pages.join_friend then coop8_menu_open_page(coop8_lobby_pages.join_friend("pause", 7))
           else M.page, M.sel = "join", 1 end
       end },
-    { label = function() return "Leave co-op" end, hint = "Stops sharing (and leaves a session). Your game keeps going.",
-      run = function()
-          if coop8_join_force then coop8_join_force(nil) end
-          if command("steamleave") then say("You left co-op") else say("Couldn't leave") end
-      end },
+    LEAVE,
     { label = function() return "Close" end, hint = "F9 (or both sticks in) opens this again.", run = function() M.open = false end },
 }
 local MAIN_ITEMS = ITEMS
 -- The pause menu's Co-op page (coop8_pausemenu.lua, 2026-11-30): the same lines in the game's own list, six at most
--- (its rows): the three settings on a page of their own; Session and Join a friend open the lobby's pages there.
+-- (its rows): Go to my friend, Give an item, Session, Settings (a page of their own), then Join a friend - or, while a
+-- friend is linked (or a session holds us), Leave co-op in its row - and Back. Session and Join a friend open the
+-- lobby's pages there.
 local function pause_back() return { label = "Back", hint = "", run = function() if coop8_pausemenu_back then coop8_pausemenu_back() end end } end
 local function pause_open(page) if coop8_pausemenu_open then coop8_pausemenu_open(page) end end
+local function pause_pop() if coop8_pausemenu_back then coop8_pausemenu_back() end end
+local function pause_refresh() if coop8_pausemenu_refresh then coop8_pausemenu_refresh() end end
+-- linked: the friend's samples arriving, a session, or a Steam friend set in CoopNet (coopnet_status.txt
+-- "peer=steam:<id>": a friend who is loading or away for a moment can still be left, review 2026-11-30)
+local peer_t, peer_set = -100, false
+local function linked_now()
+    local now = os.clock()
+    if coop8_friend_pos and coop8_friend_pos(now) then return true end
+    local s = coop8_session and coop8_session()
+    if s ~= nil and (s.state == "hosting" or s.state == "joined") then return true end
+    if now - peer_t > 2.0 or now < peer_t then
+        peer_t = now
+        peer_set = (("\n" .. (safe(fs.read, "coopnet_status.txt") or "")):find("\npeer=steam:%d") ~= nil)
+    end
+    return peer_set
+end
 function coop8_menu_pause_page()
     return { title = "Co-op", build = function()
         return {
-            ITEMS[1],                                                   -- Go to my friend
+            GO,
+            give_item(pause_open, pause_pop, pause_refresh, 6),
             { label = function() return "Session", session_value() end, hint = "Host or find a co-op session; invites.",
               run = function() pause_open({ title = "Session", build = function()
                   local lines = coop8_lobby_session_lines and coop8_lobby_session_lines("pmenu") or {}
                   lines[#lines + 1] = pause_back()
                   return lines
               end }) end },
-            { label = "Join a friend", hint = "Steam friends playing with this mod. Join any time; you go to their chapter.",
+            { label = "Settings", hint = "Friend's body, friend marker, co-op messages, supplies, your character.",
+              run = function() pause_open({ title = "Settings", build = function()
+                  return { BODY, MARKER, MSGS, SUPPLIES, look_item(pause_open, pause_pop), pause_back() }
+              end }) end },
+            linked_now() and LEAVE or { label = "Join a friend", hint = "Steam friends playing with this mod. Join any time; you go to their chapter.",
               run = function()
                   if coop8_lobby_pages and coop8_lobby_pages.join_friend then pause_open(coop8_lobby_pages.join_friend("pmenu", 6)) end
               end },
-            { label = "Settings", hint = "Friend's body, co-op messages, supplies, your character.",
-              run = function() pause_open({ title = "Settings", build = function()
-                  return { ITEMS[2], ITEMS[3], ITEMS[4],
-                      look_item(pause_open, function() if coop8_pausemenu_back then coop8_pausemenu_back() end end), pause_back() }
-              end }) end },
-            ITEMS[8],                                                   -- Leave co-op
             pause_back(),
         }
     end }
@@ -480,6 +571,10 @@ re.on_frame(function()
             return
         end
         local ITEMS = current_items()
+        if M.want_label then
+            for i, it in ipairs(ITEMS) do if it.label() == M.want_label then M.sel = i end end
+            M.want_label = nil
+        end
         if pressed(0x26) or p.up then M.sel = (M.sel - 2) % #ITEMS + 1 end
         if pressed(0x28) or p.down then M.sel = M.sel % #ITEMS + 1 end
         if pressed(0x0D) or pressed(0x27) or p.ok then local it = ITEMS[M.sel] or ITEMS[1] it.run(now) end

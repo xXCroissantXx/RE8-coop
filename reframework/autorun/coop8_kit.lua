@@ -116,6 +116,74 @@ local function inv_name(im)
 end
 local function section_text(n, sec) return serialize({ [n] = sec }) end
 
+-- The story's item boxes (probed 2026-11-30, bot B). Village has no item box a player opens: app.ItemBoxManager holds 4
+-- boxes the story uses when it takes our things away (InventoryManager.moveTo(box) copies the inventory's items and Lei
+-- into the box and the items leave the bag a moment later; moveFrom(box) gives them back), one per inventory
+-- (app.InventoryItemBoxMap.CorrespondingItemBox, inventory name hash -> box name hash: Ethan's -> Box0, Chapter2_1 ->
+-- Box1, Chapter2_3 -> Box2, Chapter3_2 -> Box3). Each game does that with its own story, so there is nothing to share;
+-- but while our weapons sit in the box the inventory has none, and following it would write a record without them, and
+-- a load we chose that lands there would put them back into a bag the story emptied (then the story's own moveFrom
+-- would give them twice). So while the story keeps our gear (every recorded weapon gone from the bag, one of them in our
+-- inventory's box) the record is neither followed nor put back; that waits until the story has given it back.
+-- (Calling moveFrom from a script crashed bot B: the mod never does.)
+local function stored_away(rec_weapons, have, box)
+    local any_rec, any_box = false, false
+    for id in pairs(rec_weapons or {}) do
+        any_rec = true
+        if have[id] then return false end
+        if box[id] then any_box = true end
+    end
+    return any_rec and any_box
+end
+local function our_box(im)
+    local n = safe(im.call, im, "getActiveInventoryName")
+    local h = n and safe(n.get_field, n, "H")
+    if not h then return nil end
+    local td = sdk.find_type_definition("app.InventoryItemBoxMap")         -- (looked up each time: nothing cached)
+    local f = td and td:get_field("CorrespondingItemBox")
+    local box_map = f and safe(f.get_data, f, nil)
+    if not box_map then return nil end
+    if safe(box_map.call, box_map, "ContainsKey", h) ~= true then return nil end
+    local bh = safe(box_map.call, box_map, "get_Item", h)
+    local bm = sdk.get_managed_singleton("app.ItemBoxManager")
+    return bh and bm and safe(bm.call, bm, "findItemBox(System.UInt32)", bh) or nil
+end
+local function ids_in(list, weapons_only)
+    local out = {}
+    for _, it in ipairs(list_items(list)) do
+        local ok = not weapons_only or WEAPONS[safe(function() return it:get_type_definition():get_name() end)]
+        local w = ok and safe(it.call, it, "get_work")
+        local id = w and safe(w.get_field, w, "ItemID")
+        if id and id ~= 0 then out[id] = true end
+    end
+    return out
+end
+-- how many entries our inventory's box holds now (coop8_items.lua: a key item gone counts as put away only while the
+-- box has just filled up; a box the story leaves full after giving things back says nothing later, review 2026-11-30)
+function coop8_story_box_count()
+    local im = sdk.get_managed_singleton("app.InventoryManager")
+    local box = im and our_box(im)
+    local items = box and safe(box.call, box, "get_items")
+    return items and safe(items.call, items, "get_Count") or 0
+end
+-- the item ids in our inventory's box now (coop8_items.lua: a key item the story put there isn't "used up")
+function coop8_story_box_ids()
+    local im = sdk.get_managed_singleton("app.InventoryManager")
+    local box = im and our_box(im)
+    local items = box and safe(box.call, box, "get_items")
+    if not items or (safe(items.call, items, "get_Count") or 0) == 0 then return {} end
+    return ids_in(items, false)
+end
+-- true while the story keeps the recorded weapons of this inventory in its box
+local function gear_stored(im, inv, sec)
+    if coop8_kit_test_box then return stored_away(sec and sec.weapons, ids_in(safe(inv.call, inv, "get_items"), true), coop8_kit_test_box) end
+    if not (sec and next(sec.weapons or {})) then return false end
+    local box = our_box(im)
+    local items = box and safe(box.call, box, "get_items")
+    if not items or (safe(items.call, items, "get_Count") or 0) == 0 then return false end
+    return stored_away(sec.weapons, ids_in(safe(inv.call, inv, "get_items"), true), ids_in(items, false))
+end
+
 -- put a recorded section back: Lei; weapons we don't have added (true: some were added, their upgrades on the next
 -- pass, once they are in the inventory); upgrades and attachments set on the ones we have
 local function put_back(im, inv, sec)
@@ -178,11 +246,24 @@ local function put_back(im, inv, sec)
     return added
 end
 
--- the loads we chose and a New Game, from the game's own scene changes
+-- the loads we chose and a New Game, from the game's own scene changes. A Restart (the pause menu's "Restart from
+-- previous save?" Yes, GUIPauseMenu.onRestartDecide; the game over screen's, GUIGameOver.onRestart; the DLC's the same)
+-- is the game's own retry: the load it starts within RETRY_FOR s keeps the game's values, whichever call it goes
+-- through (2026-11-30: a retry's path couldn't be driven in a bot; this holds either way). The mark goes with the
+-- Restart's own scene change (a new player object), so a load we choose after it is put back as usual (review
+-- 2026-11-30: a retry that doesn't go through requestLoadGameJump left the mark up for 30 s).
+local RETRY_FOR = 30.0
 coop8_kit_on_jump = function(kind)
     if coop8_kit_gen ~= GEN then return end
-    if kind == "new" then K.reset, K.wanted = true, false log("a New Game: the record starts fresh")
-    else K.wanted = true log("a load we chose: the record is put back once we're in play") end
+    if kind == "retry" then K.retry_t = os.clock() log("a Restart: the game's own values are kept") return end
+    if kind == "new" then K.reset, K.wanted, K.retry_t = true, false, nil log("a New Game: the record starts fresh") return end
+    if K.retry_t and os.clock() - K.retry_t < RETRY_FOR and os.clock() >= K.retry_t then
+        K.retry_t = nil
+        log("the Restart's load: the record follows the game's values")
+        return
+    end
+    K.wanted = true
+    log("a load we chose: the record is put back once we're in play")
 end
 if not coop8_kit_hooked then
     coop8_kit_hooked = true
@@ -196,7 +277,26 @@ if not coop8_kit_hooked then
         end
     end
 end
+if not coop8_kit_hooked_retry then
+    coop8_kit_hooked_retry = true
+    for _, r in ipairs({ { "app.GUIPauseMenu", "onRestartDecide" }, { "app.GUIGameOver", "onRestart" },
+                         { "app.GUICh10PauseMenu", "onRestartDecide" }, { "app.GUICh10GameOver", "onRestart" } }) do
+        local td = sdk.find_type_definition(r[1])
+        local mt = td and td:get_method(r[2])
+        if mt then
+            sdk.hook(mt, function(args)                     -- (void methods; only noted, never skipped)
+                local h = coop8_kit_on_jump
+                if h then pcall(h, "retry") end
+            end, function(ret) return ret end)
+        end
+    end
+end
 
+-- a new player object (a load, a Restart's scene change): settle before anything; a Restart's mark is spent
+function coop8_kit_on_new_player(addr, now)
+    if coop8_kit_gen ~= GEN then return end
+    K.player, K.applied, K.settle_t, K.retry_t = addr, false, now + SETTLE, nil
+end
 local function steady()
     if coop8_in_play and not coop8_in_play() then return false end
     local stm = sdk.get_managed_singleton("app.SceneTransitionManager")
@@ -208,7 +308,7 @@ local function step(now)
     local player = pm and safe(pm.get_field, pm, "<Player>k__BackingField")
     if not player or (coop8_menu_player and coop8_menu_player(player)) then return end
     local addr = safe(player.get_address, player)
-    if addr ~= K.player then K.player, K.applied, K.settle_t = addr, false, now + SETTLE end      -- a load: settle first
+    if addr ~= K.player then coop8_kit_on_new_player(addr, now) end      -- a load: settle first
     local im = sdk.get_managed_singleton("app.InventoryManager")
     local inv = im and safe(im.call, im, "get_activeInventory")
     if not inv then return end
@@ -218,6 +318,8 @@ local function step(now)
         if K.reset then K.rec, K.reset = {}, false end
         local sec = K.rec[n]
         if K.wanted and sec then
+            K.away = gear_stored(im, inv, sec)
+            if K.away then K.settle_t = now + 1.0 return end        -- the story keeps our gear: once it gives it back
             K.passes = (K.passes or 0) + 1
             if put_back(im, inv, sec) and K.passes < 3 then K.settle_t = now + 0.5 return end   -- weapons added: their upgrades next
             K.puts = K.puts + 1
@@ -229,6 +331,8 @@ local function step(now)
     if coop8_kit_test_hold then return end          -- (bot tests: the record left as the test set it)
     if now - K.read_t < READ_EVERY then return end
     K.read_t = now
+    K.away = gear_stored(im, inv, K.rec[n])
+    if K.away then return end                                       -- the record kept as it was before the story took it
     local snap = snapshot(inv)
     if not K.rec[n] or section_text(n, K.rec[n]) ~= section_text(n, snap) then
         K.rec[n] = snap
@@ -243,7 +347,8 @@ end)
 -- for the tests
 function coop8_kit_state()
     local im = sdk.get_managed_singleton("app.InventoryManager")
-    return { rec = K.rec, applied = K.applied, wanted = K.wanted, reset = K.reset, puts = K.puts, inv = im and inv_name(im) or nil }
+    return { rec = K.rec, applied = K.applied, wanted = K.wanted, reset = K.reset, puts = K.puts, inv = im and inv_name(im) or nil,
+        away = K.away == true }
 end
-coop8_kit_parse, coop8_kit_serialize = parse, serialize
+coop8_kit_parse, coop8_kit_serialize, coop8_kit_stored_away = parse, serialize, stored_away
 log("loaded (generation " .. GEN .. ")")

@@ -39,8 +39,9 @@ local WHERE_EVERY = 20        -- s: a joiner behind / ahead asks the host which 
 local J = coop8_join_state or { alone = 0, together = 0, role = nil, phase = nil }
 coop8_join_state = J
 J.msg, J.msg_t = J.msg, J.msg_t or -100
-local function say(text, why) J.msg, J.msg_t = text, os.clock() log(text .. (why and (" (" .. why .. ")") or "")) end
-function coop8_join_say(text) if coop8_join_gen == GEN then say(text) end end     -- for the other scripts' messages
+local function say(text, why) J.msg, J.msg_t, J.msg_force = text, os.clock(), false log(text .. (why and (" (" .. why .. ")") or "")) end
+-- for the other scripts' messages; force: shown even with co-op messages off (the answer to the player's own action)
+function coop8_join_say(text, force) if coop8_join_gen == GEN then say(text) J.msg_force = force == true end end
 
 function coop8_join_alone() return J.alone end
 function coop8_join_role() return J.role end
@@ -67,7 +68,7 @@ function coop8_join_following() return J.role == "guest" or (J.role == "joiner" 
 -- saw the joiner as Ethan for the whole join, and a host's discard came back to the host while the joiner kept it too
 -- (review).
 local ALLOW = { "^hello", "^join", "^erank ", "^goalsask$", "^gparts ", "^wequip ", "^wres ", "^wpose ", "^wsnd ", "^wshot ",
-    "^wlegs ", "^wext ", "^wjack ", "^wpick ", "^wcarry ", "^wback ", "^wparts ", "^lobbystart ", "^look ", "^idrop ", "^idropok " }
+    "^wlegs ", "^wext ", "^wjack ", "^wpick ", "^wcarry ", "^wback ", "^wparts ", "^lobbystart ", "^look ", "^idrop ", "^idropok ", "^hp " }
 function coop8_join_allows(text)
     if coop8_join_gen ~= GEN or J.role ~= "joiner" then return true end
     for _, p in ipairs(ALLOW) do if tostring(text):find(p) then return true end end
@@ -306,7 +307,7 @@ re.on_frame(function()
     end)
     if not ok then log("frame error: " .. tostring(err)) end
     pcall(function()
-        if J.msg and now - J.msg_t < 6 and coop8_ui_messages ~= false and draw and draw.text then
+        if J.msg and now - J.msg_t < 6 and (coop8_ui_messages ~= false or J.msg_force) and draw and draw.text then
             draw.text(J.msg, 60, 150, 0xFFFFFFFF)
         end
     end)

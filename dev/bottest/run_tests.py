@@ -52,6 +52,10 @@ TESTS = [
     ("t_drop_back", "TDB", 10, None), ("t_drop_cancel", "TDC", 10, None),
     # your Lei, weapons and upgrades kept across worlds; Lei and treasures each your own (2026-11-30)
     ("t_kit_rules", None, 0, None),
+    # Give an item (2026-11-30): what's offered and refused
+    ("t_give_rules", None, 0, None), ("t_give_menu", None, 0, None),
+    # the friend marker (2026-11-30): when it shows and where
+    ("t_marker", None, 0, None),
 ]
 
 

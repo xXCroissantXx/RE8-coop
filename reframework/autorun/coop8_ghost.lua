@@ -222,6 +222,22 @@ function coop8_ghost_body()
     if coop8_ghost_gen ~= GEN or not G.root then return nil, false end
     return G.root, G.shown == true
 end
+-- For coop8_marker.lua: where the friend's body stands as drawn (its smoothed place) and its head joint's position,
+-- only while the body shows and was placed this moment; else nil (the marker then uses the friend's last sample: a
+-- body hidden by the setting keeps its last place, review 2026-11-30).
+function coop8_ghost_where()
+    if coop8_ghost_gen ~= GEN then return nil, nil end
+    local S = G.smooth
+    if not (G.shown and S and S.t and os.clock() - S.t < 0.25 and os.clock() >= S.t) then return nil, nil end
+    local head = nil
+    if G.rtr then
+        local j = safe(G.rtr.call, G.rtr, "getJointByName", "Head")
+        head = j and safe(j.call, j, "get_Position")
+    end
+    return S and { x = S.x, y = S.y, z = S.z } or nil, head
+end
+-- For coop8_marker.lua: the friend's character (their pick, COOP8_LOOKS key)
+function coop8_ghost_friend_look() return LOOK.key end
 
 local function set_drawn(on)
     if G.shown == on then return end
@@ -918,7 +934,7 @@ end
 -- coop8_event_handlers to receive the friend's.
 coop8_event_handlers = coop8_event_handlers or {}
 coop8_ev_out = coop8_ev_out or { seq = (os.time() % 1000000) * 1000, lines = {} }
-function coop8_send_event(text)
+function coop8_send_event(text, quiet)
     -- drop-in (coop8_join.lua): while this game is joining a friend, only the join talk goes out, so nothing from
     -- the joiner's own save (its story, chapter, doors...) can move the friend's game
     if coop8_join_allows and not coop8_join_allows(text) then return end
@@ -927,7 +943,7 @@ function coop8_send_event(text)
     E.lines[#E.lines + 1] = E.seq .. "\t" .. text
     while #E.lines > 200 do table.remove(E.lines, 1) end
     fs.write("coopnet_ev_out.txt", table.concat(E.lines, "\n") .. "\n")
-    log("sent: " .. text)
+    if not quiet then log("sent: " .. text) end       -- (quiet: frequent lines such as the health share)
 end
 
 -- Network files ---------------------------------------------------------------------------------------------

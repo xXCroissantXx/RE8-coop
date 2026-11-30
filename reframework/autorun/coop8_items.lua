@@ -37,6 +37,7 @@ local OLD = coop8_items                  -- a reload keeps the inventory changes
 coop8_items = { done = {}, seen = {}, pending = {}, sent = 0, applied = 0, given = 0 }
 local I = coop8_items
 I.inv_queue = OLD and OLD.inv_queue or nil
+I.give_pending = OLD and OLD.give_pending or {}       -- gives asked for, not yet taken out of the bag: { [item id] = n }
 if coop8_share_supplies == nil then coop8_share_supplies = true end
 
 local function find_all(tn)
@@ -191,9 +192,16 @@ end
 --   ikey - <item id>            used up: taken out of the friend's inventory if they still have it
 -- Bot test 2026-11-28: Inventory.removeItem(work, false) took key item 2501715407 out of copy B's inventory and
 -- createAndAddItem(id, 1, 0, 0) put it back.
+-- The story's item box (2026-11-30): when the story takes our things away in place (InventoryManager.moveTo: the bag
+-- into our inventory's box, coop8_kit.lua), the key items leave the bag too; that isn't a use-up, and their coming
+-- back isn't a gain: each game does it with its own story. Before, B's bag going into its box took the Maiden Crest,
+-- the Demon Crest and the Family Photo out of A's bag (t_story_box.py). So a key item gone from the bag and found in
+-- the box while the box has just filled up (within BOX_FRESH s: a box the story leaves full after giving things back
+-- tells nothing later, review 2026-11-30) is noted as put away (nothing sent), and its coming back is not sent either.
+-- The friend using up one of ours that is put away: it goes once ours comes back; their "+" for it adds nothing.
 local KEYITEM_CAT = 290592539
-local KEY_EVERY, SETTLE = 1.0, 5.0
-local K = { last = nil, inv = nil, stable_t = nil, expect = {}, t = -100 }
+local KEY_EVERY, SETTLE, BOX_FRESH = 1.0, 5.0, 5.0
+local K = { last = nil, inv = nil, stable_t = nil, expect = {}, t = -100, stored = {}, drop_on_return = {}, box_n = 0, box_rise_t = -100 }
 I.keys = K
 
 local function key_items()
@@ -237,20 +245,37 @@ re.on_frame(function()
         local cur, addr = nil, nil
         if playing then cur, addr = key_items() end
         if not cur then K.last, K.stable_t = nil, nil return end
+        -- our inventory's box filling up (the story putting our things away)
+        local bn = coop8_story_box_count and safe(coop8_story_box_count) or 0
+        if bn > K.box_n then K.box_rise_t = now end
+        K.box_n = bn
         if addr ~= K.inv or not K.last or not K.stable_t then
             K.inv, K.last, K.stable_t = addr, cur, K.stable_t or now     -- a new inventory (or back in play): start over
+            K.stored, K.drop_on_return = {}, {}
             return
         end
         if now - K.stable_t < SETTLE then K.last = cur return end
         for id, c in pairs(cur) do
             if not K.last[id] then
                 if K.expect[id] == "+" then K.expect[id] = nil
+                elseif K.stored[id] then
+                    K.stored[id] = nil
+                    log("key item " .. id .. " back from the story's item box: not sent")
+                    if K.drop_on_return[id] then
+                        K.drop_on_return[id] = nil
+                        queue_inv("remove", id, nil, "the friend used it up while ours was put away")
+                    end
                 elseif coop8_send_event then coop8_send_event(string.format("ikey + %d %d", id, c)) log("key item " .. id .. " gained, told the friend") end
             end
         end
+        local box = nil
         for id in pairs(K.last) do
             if not cur[id] then
+                if box == nil then
+                    box = (now - K.box_rise_t < BOX_FRESH and coop8_story_box_ids and safe(coop8_story_box_ids)) or {}
+                end
                 if K.expect[id] == "-" then K.expect[id] = nil
+                elseif box[id] then K.stored[id] = true log("key item " .. id .. " put in the story's item box: not sent")
                 elseif coop8_send_event then coop8_send_event(string.format("ikey - %d", id)) log("key item " .. id .. " used up, told the friend") end
             end
         end
@@ -290,18 +315,28 @@ local function apply_inv(q)
         if I.apply_gift then I.apply_gift(q) end
         return
     end
+    if q.kind == "give" then                             -- one of ours given to the friend (see "Give an item" below)
+        if I.apply_give then I.apply_give(q, os.clock()) end
+        return
+    end
     if q.kind == "ever" then
         if inventory_has(q.item) then return end
         K.expect[q.item] = "+"
         log("friend's key item " .. q.item .. " (" .. q.why .. ") added to my inventory, ok=" .. tostring(give_now(q.item, q.count)))
     elseif q.kind == "now" then
         local cur = key_items()
-        if not cur or cur[q.item] then return end
+        if not cur or cur[q.item] or K.stored[q.item] then return end         -- (ours put away by the story: we have it)
         K.expect[q.item] = "+"
         log("friend's key item " .. q.item .. " added to my inventory, ok=" .. tostring(give_now(q.item, q.count)))
     else
         local cur = key_items()
-        if not (cur and cur[q.item]) then return end
+        if not (cur and cur[q.item]) then
+            if K.stored[q.item] then
+                K.drop_on_return[q.item] = true
+                log("friend used up key item " .. q.item .. ": ours is in the story's item box, it goes when ours comes back")
+            end
+            return
+        end
         K.expect[q.item] = "-"
         log("friend used up key item " .. q.item .. ": taken out here too, ok=" .. tostring(remove_key(q.item)))
     end
@@ -420,6 +455,12 @@ local function say(text)
     log(text)
     if coop8_join_say then pcall(coop8_join_say, text) end
 end
+-- the answer to something we did ourselves (a give): shown even with co-op messages off (review 2026-11-30: a refused
+-- give looked like nothing happened)
+local function say_own(text)
+    log(text)
+    if coop8_join_say then pcall(coop8_join_say, text, true) end
+end
 local function reply(tok, where) if coop8_send_event then coop8_send_event("idropok " .. tok .. " " .. where) end end
 local function count(t) local n = 0 for _ in pairs(t) do n = n + 1 end return n end
 -- pickups within r m of `at`: { [object address] = { id, n } }
@@ -517,6 +558,82 @@ local function send_drop(d, now)
     coop8_send_event(line)
     say(string.format("%s x%d: dropped for your friend", coop8_items_item_name(d.id), d.n))
 end
+
+-- Give an item (2026-11-30; the owner: "probe for the item box and see about the sync"). Village has no item box a
+-- player opens (its boxes are the story's: coop8_kit.lua), so the co-op menu's "Give an item" page hands our supplies
+-- over instead: one of them goes to the friend's bag. What may be given is what a drop may carry (coop8_items_shareable:
+-- ammo, healing items, crafting materials), less treasures (each your own). It is taken out of our bag on the game's
+-- update (Inventory.reduceItem(id, n): takes up to n, a whole stack goes; bot B 2026-11-30), and only what really left
+-- is sent, as a drop whose chapter is "give": the friend's game puts it straight in its bag (a game before v0.5 does the
+-- same, as with a drop from another chapter); a full bag sends it back. The answers and the give-back are the drops'.
+-- Nothing is taken while the friend isn't linked.
+local GIVE_CH = "give"
+local TREASURE = 12
+local function giveable(id)
+    if not coop8_items_shareable(id) then return false end
+    local spec = spec_of(id)
+    local c = spec and safe(spec.call, spec, "categoryOf")
+    return (c and safe(c.get_field, c, "V")) ~= TREASURE
+end
+local function linked(now) return coop8_friend_pos ~= nil and coop8_friend_pos(now) ~= nil and coop8_send_event ~= nil end
+-- what we can give now: { { id, n, name }... } by name (n: our total less gives on their way out); read again at most
+-- every GIVE_LOOK s (the F9 menu builds its page every frame) and after every give asked for
+local GIVE_LOOK = 0.25
+I.give_ver = 0
+function coop8_items_giveable()
+    local now = os.clock()
+    if I.give_list and now - I.give_list.t < GIVE_LOOK and now >= I.give_list.t and I.give_list.ver == I.give_ver then return I.give_list.out end
+    local seen, out = {}, {}
+    for _, w in ipairs(bag_entries()) do
+        local id = safe(w.get_field, w, "ItemID")
+        if id and not seen[id] then
+            seen[id] = true
+            if giveable(id) then
+                local n = (total_of(id) or 0) - (I.give_pending[id] or 0)
+                if n > 0 then out[#out + 1] = { id = id, n = n, name = coop8_items_item_name(id) } end
+            end
+        end
+    end
+    table.sort(out, function(a, b) return a.name < b.name end)
+    I.give_list = { t = now, ver = I.give_ver, out = out }
+    return out
+end
+-- ask to give n of item id (taken out on the game's update); false, with a message, when it can't be
+function coop8_items_give(id, n)
+    local name = coop8_items_item_name(id)
+    if not linked(os.clock()) then say_own("Your friend isn't connected") return false end
+    n = math.floor(tonumber(n) or 0)
+    local have = (total_of(id) or 0) - (I.give_pending[id] or 0)
+    if n < 1 or not giveable(id) or have < n then say_own(string.format("You can't give %s x%d", name, n)) return false end
+    I.give_pending[id] = (I.give_pending[id] or 0) + n
+    I.give_ver = I.give_ver + 1
+    I.inv_queue[#I.inv_queue + 1] = { kind = "give", item = id, count = n, why = "a gift" }
+    say_own(string.format("Giving %s x%d to your friend...", name, n))
+    return true
+end
+I.apply_give = function(q, now)
+    I.give_pending[q.item] = math.max(0, (I.give_pending[q.item] or 0) - q.count)
+    I.give_ver = I.give_ver + 1
+    local name = coop8_items_item_name(q.item)
+    if not linked(now) then say_own("Your friend isn't connected: " .. name .. " stays with you") return end
+    local p = player_pose()
+    if not p then say_own("Couldn't give " .. name .. " right now: it stays with you") return end
+    local tok = string.format("%x%04x", os.time() % 0x10000000, math.random(0, 0xFFFF))
+    local function line(n) return string.format("idrop %s %d %d %.2f %.2f %.2f %s", tok, q.item, n, p.x, p.y, p.z, GIVE_CH) end
+    if coop8_join_allows and not coop8_join_allows(line(q.count)) then say_own("Not while joining: " .. name .. " stays with you") return end
+    local im = sdk.get_managed_singleton("app.InventoryManager")
+    local inv = im and safe(im.call, im, "get_activeInventory")
+    local before = total_of(q.item) or 0
+    local want = math.min(q.count, before)
+    if not inv or want < 1 then say_own(name .. ": none left to give") return end
+    pcall(inv.call, inv, "reduceItem(System.UInt32, System.Int32, System.Boolean, System.Boolean)", q.item, want, false, false)
+    local gone = math.min(want, before - (total_of(q.item) or 0))
+    if gone < 1 then say_own("Couldn't take " .. name .. " out of your bag") return end
+    D.out[tok] = { id = q.item, n = gone, t = now, last = now, waited = 0, got = false, give = true }
+    coop8_send_event(line(gone))
+    I.gave = (I.gave or 0) + 1
+    say_own(string.format("%s x%d: on its way to your friend", name, gone))
+end
 local function send_steps(now)
     discard_steps(now)
     for i = #D.q, 1, -1 do
@@ -532,7 +649,7 @@ local function send_steps(now)
         o.last = now
         if not o.got and (o.waited or 0) > wait then
             D.out[tok] = nil
-            I.inv_queue[#I.inv_queue + 1] = { kind = "back", item = o.id, count = o.n, why = "your friend's game didn't take it" }
+            I.inv_queue[#I.inv_queue + 1] = { kind = "back", item = o.id, count = o.n, why = "your friend's game didn't take it", give = o.give }
         elseif o.got and now - o.t > GOT_KEEP then
             D.out[tok] = nil                  -- theirs: it was acknowledged, and nothing more came
         end
@@ -576,6 +693,10 @@ local function take_drop(tok, e, now)
     if e.n < 1 or e.n > 9999 or not coop8_items_shareable(e.id) then
         log(string.format("friend's drop %s: %s x%d isn't a supply: sent back", tok, name, e.n))
         reply(tok, "back")
+        return
+    end
+    if e.ch == GIVE_CH then                  -- given to us: straight to the bag
+        I.inv_queue[#I.inv_queue + 1] = { kind = "gift", item = e.id, count = e.n, token = tok, why = "the friend's gift", give = true }
         return
     end
     local p, rot = player_pose()
@@ -667,20 +788,23 @@ end
 I.apply_gift = function(q)
     local name = coop8_items_item_name(q.item)
     if q.kind == "back" then
+        -- (ours coming back: put in even past the bag's room; losing it would be worse than a full stack)
         give_now(q.item, q.count)
-        say(string.format("%s x%d came back to you: %s", name, q.count, q.why))
+        local text = string.format("%s x%d came back to you: %s", name, q.count, q.why)
+        if q.give then say_own(text) else say(text) end
         return
     end
+    local what = q.give and "gave you" or "dropped"
     if not fits(q.item, q.count) then
         reply(q.token, "back")
-        say(string.format("Your friend dropped %s x%d, but your bag is full: it went back to them", name, q.count))
+        say(string.format("Your friend %s %s x%d, but your bag is full: it went back to them", what, name, q.count))
         return
     end
     local before = total_of(q.item) or 0
     give_now(q.item, q.count)
     local got = (total_of(q.item) or 0) - before
     reply(q.token, got > 0 and "bag" or "back")
-    if got > 0 then say(string.format("Your friend dropped %s x%d: it's in your bag", name, q.count)) end
+    if got > 0 then say(string.format("Your friend %s %s x%d: it's in your bag", what, name, q.count)) end
 end
 coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
     if coop8_items_gen ~= GEN then return end
@@ -700,7 +824,7 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
     D.out[otok] = nil
     local name = coop8_items_item_name(o.id)
     if where == "back" then
-        I.inv_queue[#I.inv_queue + 1] = { kind = "back", item = o.id, count = o.n, why = "your friend couldn't take it" }
+        I.inv_queue[#I.inv_queue + 1] = { kind = "back", item = o.id, count = o.n, why = o.give and "your friend's bag is full" or "your friend couldn't take it", give = o.give }
     elseif where == "ground" then say(string.format("%s x%d: on your friend's ground, where you dropped it", name, o.n))
     else say(string.format("%s x%d: in your friend's bag", name, o.n)) end
 end

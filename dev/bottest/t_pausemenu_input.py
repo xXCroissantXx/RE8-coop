@@ -5,7 +5,8 @@ The bot's own auto-unpause (snip/keep_unpaused.lua) is off while it runs and on 
     python -I t_pausemenu_input.py B
 
 TPM1 Esc opens the pause menu: six lines, Co-op under Options, the game's data with our entry once.
-TPM2 Down Down Enter on Co-op: the Co-op page (Go to my friend, Session, Join a friend, Settings, Leave co-op, Back).
+TPM2 Down Down Enter on Co-op: the Co-op page (Go to my friend, Give an item, Session, Settings, Leave co-op, Back: the
+     bots are linked, so Leave co-op is in Join a friend's row; v0.5).
 TPM3 Settings, then Enter on its first line (the row of the game's Restart): the friend's body flips, no question box.
 TPM4 Esc: the Co-op page again (the pause menu stays); Esc: the game's list, its data as before, the cursor on Co-op.
 TPM5 the mouse: click Co-op, Settings, the first line (flips back, no box), right click: the Co-op page again.
@@ -64,7 +65,7 @@ def main(c):
         keys = (["up", "wait:0.5"] * (sel - 2)) if sel > 2 else (["down", "wait:0.5"] * (2 - sel))
         botkeys.send(c, "seq", keys + ["enter", "wait:1.5"])
         s, ln = state(c), lines_now(c)
-        check("TPM2 Enter on Co-op: the Co-op page", s.get("top") == "Co-op" and ln.startswith("Go to my friend,Session,Join a friend,Settings,Leave co-op,Back"),
+        check("TPM2 Enter on Co-op: the Co-op page", s.get("top") == "Co-op" and ln.startswith("Go to my friend,Give an item,Session,Settings,Leave co-op,Back"),
               f"top={s.get('top')} lines={ln}")
         body0 = s.get("body")
         botkeys.send(c, "seq", ["down", "wait:0.5", "down", "wait:0.5", "down", "wait:0.6", "enter", "wait:1.2", "enter", "wait:1.5"])
@@ -91,17 +92,18 @@ def main(c):
         s = state(c)
         check("TPM6 click Back (Quit Game's row): the game's list, data as before, no box",
               s.get("state") == "game" and s.get("data") == GAME_DATA and s.get("front") == "0" and s.get("dialogs") == "0", str(s))
-        # a click under the last line of a 5-line page (Settings, since "Your character") and below the 6 rows, then a
-        # double click on Back
+        # a click under the last line of a 5-line page (Session outside a session: Quick join, Search sessions, Host a
+        # session, Invites, Back; Settings has 6 lines since v0.5's Friend marker) and below the 6 rows, then a double
+        # click on Back
         sel = int(s.get("sel", "0")) if s.get("sel", "").isdigit() else 0
         keys = (["up", "wait:0.5"] * (sel - 2)) if sel > 2 else (["down", "wait:0.5"] * (2 - sel))
-        botkeys.send(c, "seq", keys + ["enter", "wait:1.2", "down", "wait:0.5", "down", "wait:0.5", "down", "wait:0.6", "enter", "wait:1.3",
+        botkeys.send(c, "seq", keys + ["enter", "wait:1.2", "down", "wait:0.5", "down", "wait:0.6", "enter", "wait:1.3",
                                        f"click:0.5:{ROW_Y[5]}", "wait:1.0", "click:0.5:0.721", "wait:1.0"])
         sa = state(c)
         botkeys.send(c, "seq", ["esc", "wait:1.2", f"hover:0.5:{ROW_Y[5]}", "wait:0.6", "dclickhere", "wait:1.5"])
         sb = state(c)
         check("TPM7 clicks under the lines do nothing; a double click on Back: the game's list, no quit box",
-              sa.get("top") == "Settings" and sa.get("dialogs") == "0" and sb.get("state") == "game" and sb.get("dialogs") == "0"
+              sa.get("top") == "Session" and sa.get("dialogs") == "0" and sb.get("state") == "game" and sb.get("dialogs") == "0"
               and sb.get("front") == "0" and sb.get("data") == GAME_DATA, f"{sa.get('top')}/{sa.get('dialogs')} -> {sb}")
         if sb.get("dialogs") not in ("0", None):
             botkeys.send(c, "seq", ["enter", "wait:1.5"])          # the question box's preselected No
