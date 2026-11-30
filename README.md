@@ -66,45 +66,57 @@ can play together: the connection goes through Steam either way.
 - **Resident Evil Village on Steam**, fully updated.
 - The **Gold Edition / Winters' Expansion** installed (it adds third-person mode). Your friend's character is built
   from the third-person Ethan's files. You can each play in **first or third person**, whichever you like.
-- **Windows only:** the **.NET 10 runtime** ("`.NET Runtime 10`", Windows x64) from
-  https://dotnet.microsoft.com/download/dotnet/10.0. The installer tells you if it's missing. (On Linux / SteamOS
-  the installer puts it inside the game's Proton folder for you.)
-- Only for "Join a friend" without a session: each other's **SteamID64** (the 17-digit number starting with
-  `7656119`, in your Steam profile's web address). Sessions need none: the installer lets you skip it.
+- Nothing else to install by hand: the installer brings REFramework (the mod loader) and, if your PC doesn't have
+  it yet, gets Microsoft's **.NET 10 runtime**, which the mod's network part runs on (on Linux / SteamOS it goes
+  inside the game's Proton folder).
+- No SteamID: sessions and F9 > Join a friend find each other through Steam. (To set a fixed friend anyway, run the
+  installer from a terminal with `-FriendId <SteamID64>` on Windows or `--friend-id <SteamID64>` on Linux.)
 
-## Install on Windows
+## Install or update on Windows
 
 1. Close the game.
-2. Download **village-coop-v0.4.zip** from the release page and unzip it anywhere.
-3. Double-click **Install.cmd**. It:
+2. Download **village-coop-v0.4.1.zip** from the release page, right-click it > **Extract All...** > Extract.
+   (Install.cmd doesn't work from inside the zip: it says so if you try.)
+3. Double-click **Install.cmd** in the extracted folder. It:
    - finds Resident Evil Village in your Steam libraries;
-   - downloads **REFramework** (the tested nightly-01433 build) from its official GitHub release and checks each
-     file's SHA-256 before using it;
-   - copies the mod into the game's `reframework` folder;
-   - asks for your **friend's SteamID64** (Enter skips it: sessions don't need it).
-   If another mod already put a different `dinput8.dll` in the game folder, it asks before replacing it and keeps
-   the old one as `dinput8.dll.backup`.
+   - installs **REFramework** (the tested nightly-01433 build, in the zip's `bundled` folder; each file's SHA-256 is
+     checked before use);
+   - copies the mod into the game's `reframework` folder, removes files an older version had, and keeps your
+     settings;
+   - if **Microsoft .NET 10** isn't on your PC yet, downloads Microsoft's .NET 10 installer from Microsoft (about
+     31 MB, SHA-512 checked) and starts it: Windows asks for permission, click **Yes**.
+
+   It asks nothing else, except when another mod already put a different `dinput8.dll` in the game folder: then it
+   asks before replacing it and keeps the old one as `dinput8.dll.backup`. If Windows says "Windows protected your
+   PC", click **More info** > **Run anyway** (the installer is a plain script, `install-village-coop.ps1`, and isn't
+   signed).
 4. Start the game from Steam. **The first start takes a few minutes longer** while REFramework sets itself up.
 
-## Install on Linux / SteamOS (Steam Deck)
+**Updating:** download the new version's zip and do the same (Extract All, then Install.cmd). It shows
+"Updating village-coop v0.4 -> v0.4.1", replaces the old files and keeps your settings. You both need the same
+version.
+
+## Install or update on Linux / SteamOS (Steam Deck)
 
 1. Close the game. On a Steam Deck, switch to **Desktop Mode** (Steam button > Power > Switch to Desktop).
 2. Start the game once from Steam and quit at the title screen if you never played it on this machine (this makes
    the game's Proton folder).
-3. Download **village-coop-v0.4-linux.tar.gz** from the release page (the .zip has the same files), extract it
-   anywhere (on the Deck: right-click > Extract > Extract archive here), open a terminal in the extracted folder
-   (Konsole: right-click in the folder > Open Terminal Here) and run:
+3. Download **village-coop-v0.4.1-linux.tar.gz** from the release page, extract it anywhere (on the Deck:
+   right-click > Extract > Extract archive here), open a terminal in the extracted folder (Konsole: right-click in
+   the folder > Open Terminal Here) and run:
 
    ```
    bash install-linux.sh
    ```
 
-   It does the same as the Windows installer (finds the game in every Steam library, SD card included; downloads
-   REFramework and checks it; copies the mod; asks for your friend's SteamID64). It also downloads the Windows
-   **.NET 10 runtime** from Microsoft (about 35 MB, SHA-512 checked) into the game's own Proton folder
-   (`steamapps/compatdata/1196590/pfx`). Nothing is installed on your Linux system and no `sudo` is needed. It needs
-   `curl` and `python3`, which SteamOS and almost every Linux already have.
-4. **In Steam:** right-click Resident Evil Village > **Properties** > General > **Launch Options**, and paste:
+   It does the same as the Windows installer (finds the game in every Steam library, SD card included; installs the
+   bundled REFramework; copies the mod, removes files an older version had and keeps your settings; asks nothing).
+   It also puts the Windows **.NET 10 runtime** into the game's own Proton folder
+   (`steamapps/compatdata/1196590/pfx`), downloaded from Microsoft the first time (about 37 MB, SHA-512 checked).
+   Nothing is installed on your Linux system and no `sudo` is needed. It needs `python3` (and `curl` for that
+   download), which SteamOS and almost every Linux already have.
+4. **In Steam, the first time only:** right-click Resident Evil Village > **Properties** > General > **Launch
+   Options**, and paste:
 
    ```
    WINEDLLOVERRIDES="dinput8=n,b" %command%
@@ -112,6 +124,8 @@ can play together: the connection goes through Steam either way.
 
    Without this, Proton ignores REFramework and the game starts without the mod.
 5. Start the game from Steam (Game Mode on the Deck is fine). The first start takes a few minutes longer.
+
+**Updating:** extract the new version's archive and run `bash install-linux.sh` in it; the launch option stays.
 
 To remove it: `bash uninstall-linux.sh`, then clear the launch option.
 
@@ -142,15 +156,17 @@ library; in Steam: right-click the game > Manage > Browse local files.)
 
 Things to check:
 
-- **Nothing appears:** check that `recv` in `coopnet_status.txt` goes up. If it stays at 0, check that each of
-  you entered the *other's* SteamID64, then run the installer again to fix it.
+- **Nothing appears:** check that `recv` in `coopnet_status.txt` goes up. If it stays at 0, check that you both
+  have the same village-coop version (F9 shows it) and join again. If you set a friend's SteamID64 with
+  `-FriendId` / `--friend-id`, check that each of you set the *other's*.
 - **"couldn't load _GE/..."** in the log: the Winters' Expansion files are missing (the Gold Edition or the DLC
   isn't installed), so your friend's character can't be built.
 
 ## Turn it off
 
-Windows: double-click **Uninstall.cmd**. Linux / SteamOS: `bash uninstall-linux.sh`. It removes REFramework's `dinput8.dll` (only if it's the one this installer put
-there) and the mod's files. Your saves are never touched.
+Windows: double-click **Uninstall.cmd**. Linux / SteamOS: `bash uninstall-linux.sh`. It removes REFramework's
+`dinput8.dll` (only if it's the one this installer put there) and the mod's files. Your saves and settings are never
+touched, and Microsoft .NET stays installed (other programs may use it).
 
 ## Credits
 
@@ -158,6 +174,7 @@ there) and the mod's files. Your saves are never touched.
   (`CoopNet.cs`, ported to Village's older Steam networking) and the ghost's design (animation recipe,
   interpolation and clip choice).
 - The spawn recipe for a drawable character follows **EMV Engine** by alphazolam (MIT).
-- **REFramework** by praydog (downloaded by the installer from its official release, not included here).
+- **REFramework** by praydog (MIT): its tested build travels unchanged in the packages' `bundled` folder; see
+  THIRD-PARTY.txt. Microsoft's .NET runtime is Microsoft's, downloaded from Microsoft when needed.
 - Made with **coop-anything** (github.com/cranebeaker/coop-anything); research notes are in
   `games/resident-evil-village` there.

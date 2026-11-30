@@ -73,6 +73,7 @@ owner), jogs when far, teleports when 30 m behind, on another floor or stuck 4 s
 |---|---|
 | Windows | Tested (two copies on one PC). |
 | Linux / SteamOS (Proton) | `install-linux.sh` added and tested on a mock Steam library. Not yet run on a real Linux PC or Steam Deck. |
+| Installers (v0.4.1) | Windows zip (Install.cmd) and Linux tar with REFramework in `bundled/`; Microsoft's .NET 10 downloaded from Microsoft only when missing (not redistributed: its licence binds the publisher); updates in place (Updating vX -> vY, old coop8 scripts removed, settings kept), no SteamID question. `dev/test_installers.py`: 62 checks on stand-in folders (Linux ones with Git Bash); Microsoft's installer itself is never started by a test. |
 | Controller / Steam Deck menu | L3 + R3 opens the co-op menu, D-pad / A / B drive it. Logic tested with injected button flags; no real pad tested. |
 
 ## Enemy pool (2026-11-28 17:00)
