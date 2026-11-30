@@ -11,7 +11,7 @@
 --   coop8_session()                  { state, type, lobby, owner, owner_name, peer, members, error }
 --   coop8_sessions_found()           { state, raw, list = { { lobby, kind, host_id, members, mode, chapter, host_name } } }
 --   coop8_invites()                  { { lobby, id, mode, chapter, name } }
---   coop8_lobby_session_lines(menu)  the session's lines for a page ("main" or "pause")
+--   coop8_lobby_session_lines(menu)  the session's lines for a page ("main", "pmenu": the pause menu's list, or "pause": F9)
 --   coop8_lobby_root_page()          the main menu's co-op page
 -- Bot tests: coop8_session_fake, coop8_sessions_fake, coop8_invites_fake (tables) stand in for the files.
 
@@ -203,12 +203,16 @@ end
 
 -- Pages ---------------------------------------------------------------------------------------------------------
 -- The same pages in the main menu (coop8_gamemenu.lua) and in the F9 menu (coop8_menu.lua).
+-- menu: "main" (the main menu's list, coop8_gamemenu.lua), "pmenu" (the pause menu's list, coop8_pausemenu.lua), else
+-- the drawn F9 menu (coop8_menu.lua)
 local function open(menu, page)
     if menu == "main" then return coop8_gamemenu_open and coop8_gamemenu_open("main", page) end
+    if menu == "pmenu" then return coop8_pausemenu_open and coop8_pausemenu_open(page) end
     return coop8_menu_open_page and coop8_menu_open_page(page)
 end
 local function back(menu)
     if menu == "main" then return coop8_gamemenu_back and coop8_gamemenu_back("main") end
+    if menu == "pmenu" then return coop8_pausemenu_back and coop8_pausemenu_back() end
     return coop8_menu_back_page and coop8_menu_back_page()
 end
 local function back_line(menu) return { label = "Back", hint = "", run = function() back(menu) end } end
@@ -217,6 +221,7 @@ local function note(text, hint) return { label = text, hint = hint or "", note =
 -- the page on top of that menu now (pages are tables: the same one while it shows)
 local function showing(menu, page)
     if menu == "main" then return coop8_gamemenu_top ~= nil and coop8_gamemenu_top("main") == page end
+    if menu == "pmenu" then return coop8_pausemenu_top ~= nil and coop8_pausemenu_top() == page end
     local M = coop8_menu_state
     return M ~= nil and M.open == true and M.stack ~= nil and M.stack[#M.stack] == page
 end
@@ -295,6 +300,7 @@ local function find_page(menu, max)
                     hint = "The next sessions found.", run = function()
                         L.find_from = last < n and last + 1 or 1
                         if menu == "main" and coop8_gamemenu_refresh then coop8_gamemenu_refresh("main") end   -- (at once)
+                        if menu == "pmenu" and coop8_pausemenu_refresh then coop8_pausemenu_refresh() end
                     end }
             end
             lines[#lines + 1] = { label = "Search again", hint = "", run = function() start_find() L.find_from = 1 end }
@@ -413,7 +419,8 @@ local function start_lines(menu) return coop8_lobby_start_lines and coop8_lobby_
 
 function coop8_lobby_session_lines(menu)
     local s = coop8_session()
-    local max = menu == "main" and (coop8_gamemenu_lines_max and coop8_gamemenu_lines_max("main") or 7) or 7
+    local max = menu == "main" and (coop8_gamemenu_lines_max and coop8_gamemenu_lines_max("main") or 7)
+        or menu == "pmenu" and (coop8_pausemenu_lines_max and coop8_pausemenu_lines_max() or 6) or 7
     local lines = {}
     -- a failure, or the host leaving, stays on the page for a while
     if s.error ~= "-" and s.error ~= L.err_seen then L.err_seen, L.err_t = s.error, os.clock() end

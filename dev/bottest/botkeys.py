@@ -81,6 +81,11 @@ def send(c, action, args, deadline=None):
                     elif k == "clickhere":                           # a click where the pointer already is
                         user32.mouse_event(0x0002, 0, 0, 0, 0); time.sleep(0.08)
                         user32.mouse_event(0x0004, 0, 0, 0, 0); time.sleep(0.5)
+                    elif k == "dclickhere":                          # a double click there (0.12 s between clicks)
+                        for _ in range(2):
+                            user32.mouse_event(0x0002, 0, 0, 0, 0); time.sleep(0.04)
+                            user32.mouse_event(0x0004, 0, 0, 0, 0); time.sleep(0.08)
+                        time.sleep(0.5)
                     elif k == "wait":
                         time.sleep(float(a[0]))
                     else:                                           # a key, the pointer stays where it is

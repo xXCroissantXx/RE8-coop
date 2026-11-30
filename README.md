@@ -36,9 +36,11 @@ No SteamID is needed for sessions. A Public session shows your Steam name and ch
 session ends it. While you host (or are in) a session, only the two of you in it are linked: a friend you entered in
 the installer joins through the session too (Invite a friend).
 
-In play, press **F9** for the co-op menu (on a controller or Steam Deck: press **both sticks in**, L3 + R3): go to your
-friend, show or hide their body, co-op messages, supplies, and **Session** (the same session lines). In the menu:
-D-pad or arrow keys choose, A or Enter selects, B or Backspace goes back.
+In play, the game's **pause menu** has a **Co-op** line too (under Options): **Go to my friend**, **Session** (the
+same session lines), **Join a friend**, **Settings** (show or hide your friend's body, co-op messages, supplies) and
+**Leave co-op**, with the mouse, keyboard or controller; Esc, the pad's B or a right click goes back a page.
+**F9** still opens the same co-op menu as before (on a controller or Steam Deck: press **both sticks in**, L3 + R3).
+In F9's menu: D-pad or arrow keys choose, A or Enter selects, B or Backspace goes back.
 
 **Drop in, drop out:** either of you can start, quit and come back at any time. The one who comes in later joins
 the other **in the same chapter**: if their save is in an earlier chapter they're asked to play on to yours, if it's

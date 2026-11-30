@@ -262,5 +262,28 @@ Facts for the in-game "Co-op" line (docs/superpowers/plans/2026-11-29-coop-in-ga
   material slot is off on third-person Ethan (bot A, Chapter2, all 8 meshes), so the copy the friend parts skip
   changes nothing. The in-game suite (run_tests.py B) gives the door tests slot 3's doors now and skips the enemy
   puppet tests without an enemy set (PA_ID / PL_ID: a fight the friend runs).
+* **Pause menu Co-op line (overnight 2026-11-30, coop8_pausemenu.lua, bot B in play):** the pause menu is the
+  GameObject "GUIPause"; its rows show its data unit's Items (getMenuData().Items: Restart, Options, Controls, Photo
+  Mode, Quit Game, MenuItemID.Hash 518296021 / 2351073725 / 94376261 / 1953507094 / 3184427126), 5 at most
+  (ScrollController.maxRow and ScrollList.ItemMax; the list makes ItemMax + 1 row objects; the game's setup sets the
+  count to 5 again on every cursor move). A decision goes by the item on that row (Options in twice: row 3 Controls
+  still called onKeyHelp), but Restart opens its question box without any GUIPauseMenu method (its item's own state).
+  So: Options' item again under Options is the Co-op line (onOption -> the page), maxRow / ItemMax 6 and the count
+  set to 6 after each setup (the texts from the items' own localized names). On a page eight more Options items sit
+  in front of the game's data (any decision there is onOption, which runs the page's line), known by where they are
+  (only Options items, exactly eight, before Restart), taken off when the pages close, when the pause menu closes, at
+  its next setup if they were left (a reload, REFramework's "Reset scripts": also re.on_script_reset); the pause
+  menu's cancel (isInputRequested 343557386 Esc / pad B, 1883353458 right click) is answered "no" for it and goes back
+  a page instead. After a click closes the pages the front items stay 0.3 s more (the game's lines written on them):
+  a double click's second click is ignored. Pages (6 lines): Go to my friend, Session (the lobby's lines, "pmenu"),
+  Join a friend, Settings (body, messages, supplies), Leave co-op, Back. Measured: the cursor wraps (Up on the first
+  line, Down on the last) without scrolling; a click under the last line does nothing.
+  Found on the way: on a page, Enter on row 0 opened the game's "Restart from previous save?", and (review) a double
+  click on Back opened "Quit the game and return to the main menu?" (No preselected both times; bot B, saving
+  blocked) - both fixed as above. Tests: t_pausemenu_input.py 8/8 on bot B (first person) and bot A (third person) (keys, clicks, right click,
+  Esc, clicks under the lines, a double click on Back; no question box; the data as it was after every page),
+  t_pausemenu_stress 100 rounds, a reload and a "Reset scripts" stand-in with a page open (the data repaired at once),
+  Go to my friend from the paused page (moved next to the friend). F9 stays. Not tried: a controller, the DLC's /
+  The Mercenaries' pause menus (left alone: the line needs the story's menu, Restart first).
 * **Not tested yet:** a second Steam account joining a session (Friends only, Public), an invite arriving through
-  Steam, the link between two different PCs in a session. The pause menu has no Co-op line yet: F9 has a Session line.
+  Steam, the link between two different PCs in a session.

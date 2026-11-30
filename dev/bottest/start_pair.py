@@ -113,7 +113,8 @@ def prepare(only=None):
                     os.path.join(PROJECT, "reframework", "autorun", "coop8_goals.lua"),
                     os.path.join(PROJECT, "reframework", "autorun", "coop8_carry.lua"),
                     os.path.join(PROJECT, "reframework", "autorun", "coop8_gamemenu.lua"),
-                    os.path.join(PROJECT, "reframework", "autorun", "coop8_lobby.lua")):
+                    os.path.join(PROJECT, "reframework", "autorun", "coop8_lobby.lua"),
+                    os.path.join(PROJECT, "reframework", "autorun", "coop8_pausemenu.lua")):
             shutil.copy2(src, os.path.join(rf, "autorun"))
         shutil.copy2(os.path.join(PROJECT, "reframework", "plugins", "source", "CoopNet.cs"),
                      os.path.join(rf, "plugins", "source"))

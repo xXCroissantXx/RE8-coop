@@ -26,8 +26,8 @@
 --   coop8_gamemenu_open(menu, page), coop8_gamemenu_back(menu), coop8_gamemenu_refresh(menu),
 --   coop8_gamemenu_state(menu) -> "game" | "page", coop8_gamemenu_top(menu) -> the page shown, coop8_gamemenu_lines_max(menu),
 --   coop8_gamemenu_call(menu, method)     runs one of the menu's own handlers (onContinue...) from a page
--- Only the main menu for now: in play the co-op page stays on F9 / L3 + R3 (coop8_menu.lua);
--- coop8_gamemenu_pause_ok() says false.
+-- The main menu only: the pause menu's Co-op line is coop8_pausemenu.lua (2026-11-30); coop8_gamemenu_pause_ok() says
+-- false (F9 / L3 + R3 and coop8_menu.lua stay as they are).
 
 local GEN = (coop8_gamemenu_gen or 0) + 1
 coop8_gamemenu_gen = GEN

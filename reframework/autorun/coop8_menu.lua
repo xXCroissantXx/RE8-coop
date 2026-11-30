@@ -171,6 +171,33 @@ local ITEMS = {
     { label = function() return "Close" end, hint = "F9 (or both sticks in) opens this again.", run = function() M.open = false end },
 }
 local MAIN_ITEMS = ITEMS
+-- The pause menu's Co-op page (coop8_pausemenu.lua, 2026-11-30): the same lines in the game's own list, six at most
+-- (its rows): the three settings on a page of their own; Session and Join a friend open the lobby's pages there.
+local function pause_back() return { label = "Back", hint = "", run = function() if coop8_pausemenu_back then coop8_pausemenu_back() end end } end
+local function pause_open(page) if coop8_pausemenu_open then coop8_pausemenu_open(page) end end
+function coop8_menu_pause_page()
+    return { title = "Co-op", build = function()
+        return {
+            ITEMS[1],                                                   -- Go to my friend
+            { label = function() return "Session", session_value() end, hint = "Host or find a co-op session; invites.",
+              run = function() pause_open({ title = "Session", build = function()
+                  local lines = coop8_lobby_session_lines and coop8_lobby_session_lines("pmenu") or {}
+                  lines[#lines + 1] = pause_back()
+                  return lines
+              end }) end },
+            { label = "Join a friend", hint = "Steam friends playing with this mod. Join any time; you go to their chapter.",
+              run = function()
+                  if coop8_lobby_pages and coop8_lobby_pages.join_friend then pause_open(coop8_lobby_pages.join_friend("pmenu", 6)) end
+              end },
+            { label = "Settings", hint = "Friend's body, co-op messages, supplies.",
+              run = function() pause_open({ title = "Settings", build = function()
+                  return { ITEMS[2], ITEMS[3], ITEMS[4], pause_back() }
+              end }) end },
+            ITEMS[7],                                                   -- Leave co-op
+            pause_back(),
+        }
+    end }
+end
 -- The "Join a friend" page, read fresh each time it is drawn.
 local function join_items()
     local list = { }
