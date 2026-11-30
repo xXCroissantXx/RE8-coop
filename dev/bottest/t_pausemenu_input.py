@@ -91,7 +91,8 @@ def main(c):
         s = state(c)
         check("TPM6 click Back (Quit Game's row): the game's list, data as before, no box",
               s.get("state") == "game" and s.get("data") == GAME_DATA and s.get("front") == "0" and s.get("dialogs") == "0", str(s))
-        # a click under the last line of a 4-line page (Settings) and below the 6 rows, then a double click on Back
+        # a click under the last line of a 5-line page (Settings, since "Your character") and below the 6 rows, then a
+        # double click on Back
         sel = int(s.get("sel", "0")) if s.get("sel", "").isdigit() else 0
         keys = (["up", "wait:0.5"] * (sel - 2)) if sel > 2 else (["down", "wait:0.5"] * (2 - sel))
         botkeys.send(c, "seq", keys + ["enter", "wait:1.2", "down", "wait:0.5", "down", "wait:0.5", "down", "wait:0.6", "enter", "wait:1.3",

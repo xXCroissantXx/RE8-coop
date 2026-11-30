@@ -43,6 +43,9 @@ TESTS = [
     # back from B, so it's still whole there); t_cage_resync on both after.
     ("t_cage_pending", "TCP", 20, CAGE_FAR), ("t_cage_recv", "TCR", 6, CAGE_FAR), ("t_cage_send", "TCS", 6, None),
     ("t_cage_resync", None, 0, None),
+    # characters (2026-11-30): each player picks who the other sees them as; the friend's pick dresses their body here
+    ("t_look_list", None, 0, None), ("t_look_menu", None, 0, None), ("t_look_send", "TLS", 6, None),
+    ("t_look_recv", "TLR", 30, None), ("t_look_rebuild", "TLB", 32, None),
 ]
 
 

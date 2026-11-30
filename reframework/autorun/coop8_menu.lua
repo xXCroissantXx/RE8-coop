@@ -30,7 +30,7 @@ coop8_menu_state = M
 M.open = false
 
 -- Settings ---------------------------------------------------------------------------------------------------------
-local S = { show_body = true, messages = true, shared_supplies = true }
+local S = { show_body = true, messages = true, shared_supplies = true, look = "ethan" }
 pcall(function()
     local raw = fs.read(SETTINGS_FILE)
     if not raw or not raw:find("{") then return end      -- first run: no file (or an empty one) yet; json.load_file would log an error
@@ -42,6 +42,7 @@ local function apply()
     coop8_ghost_show = S.show_body
     coop8_ui_messages = S.messages
     coop8_share_supplies = S.shared_supplies
+    coop8_my_look = S.look                    -- coop8_ghost.lua sends it to the friend
 end
 apply()
 
@@ -142,6 +143,66 @@ local function session_page()
     end }
 end
 
+-- Your character (2026-11-30, from Molded Together's "You appear as"): who the friend sees you as (COOP8_LOOKS,
+-- coop8_ghost.lua). A page of the five groups, then a group's characters, six lines a page at most (the pause menu's
+-- rows; "More..." goes on). Picking one keeps it in the settings and coop8_ghost.lua sends it. Your own view stays.
+local LOOK_GROUPS = { "Heroes", "Villains", "Villagers", "Soldiers", "Monsters" }
+local LOOK_ROWS = 6
+local function look_name() return coop8_look_by_key and coop8_look_by_key(S.look).name or "Ethan" end
+function coop8_set_look(key)
+    local c = coop8_look_by_key and coop8_look_by_key(key)
+    if not c then return nil end
+    S.look = c.key
+    apply() save()
+    say("Your friend sees you as " .. c.name)
+    log("your character: " .. c.name)
+    return c
+end
+-- the "Your character" page; open(page) / back() are the menu's (F9's or the pause menu's)
+function coop8_look_pages(open, back)
+    local function in_group(g)
+        local list = {}
+        for _, c in ipairs(COOP8_LOOKS or {}) do if c.group == g then list[#list + 1] = c end end
+        return list
+    end
+    local function group_page(g, from)
+        return { title = g, build = function()
+            local list = in_group(g)
+            local room = LOOK_ROWS - 1                                   -- the last line is Back
+            local more = #list - from + 1 > room
+            if more then room = room - 1 end                             -- ... and More... before it
+            local lines = {}
+            for i = from, math.min(#list, from + room - 1) do
+                local c = list[i]
+                lines[#lines + 1] = { label = c.name, value = (S.look == c.key) and "picked" or nil,
+                    hint = "Your friend sees you as " .. c.name .. ". Your own view stays the same.",
+                    run = function() coop8_set_look(c.key) end }
+            end
+            if more then
+                local nxt = from + room
+                lines[#lines + 1] = { label = "More...", value = string.format("%d-%d of %d", from, nxt - 1, #list),
+                    hint = "The rest of the " .. g:lower() .. ".", run = function() open(group_page(g, nxt)) end }
+            end
+            lines[#lines + 1] = { label = "Back", hint = "", run = function() back() end }
+            return lines
+        end }
+    end
+    return { title = "Your character", build = function()
+        local lines = {}
+        for _, g in ipairs(LOOK_GROUPS) do
+            lines[#lines + 1] = { label = g, value = tostring(#in_group(g)), hint = "Who your friend sees you as.",
+                run = function() open(group_page(g, 1)) end }
+        end
+        lines[#lines + 1] = { label = "Back", hint = "", run = function() back() end }
+        return lines
+    end }
+end
+local function look_item(open, back)
+    return { label = function() return "Your character", look_name() end,
+        hint = "Who your friend sees you as: Chris, Rose, Heisenberg, a Lycan... Your own view stays the same.",
+        run = function() open(coop8_look_pages(open, back)) end }
+end
+
 -- Items ------------------------------------------------------------------------------------------------------------
 local ITEMS = {
     { label = function() return "Go to my friend" end, hint = "Puts you just behind your friend. Not during a cutscene.",
@@ -155,6 +216,7 @@ local ITEMS = {
     { label = function() return "Supplies", S.shared_supplies and "One shared world" or "Each your own" end,
       hint = "Ammo, herbs, scrap: picked up once for both, or once by each of you. Key items go to both.",
       run = function() S.shared_supplies = not S.shared_supplies apply() save() end },
+    look_item(coop8_menu_open_page, coop8_menu_back_page),
     { label = function() return "Session", session_value() end, hint = "Host or find a co-op session; invites.",
       run = function() coop8_menu_open_page(session_page()) end },
     { label = function() return "Join a friend" end, hint = "Steam friends playing with this mod. Join any time; you go to their chapter.",
@@ -189,11 +251,12 @@ function coop8_menu_pause_page()
               run = function()
                   if coop8_lobby_pages and coop8_lobby_pages.join_friend then pause_open(coop8_lobby_pages.join_friend("pmenu", 6)) end
               end },
-            { label = "Settings", hint = "Friend's body, co-op messages, supplies.",
+            { label = "Settings", hint = "Friend's body, co-op messages, supplies, your character.",
               run = function() pause_open({ title = "Settings", build = function()
-                  return { ITEMS[2], ITEMS[3], ITEMS[4], pause_back() }
+                  return { ITEMS[2], ITEMS[3], ITEMS[4],
+                      look_item(pause_open, function() if coop8_pausemenu_back then coop8_pausemenu_back() end end), pause_back() }
               end }) end },
-            ITEMS[7],                                                   -- Leave co-op
+            ITEMS[8],                                                   -- Leave co-op
             pause_back(),
         }
     end }

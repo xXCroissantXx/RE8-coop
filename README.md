@@ -9,6 +9,10 @@ What is shared:
   person), blinking, aiming up and down, gun in hand (with its shots, sounds and muzzle flash, even for a gun you
   don't own), knife slashes and stabs, blocking, opening doors, picking things up, climbing ladders. Each of you
   plays in first or third person, as you like.
+- **Your character**: pick who your friend sees you as (co-op menu > **Your character**): Ethan, Chris (four
+  outfits), Rose, Mia, Lady Dimitrescu and her daughters, Donna, Moreau, Heisenberg, Mother Miranda, the villagers
+  (Elena, Luiza, Leonardo, Grigori, Anton, Sebastian, Roxana), the Hound Wolf squad and other soldiers, Lycans or a
+  Soldat. 36 in all, each moving with Ethan's animations. Your own view stays the same.
 - **The story**: story steps, cutscenes (shown to both; a skip skips for both), the on-screen goal. A chapter
   change isn't forced on the other game (that loaded the story without the map): whoever is behind is told and plays
   on to it.
@@ -37,8 +41,9 @@ session ends it. While you host (or are in) a session, only the two of you in it
 the installer joins through the session too (Invite a friend).
 
 In play, the game's **pause menu** has a **Co-op** line too (under Options): **Go to my friend**, **Session** (the
-same session lines), **Join a friend**, **Settings** (show or hide your friend's body, co-op messages, supplies) and
-**Leave co-op**, with the mouse, keyboard or controller; Esc, the pad's B or a right click goes back a page.
+same session lines), **Join a friend**, **Settings** (show or hide your friend's body, co-op messages, supplies, your
+character) and **Leave co-op**, with the mouse, keyboard or controller; Esc, the pad's B or a right click goes back a
+page.
 **F9** still opens the same co-op menu as before (on a controller or Steam Deck: press **both sticks in**, L3 + R3).
 In F9's menu: D-pad or arrow keys choose, A or Enter selects, B or Backspace goes back.
 
