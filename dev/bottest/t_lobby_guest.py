@@ -1,18 +1,25 @@
 """t_lobby_guest.py (dev test, plan Task 8): the guest starts with the session's host. Bot A is the guest (a session
 "joined" through coop8_session_fake, at the main menu), bot B sends the host's "lobbystart" over the test link.
 
-    python -I t_lobby_guest.py
+    python -I t_lobby_guest.py            (plain: the start with nothing open over the main menu;
+                                           fps: A's remembered view is first person;
+                                           coop: the start arrives while A shows the Co-op page)
 
 1. a start sent while A isn't in the session yet, then A joins: A doesn't start (RF5: never one from before joining);
-2. a start after joining: A loads its own latest save and gets into the game within 40 s, forced "joiner";
-3. a start while A is in play: A stays in play and says so once (RF5); A keeps its own view mode.
-No keys are sent. Prints PASS / FAIL lines and "TLG n/m".
+2. a start after joining, while A has the game's Options open (not with plain): A waits at the menu 12 s (review
+   2026-11-29), then, Options closed with a right click (the only input sent, to A's window), loads its own latest
+   save through the menu's own Continue and gets into the game within 40 s, forced "joiner";
+3. a start while A is in play: A stays in play and says so once (RF5); A keeps its own view mode, and its
+   screen is drawn (2026-11-29: the old load came in first person on a black screen).
+Prints PASS / FAIL lines and "TLG n/m".
 """
 import os, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import start_pair as sp  # noqa: E402
 import v8bots  # noqa: E402
+import botkeys  # noqa: E402
+import winshot  # noqa: E402
 
 
 def lua(c, code, t=15):
@@ -23,13 +30,17 @@ def lua(c, code, t=15):
 FAKE = ('coop8_session_fake = { state = "%s", type = "public", lobby = "109775241000000001", owner = "2", '
         'owner_name = "Bot B", peer = "2", members = 2, error = "-" } return "fake %s"')
 PLAY = 'return tostring(coop8_in_play and coop8_in_play()) .. "|" .. tostring(coop8_join_forced and coop8_join_forced())'
+OPEN_OPTIONS = ('local sc = sdk.call_native_func(sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene") '
+                'local m = sc:call("findGameObject(System.String)", "GUIMainMenu"):call("getComponent(System.Type)", sdk.typeof("app.GUIMainMenu")) '
+                'coop8_gamemenu_data.main.bypass = true local ok = pcall(m.call, m, "onOption") coop8_gamemenu_data.main.bypass = false '
+                'return "Options opened: " .. tostring(ok)')
 FSCREEN = ('local stm = sdk.get_managed_singleton("app.SceneTransitionManager") '
            'if coop8_in_play and coop8_in_play() then return "play" end '
            'if stm:call("get_isRunningTransition") and stm:get_field("MainLoopNo") == 12 then return "fscreen" end '
            'return "menu or loading"')
 
 
-def main():
+def main(plain=False, fps=False, coop=False):
     rows = []
 
     def check(name, ok, detail):
@@ -48,8 +59,28 @@ def main():
     st = lua("A", PLAY)
     check("a start from before joining is ignored", st.startswith("false"), "in play|forced = " + st)
     # the guest keeps its own first / third person: its remembered choice set to third person here
-    print(lua("A", 'local g = sdk.get_managed_singleton("app.GameRecordManager") g:call("setTPSMode", true) return "remembered: third person"'))
+    print(lua("A", 'local g = sdk.get_managed_singleton("app.GameRecordManager") g:call("setTPSMode", %s) return "remembered: %s person"'
+              % (("false", "first") if fps else ("true", "third"))))
+    # the start arrives while A has the game's Options screen open over the main menu (review 2026-11-29): A waits,
+    # and follows once Options is closed (a right click, the game's own Back there)
+    if coop:            # where a guest usually is when the host starts: on the Co-op page it joined from
+        print(lua("A", 'return "Co-op page open: " .. tostring(coop8_gamemenu_open("main", coop8_lobby_root_page()))'))
+        time.sleep(2.0)
+    elif not plain:
+        print(lua("A", OPEN_OPTIONS))
+        time.sleep(2.0)
     print(lua("B", 'coop8_send_event("lobbystart continue - " .. "' + run + '2") return "start sent"'))
+    if not plain and not coop:
+        # 12 s with Options open: the game's screen list reads as nothing for a frame every second or two (bots
+        # 2026-11-29), which must not count as Options closing
+        time.sleep(12.0)
+        st = lua("A", FSCREEN)
+        lines = [l for i, l in enumerate(open(log, encoding="utf-8", errors="replace")) if i >= start]
+        waiting = [l for l in lines if "waiting for it to close" in l]
+        closed = [l for l in lines if "closed: following" in l]
+        check("a start with Options open: A waits at the menu", st.startswith("menu") and len(waiting) == 1 and not closed,
+              f"{st}; waiting lines {len(waiting)}; 'closed' lines {len(closed)}")
+        botkeys.send("A", "rclick", ["0.5", "0.3"])
     t0 = time.time()
     st = ""
     while time.time() - t0 < 40:                 # its own save loads: the "press F" screen (a player presses F) or play
@@ -58,6 +89,13 @@ def main():
         if st.startswith("fscreen") or st.startswith("play"):
             break
     check("the host's start: A loads its own save", st.startswith("fscreen") or st.startswith("play"), f"after {time.time() - t0:.0f} s: {st}")
+    if st.startswith("fscreen"):
+        # a player who takes a while on the "press F" screen: no "Couldn't load your save" (review 2026-11-29)
+        time.sleep(25)
+        st = lua("A", FSCREEN)
+        nolo = [l for i, l in enumerate(open(log, encoding="utf-8", errors="replace")) if i >= start and "Couldn't load" in l]
+        check("25 s on the 'press F' screen: still waiting, no 'Couldn't load'", st.startswith("fscreen") and not nolo,
+              f"{st}; messages {len(nolo)}")
     lua("A", open(os.path.join(HERE, "snip", "nk_confirm.lua"), encoding="utf-8").read(), 15)     # (no keys) F
     t1 = time.time()
     while time.time() - t1 < 60:
@@ -65,9 +103,18 @@ def main():
         st = lua("A", PLAY)
         if st.startswith("true"):
             break
-    check("A is the joiner", st.endswith("joiner"), st)
+    check("A is in play, the joiner", st == "true|joiner", st)
     tps = lua("A", 'local m = sdk.find_type_definition("app.UtilApp"):get_method("isTPSGameMode") return tostring(m:call(nil))')
-    check("A plays in its own (third person) view", tps == "true", "isTPSGameMode=" + tps)
+    want = "false" if fps else "true"
+    check(f"A plays in its own ({'first' if fps else 'third'} person) view", tps == want, "isTPSGameMode=" + tps)
+    # and its screen is drawn: the old load put a third person player on a black screen (bots 2026-11-29)
+    lt = None
+    for _ in range(10):
+        lt = winshot.light("A")
+        if lt and lt[0] > 40:
+            break
+        time.sleep(1)
+    check("A's screen is drawn (not black)", bool(lt) and lt[0] > 40, f"brightest {lt and lt[0]}, lit {lt and round(lt[1] * 100, 1)}%")
     time.sleep(8)
     print(lua("B", 'coop8_send_event("lobbystart continue - " .. "' + run + '3") return "start sent in play"'))
     time.sleep(4)
@@ -80,4 +127,5 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    a = sys.argv[1:]
+    sys.exit(main(plain="plain" in a, fps="fps" in a, coop="coop" in a))

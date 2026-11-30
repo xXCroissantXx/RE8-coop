@@ -66,6 +66,26 @@ def write_png(path, w, h, bgra, scale):
     return ow, oh
 
 
+def light(c, step=8):
+    """(brightest, share of points brighter than 60) over every step-th pixel of copy c's window, 0..255 / 0..1;
+    None when it has no window. A black frame (the screen never faded in) reads (15, 0.0) (2026-11-29)."""
+    pid = sp.copy_pids().get(c)
+    hwnd = pid and sp.window_of(pid)
+    if not hwnd:
+        return None
+    w, h, data = grab(hwnd)
+    top, lit, n = 0, 0, 0
+    for y in range(0, h, step):
+        base = y * w * 4
+        for x in range(0, w, step):
+            i = base + x * 4
+            v = (data[i + 2] * 299 + data[i + 1] * 587 + data[i] * 114) // 1000
+            top = max(top, v)
+            lit += v > 60
+            n += 1
+    return top, (lit / n if n else 0.0)
+
+
 def main(argv):
     c, out = argv[1], argv[2]
     scale = float(argv[3]) if len(argv) > 3 else 0.5

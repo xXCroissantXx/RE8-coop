@@ -578,14 +578,45 @@ local function ask_page(host)
         }
     end }
 end
+-- The main menu's own "Continue: Yes" handler, called on its own: it loads the latest save in the player's remembered
+-- first / third person (GameRecordManager.isTPSMode) and opens no question box. (Bots 2026-11-29: the old
+-- StartLoadAuto + requestLoadGameJump(true) put a third person player in first person on a black screen, on the
+-- prologue's save; the menu's handler went StartLoad -> requestLoadGameJump and came in third person, drawn.)
 local function guest_continue(host)
     to_game_list()
-    local H = sdk.find_type_definition("app.SaveLoadHelper")
-    local ok = pcall(function() H:get_method("StartLoadAuto(System.Object)"):call(nil, nil) end)
-    L.guest = { phase = "loading", t = os.clock(), tps = tps_now(), host = host }
+    local tps = tps_now()
+    local ok = coop8_gamemenu_call ~= nil and coop8_gamemenu_call("main", "onContinueDecide") == true
+    L.guest = { phase = "loading", t = os.clock(), host = host }
     say("Starting with " .. host .. "... (your latest save)")
-    log("guest: loading our latest save, ok=" .. tostring(ok) .. (L.guest.tps and " (third person)" or " (first person)"))
+    log("guest: loading our latest save, ok=" .. tostring(ok) .. (tps and " (third person)" or " (first person)"))
 end
+-- A screen of the game's over the main menu (options, the difficulty choice, the load screen, a question): the guest's
+-- start waits for it to close (review 2026-11-29: the jump under an open one tore it down, never measured). The name
+-- of the one drawing, false when none, nil when the screens can't be read this time (bots 2026-11-29: the game's
+-- findComponents gave nil for a frame every second or two; read as "none", a start went ahead under Options).
+-- (bot B, 2026-11-29: Options, the difficulty choice and the first / third person one after it, the load screen, the
+-- game's question box, a loading screen; the main menu stays drawn under each)
+local OVER_MENU = { GUIOption = true, GUIDifficulty = true, GUIPlayerCameraType = true, GUISaveLoad = true,
+    GUIDialog = true, GUISceneLoading = true }
+local function screen_over_menu()
+    local sc = safe(sdk.call_native_func, sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene")
+    local arr = sc and safe(sc.call, sc, "findComponents(System.Type)", sdk.typeof("via.gui.GUI"))
+    local els = arr and safe(function() return arr:get_elements() end)
+    if not els then return nil end
+    for _, g in ipairs(els) do
+        local go = safe(g.call, g, "get_GameObject")
+        local name = go and safe(go.call, go, "get_Name")
+        if name and OVER_MENU[name] and safe(go.call, go, "get_DrawSelf") == true and safe(g.call, g, "get_Enabled") == true then
+            return name
+        end
+    end
+    local mm = main_menu()
+    if mm and safe(mm.get_field, mm, "<isOpenedLoadMenu>k__BackingField") == true then return "the load screen" end
+    return false
+end
+local start_as_guest
+local DEFER_MAX = 60                   -- s a start waits for the screen over the main menu to close
+local UNREAD_MAX = 10                  -- reads in a row (2 s) the screens can't be read: then taken as none, as before
 local function on_lobbystart(kind, stamp, n)
     if L.handled[stamp] then return end
     L.handled[stamp] = true
@@ -600,7 +631,47 @@ local function on_lobbystart(kind, stamp, n)
     if not (mgo and safe(mgo.call, mgo, "get_DrawSelf") == true) or L.guest then
         log("lobbystart " .. stamp .. ": not at the main menu (loading?), ignored") return
     end
+    local over = screen_over_menu()
+    if over ~= false then
+        L.deferred = { kind = kind, host = host, t = os.clock(), unread = 0 }
+        if over then
+            log("lobbystart " .. kind .. " " .. stamp .. " from " .. host .. ": " .. over .. " open: waiting for it to close")
+            say(host .. " started: close this screen to follow")
+        else
+            log("lobbystart " .. kind .. " " .. stamp .. " from " .. host .. ": the screens can't be read now: again in a moment")
+        end
+        return
+    end
     log("lobbystart " .. kind .. " " .. stamp .. " from " .. host)
+    start_as_guest(kind, host)
+end
+-- the start waiting for a screen over the main menu: done when it closes, dropped after DEFER_MAX s, on leaving the
+-- session or once playing
+local function deferred_step()
+    local D = L.deferred
+    if not D then return end
+    if coop8_session().state ~= "joined" or in_play() then L.deferred = nil return end
+    -- the clock read here, not the frame's: the start is put here later in that same frame (bots 2026-11-29: the
+    -- frame's time was before it, so it was dropped at once)
+    local now = os.clock()
+    if now - D.t > DEFER_MAX or now < D.t then
+        L.deferred = nil
+        say("Didn't follow " .. D.host .. "'s start: pick Continue to join them")
+        return
+    end
+    local mm = main_menu()
+    local mgo = mm and safe(mm.call, mm, "get_GameObject")
+    if not (mgo and safe(mgo.call, mgo, "get_DrawSelf") == true) or L.guest then return end
+    local over = screen_over_menu()
+    if over == nil then
+        D.unread = (D.unread or 0) + 1
+        if D.unread < UNREAD_MAX then return end
+    elseif over then D.unread = 0 return end
+    L.deferred = nil
+    log("the screen over the main menu closed: following " .. D.host .. "'s start")
+    start_as_guest(D.kind, D.host)
+end
+start_as_guest = function(kind, host)
     if kind == "new" then
         if has_save() then
             L.asking = true
@@ -652,23 +723,30 @@ local function read_menu_events()
     end
     L.rx_n = math.max(L.rx_n or 0, newest)
 end
--- the guest's load, a second after StartLoadAuto: into the game in its own first / third person
+-- the guest's load (the game's own from there): done once in play. Still on the main menu with nothing loading 20 s
+-- after, it didn't start (the game showed its own message, or the save couldn't be read). The loading screen and the
+-- game's "press F" screen after it are a transition: waiting there is fine (a player may take a while).
+local GUEST_STUCK, GUEST_FORGET = 20, 600
 local function guest_step(now)
     local G = L.guest
     if not G or G.phase ~= "loading" then return end
-    local H = sdk.find_type_definition("app.SaveLoadHelper")
-    local busy = safe(function() return H:get_method("IsNowLoad"):call(nil) end)
-    if busy or now - G.t < 1.0 then
-        if now - G.t > 30 then L.guest = nil say("Couldn't load your save") end
+    if in_play() then
+        log("guest: into the game")
+        L.guest = nil
         return
     end
+    if now < G.t then G.t = now end
+    local mm = main_menu()
+    local mgo = mm and safe(mm.call, mm, "get_GameObject")
     local stm = sdk.get_managed_singleton("app.SceneTransitionManager")
-    local grm = sdk.get_managed_singleton("app.GameRecordManager")
-    pcall(stm.call, stm, "set_isBootTPSModeFlg", G.tps)
-    if grm then pcall(grm.call, grm, "setTPSMode", G.tps) end
-    local ok = pcall(stm.call, stm, "requestLoadGameJump", G.tps)
-    log("guest: into the game, ok=" .. tostring(ok))
-    L.guest = nil
+    local at_menu = mgo ~= nil and safe(mgo.call, mgo, "get_DrawSelf") == true
+    local moving = stm ~= nil and safe(stm.call, stm, "get_isRunningTransition") == true
+    if at_menu and not moving and now - G.t > GUEST_STUCK then
+        L.guest = nil
+        say("Couldn't load your save: pick Continue to join " .. G.host)
+    elseif now - G.t > GUEST_FORGET then
+        L.guest = nil
+    end
 end
 
 -- Frame ---------------------------------------------------------------------------------------------------------
@@ -681,7 +759,11 @@ re.on_frame(function()
         pump_commands(now)
         guest_step(now)
         pcall(quick_step)
-        if (now - rx_t >= 0.2 or now < rx_t) and not in_play() then rx_t = now read_menu_events() end
+        if (now - rx_t >= 0.2 or now < rx_t) and not in_play() then
+            rx_t = now
+            read_menu_events()
+            if L.deferred then pcall(deferred_step) end
+        elseif L.deferred and in_play() then L.deferred = nil end
         if now - tick_t < 0.5 and now >= tick_t then return end
         tick_t = now
         if coop8_gamemenu_register then coop8_gamemenu_register("main", coop8_lobby_root_page) end

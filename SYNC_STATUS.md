@@ -222,6 +222,14 @@ Facts for the in-game "Co-op" line (docs/superpowers/plans/2026-11-29-coop-in-ga
 * **Starting together** over the bots' test link: the host's real start sends one "lobbystart" (nothing on the
   press or after backing out); the guest loads its own latest save in its own view mode, a start from before it
   joined is ignored, and one that arrives in play leaves the game alone (t_lobby_host 4/4, t_lobby_guest.py 5/5).
+  Overnight 2026-11-29: the guest's load is now the main menu's own "Continue: Yes" handler (onContinueDecide, called
+  on its own: no question box). The old StartLoadAuto + requestLoadGameJump(true) put a third person player in first
+  person on a black screen (the prologue's save; bot B showed the same with the plain loader, and the menu's own
+  Continue came in third person, drawn). A start that arrives while one of the game's screens is open over the main
+  menu (Options, the difficulty choice, the first / third person choice, the load screen, a question box, a loading
+  screen) waits until it closes, at most 60 s; at the main menu the game's component list reads empty for a frame
+  every second or two, which counts as "can't tell" (in play: none in 1200 frames). t_lobby_guest.py 7/7 with Options
+  open, 6/6 first person, 5/5 plain, each with a drawn-screen check.
 * **v0.4.1 menu** (the owner's report: Co-op after backing out opened the difficulty screen): Co-op under Continue,
   every row with its own click zone, the list never left scrolled. A click (and a right click, which goes back) keeps
   the cursor on the row under the still pointer; a key or the pad goes to the page's first line, back to the line a
@@ -232,5 +240,15 @@ Facts for the in-game "Co-op" line (docs/superpowers/plans/2026-11-29-coop-in-ga
   t_gamemenu_input.py 5/5, t_gamemenu_stress 300 cycles (one zone for the Co-op row, unscrolled, no exception),
   t_cursor_keep, t_quick_join, t_session_menu 1-3, t_f9_session, t_review_lobby 1-3. Not tested: a list without a
   save (Co-op first, pages longer than the list: bot B has a save), Quick join between two PCs.
+* **Measured for later (2026-11-29, bot B):** the game's GUI "cancel" is `app.GUIManager.isInputRequested` key
+  1883353458 (a right click on the Options screen answered it and closed Options); Esc answered key 343557386 there
+  and didn't close it; Backspace answered nothing. The mod still reads Esc / Backspace / the pad's B itself: a pad
+  with confirm and cancel swapped (if the game offers that) is not handled, no pad to try it with.
+* **Left as they are, with the reason (playtest review minors, 2026-11-29):** M2 a puppet enemy's extra layers (a
+  lycan's roar, face) are played while the runner sends them but never faded out when it stops (coop8_enemies.lua
+  play_extra_layers): fading needs BlendRate values the game also sets, and checking it needs a lycan in view (the
+  bots' saves have none). M12 the lock-in pull fires on any door our own game locks, but only with the friend within
+  8 m of it and us 12 m from both, once per 20 s: narrowing it further could bring the barn-house lock-out back.
+  M11 ApplySessionLink has no unit test (it calls Steam directly; the two-account playtest covers it).
 * **Not tested yet:** a second Steam account joining a session (Friends only, Public), an invite arriving through
   Steam, the link between two different PCs in a session. The pause menu has no Co-op line yet: F9 has a Session line.

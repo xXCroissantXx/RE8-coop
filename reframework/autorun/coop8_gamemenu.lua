@@ -90,21 +90,40 @@ end
 -- setSelectedIndex alone scrolls it: the entries drawn rotated under the labels this script writes by row (owner
 -- 2026-11-29: "Options, Options, Bonuses, Co-op, New Game...", a click on "Co-op" took Online Store's entry and a page's
 -- line its neighbour's). The cursor's row first, then the selection, leaves ScrollIndex 0 (bot B).
+-- The list's rows on screen (its row controls: 8 in the main menu, bot B); a list longer than that has to scroll, and
+-- the game's own scrolling is then left alone (a game list of more lines than the owner's 6, an edition with more
+-- content say: not seen yet, review 2026-11-29).
+local function rows_count(sl)
+    local ok, n = pcall(function() return #sl:call("get_Items"):get_elements() end)
+    return ok and n or 0
+end
+local function all_in_view(sl)
+    local n, rows = safe(sl.call, sl, "get_ItemCount") or 0, rows_count(sl)
+    return rows > 0 and n <= rows
+end
 local function put_cursor(sl, i)
+    if not all_in_view(sl) then pcall(sl.call, sl, "setSelectedIndex(System.Int32, System.Boolean)", i, false) return end
     pcall(sl.call, sl, "setCursorIndex(System.Int32, System.Boolean)", i, false)
     pcall(sl.call, sl, "setSelectedIndex(System.Int32, System.Boolean)", i, false)
 end
--- every row in view (7 at most): a list scrolled any other way (a key's wrap...) is put back, its selection kept;
--- true when it was
+-- every row in view: a list scrolled any other way (a key's wrap...) is put back, its selection kept; true when it was
 local function unscroll(m)
     local sl = safe(m.call, m, "get_scrollList")
     local s = sl and safe(sl.call, sl, "get_ScrollIndex")
-    if s == nil or s == 0 then return false end
+    if s == nil or s == 0 or not all_in_view(sl) then return false end
     local sel = safe(sl.call, sl, "get_SelectedIndex")
     if not sel then return false end
     put_cursor(sl, sel)
     log("the list was scrolled by " .. tostring(s) .. ": put back")
     return true
+end
+-- the row on screen showing list entry i (the list scrolled: entry i sits ScrollIndex rows higher), nil when out of view
+local function row_of_entry(sl, i)
+    local n = safe(sl.call, sl, "get_ItemCount") or 0
+    local s = safe(sl.call, sl, "get_ScrollIndex") or 0
+    if n <= 0 then return nil end
+    local r = (i - s) % n
+    return r < rows_count(sl) and r or nil
 end
 local function eval(v, ...) if type(v) == "function" then return v(...) end return v end
 local function line_text(line)
@@ -231,8 +250,9 @@ local COOP_KEY = 3221225985             -- (no menu type)
 -- After: the line reads "Co-op".
 local function label_line(m)
     if #S.pages > 0 or not S.coop_index then return end
-    local _, items = rows_of(m)
-    local item = items[S.coop_index + 1]
+    local sl, items = rows_of(m)
+    local r = sl and row_of_entry(sl, S.coop_index)                -- (the row showing our entry: see row_of_entry)
+    local item = r and items[r + 1]
     local t = item and row_text(item)
     if t and safe(t.call, t, "get_Message") ~= LINE then t:call("set_Message", LINE) end
     if item and safe(item.call, item, "get_Visible") ~= true then pcall(item.call, item, "set_Visible", true) end
@@ -322,6 +342,9 @@ local function game_list(m, place)
     local n = sl and safe(sl.call, sl, "get_ItemCount") or 0
     if place and S.coop_index and n > 0 then
         local at = cursor_for(n, S.coop_index)
+        -- clicked below the game's own lines (a page longer than its list: no save, review 2026-11-29): no line under
+        -- the pointer there, so the Co-op line, not the game's last one
+        if S.act and S.act.mouse and S.act.row and S.act.row >= n then at = S.coop_index end
         put_cursor(sl, at)
         -- the help line: the game writes a line's own a frame after its cursor moves, not when it lands where the
         -- page's was; no page's words left there (the Co-op line's own is written by label_line)

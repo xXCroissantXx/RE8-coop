@@ -27,8 +27,17 @@ KEYS = {"up": (0x48, True), "down": (0x50, True), "enter": (0x1C, False), "esc":
         "back": (0x0E, False), "f": (0x21, False), "left": (0x4B, True), "right": (0x4D, True)}
 
 
+def usable(hwnd):
+    """The window is restored, in front, and has a real client area: a minimized one (2026-11-29: client 0x0 at
+    -32000) would turn a point of it into the screen's corner, outside the copy."""
+    r = wt.RECT(); user32.GetClientRect(hwnd, ctypes.byref(r))
+    return (not user32.IsIconic(hwnd)) and r.right >= 200 and r.bottom >= 150 and user32.GetForegroundWindow() == hwnd
+
+
 def pointer(hwnd, action, fx, fy):
     """Move the pointer to (fx, fy) of the client area with real moves, then click / right click / only hover."""
+    if not usable(hwnd):
+        raise RuntimeError("the copy's window is minimized or not in front: nothing sent")
     r = wt.RECT(); user32.GetClientRect(hwnd, ctypes.byref(r))
     p = wt.POINT(int(r.right * fx), int(r.bottom * fy))
     user32.ClientToScreen(hwnd, ctypes.byref(p))
@@ -60,12 +69,12 @@ def send(c, action, args, deadline=None):
         try:
             if not sp.bring_to_front(hwnd):
                 time.sleep(5); continue
-            if user32.GetForegroundWindow() != hwnd:
-                continue
+            if not usable(hwnd):                                    # restored, in front, a real client area
+                time.sleep(2); continue
             if action == "seq":
                 for step in args:
-                    if user32.GetForegroundWindow() != hwnd:          # the owner took the front: stop there
-                        print(f"copy {c}: stopped before {step} (another window in front)"); return False
+                    if not usable(hwnd):                              # the owner took the front, or it was minimized
+                        print(f"copy {c}: stopped before {step} (another window in front, or minimized)"); return False
                     k, *a = step.split(":")
                     if k in ("click", "rclick", "hover"):
                         pointer(hwnd, k, float(a[0]), float(a[1]))

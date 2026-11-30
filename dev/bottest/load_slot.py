@@ -1,6 +1,7 @@
 """load_slot.py (dev only): send a RUNNING bot copy back to the main menu and load a save slot, with no keys.
 
     python -I load_slot.py B 1        (slot 1; "latest" for the latest save)
+    python -I load_slot.py B latest tps    (third person; "fps" first person; none: LOAD_TPS nil)
 """
 import os, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -8,7 +9,7 @@ sys.path.insert(0, HERE)
 import start_pair as sp  # noqa: E402
 
 
-def main(c, slot):
+def main(c, slot, view=None):
     sp.v8bots.lua(c, "local stm = sdk.get_managed_singleton('app.SceneTransitionManager') return tostring(pcall(stm.call, stm, 'requestMainMenuJump', false))")
     if not sp.wait_gui(c, "GUITitle", 120) and not sp.wait_gui(c, "GUIMainMenu", 5):
         sp.log(f"{c}: no title / menu"); return 1
@@ -17,7 +18,8 @@ def main(c, slot):
         if sp.wait_gui(c, "GUIMainMenu", 15):
             break
     slot_lua = "nil" if slot == "latest" else str(int(slot))
-    sp.v8bots.lua(c, f"LOAD_TPS = nil LOAD_SLOT = {slot_lua} return 1")
+    tps_lua = {"tps": "true", "fps": "false"}.get(view, "nil")
+    sp.v8bots.lua(c, f"LOAD_TPS = {tps_lua} LOAD_SLOT = {slot_lua} return 1")
     sp.v8bots.lua(c, open(os.path.join(HERE, "snip", "load_nokeys.lua"), encoding="utf-8").read(), 20)
     path = os.path.join(sp.v8bots.COPIES[c], "reframework", "data", "coop8_load.txt")
     end = time.time() + 240
@@ -36,4 +38,4 @@ def main(c, slot):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else "latest"))
+    sys.exit(main(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else "latest", sys.argv[3] if len(sys.argv) > 3 else None))
