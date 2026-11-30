@@ -46,6 +46,9 @@ TESTS = [
     # characters (2026-11-30): each player picks who the other sees them as; the friend's pick dresses their body here
     ("t_look_list", None, 0, None), ("t_look_menu", None, 0, None), ("t_look_send", "TLS", 6, None),
     ("t_look_recv", "TLR", 30, None), ("t_look_rebuild", "TLB", 32, None),
+    # discarded items go to the friend (2026-11-30): on their ground when their area can drop it, else in their bag
+    ("t_drop_rules", None, 0, None), ("t_drop_recv", "TDR", 32, None), ("t_drop_send", "TDS", 6, None),
+    ("t_drop_back", "TDB", 10, None), ("t_drop_cancel", "TDC", 10, None),
 ]
 
 

@@ -12,9 +12,13 @@
 --     (InventoryManager histories);
 --   * supplies (ResourceItem folders): with "Supplies: One shared world" (F9, the default) the friend's pickup takes
 --     it out of my world; with "Each your own" both of us can pick it up.
---   * enemy drops and crate contents are left alone (they aren't in ItemSet folders): each game makes its own.
--- Event (coop8_ghost.lua's reliable channel):
+--   * enemy drops and crate contents are left alone: each game makes its own (enemy drops come out of the
+--     ItemSpawnInfo_EmDrop_NN slots, which are in ItemSet folders: they are left out by name);
+--   * what you discard in your inventory goes to the friend: on their ground at your spot when their game can put it
+--     there, else in their bag (see "Discarded items go to the friend" at the end).
+-- Events (coop8_ghost.lua's reliable channel):
 --   ipick <placement id> <item id> <count>
+--   ikey ... (key items in the inventory), idrop / idropok (discarded items): see their parts below
 -- SAFETY RULE as everywhere: the placements are read from the scene again on every look; nothing cached is touched.
 
 local GEN = (coop8_items_gen or 0) + 1
@@ -26,8 +30,10 @@ local function log(msg) if ref_log then pcall(ref_log.info, "[coop8_items] " .. 
 local POLL_EVERY = 0.5
 local PENDING_FOR = 1800     -- s a friend's pickup waits for its placement to come out here
 
+local OLD = coop8_items                  -- a reload keeps the inventory changes still waiting (items on their way back)
 coop8_items = { done = {}, seen = {}, pending = {}, sent = 0, applied = 0, given = 0 }
 local I = coop8_items
+I.inv_queue = OLD and OLD.inv_queue or nil
 if coop8_share_supplies == nil then coop8_share_supplies = true end
 
 local function find_all(tn)
@@ -44,7 +50,9 @@ local function id_of(info)
     if not (name and fname) then return nil end
     return (fname .. "/" .. name):gsub("%s", "_")
 end
-local function placed(id) return id and id:find("_ItemSet_") ~= nil end
+-- (enemy drops come out of slots in the same folders, ItemSpawnInfo_EmDrop_00..09, each drop in whichever slot was free:
+-- the same slot name holds different drops in the two games, so they stay each game's own; bot A 2026-11-30)
+local function placed(id) return id and id:find("_ItemSet_") ~= nil and not id:find("_EmDrop_") end
 local function is_supply(id) return id:find("_ItemSet_ResourceItem") ~= nil end
 
 -- all placements now: id -> component
@@ -264,6 +272,10 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
 end
 
 local function apply_inv(q)
+    if q.kind == "gift" or q.kind == "back" then         -- discarded items (see "Discarded items" below)
+        if I.apply_gift then I.apply_gift(q) end
+        return
+    end
     if q.kind == "ever" then
         if inventory_has(q.item) then return end
         K.expect[q.item] = "+"
@@ -295,6 +307,399 @@ re.on_pre_application_entry("UpdateBehavior", function()
     local q = table.remove(I.inv_queue, 1)
     local ok, err = pcall(apply_inv, q)
     if not ok then log("inventory change error: " .. tostring(err)) end
+end)
+
+-- Discarded items go to the friend (2026-11-30, owner: "make the items drop for other players when you hit discard in
+-- your inventory like in re7", then "on their ground, else in their bag"). Village lets only ammo be thrown away: the
+-- item data's BasicSpec.CanDiscard is true for the Bullet items, false for herbs, materials, weapons, key items and
+-- treasures (bot A). The inventory's Discard asks "Discard item?"; at its Yes the entry is marked for removal and
+-- hidden, and it goes when the inventory closes (bot B, real keys). The mod only looks: see "Ours" below. Then:
+--   idrop <token> <item id> <count> <x> <y> <z> <chapter>   ours: thrown away here, at our feet
+--   idropok <token> got                                     theirs, at once: it's theirs to place now
+--   idropok <token> ground|bag|back                         theirs, later: on their ground, in their bag, or sent back
+-- The friend's game puts it on its ground at our spot with the game's enemy-drop call (ItemSpawnInfoHolder.
+-- RequestEnemyDrop, the one a lycan's lei comes out of) when it can: same chapter, the spot within DROP_RANGE m of its
+-- player, one area's drop pool loaded and holding an unused one (pools are per area: the village start's holds lei,
+-- herbs and materials, no ammo), at most DROP_MAX of ours lying there (the game has 10 drop slots, which its enemies
+-- need too). A drop that doesn't come out in OUT_CHECK s is cancelled on its slot (IsRequestEnemyDropCancel,
+-- cancelRequestOption, ResetRequestEnemyDropCancel: the slot was free again, bot A; left alone, a drop of an item the
+-- pool lacks waited for good) and goes to the bag. The bag: createAndAddItem (as key items are put in) if
+-- Inventory.canAddItem says it fits. A full bag or a non-supply goes back to us. A drop the friend never acknowledged
+-- comes back after DROP_WAIT s of the friend being there (an older version, a link gone; the time in a loading screen
+-- doesn't count); an acknowledged one never comes back by itself (review 2026-11-30: a timed give-back while the
+-- friend sat in a long scene gave the item to both). While the friend isn't linked a discard is the game's own.
+local DROP_RANGE, DROP_MAX, DROP_WAIT, OUT_CHECK = 30.0, 3, 90, 3.0
+local GOT_KEEP, INBOX_GIVEUP = 7200, 3600
+local D = coop8_items_drops or {}
+coop8_items_drops = D
+D.q, D.out, D.seen, D.inbox, D.ours = D.q or {}, D.out or {}, D.seen or {}, D.inbox or {}, D.ours or {}
+-- app.ItemCategory values that stay each player's own: Weapon 1, Map 3, CustomParts 5, KeyItem 6, Caseset 7, Money 8,
+-- SubWeapon 9, Recipe 10, Hint 11 (read from the game 2026-11-30)
+local NOT_SHARED = { [1] = true, [3] = true, [5] = true, [6] = true, [7] = true, [8] = true, [9] = true, [10] = true, [11] = true }
+local function spec_of(id)
+    local s = sdk.get_managed_singleton("app.ItemSpecification")
+    local spec = s and safe(s.call, s, "findItemSpec", id)
+    if spec and safe(spec.call, spec, "get_itemID") == id then return spec end
+    return nil
+end
+function coop8_items_shareable(id)
+    local spec = spec_of(id)
+    if not spec or safe(spec.call, spec, "get_isDummy") == true then return false end
+    local c = safe(spec.call, spec, "categoryOf")
+    local v = c and safe(c.get_field, c, "V")
+    return v ~= nil and not NOT_SHARED[v]
+end
+local msg_get = nil
+function coop8_items_item_name(id)
+    local spec = spec_of(id)
+    local b = spec and safe(spec.call, spec, "get_basic")
+    local g = b and safe(b.call, b, "get_nameMessageID")
+    if not msg_get then
+        local td = sdk.find_type_definition("via.gui.message")
+        msg_get = td and td:get_method("get(System.Guid)")
+    end
+    local s = g and msg_get and safe(msg_get.call, msg_get, nil, g)
+    if type(s) ~= "string" or s == "" then return "item " .. tostring(id) end
+    return s
+end
+local function obj_name(c) return safe(function() return c:call("get_GameObject"):call("get_Name") end) or "" end
+-- unused ones of this item in the area's enemy-drop pools (ItemPool_EnemyDrop, ItemPool_EnemyDropTreasure...)
+function coop8_items_pool_free(id)
+    local n = 0
+    for _, pool in ipairs(find_all("app.SpawnInstancePool") or {}) do
+        if obj_name(pool):find("^ItemPool_EnemyDrop") then
+            local l = safe(pool.call, pool, "getUnUsedInstances", id, nil)
+            n = n + ((l and safe(l.call, l, "get_Count")) or 0)
+        end
+    end
+    return n
+end
+-- one drop holder and one area's drop pool loaded (with two, the free one may not be the one the holder draws from)
+local function one_area()
+    local holders, pools = find_all("app.ItemSpawnInfoHolder") or {}, 0
+    for _, pool in ipairs(find_all("app.SpawnInstancePool") or {}) do if obj_name(pool) == "ItemPool_EnemyDrop" then pools = pools + 1 end end
+    return #holders == 1 and pools <= 1
+end
+-- our total of an item; (true, false): herbs and materials are in the inventory's second part, which (false, false)
+-- leaves out (it said 0 herbs with 4 in the bag, bot B)
+local function total_of(id)
+    local im = sdk.get_managed_singleton("app.InventoryManager")
+    local inv = im and safe(im.call, im, "get_activeInventory")
+    return inv and safe(inv.call, inv, "getTotalStackSize", id, true, false) or nil
+end
+local function player_pose()
+    local pm = sdk.get_managed_singleton("app.PropsManager")
+    local p = pm and safe(pm.get_field, pm, "<Player>k__BackingField")
+    local tr = p and safe(p.call, p, "get_Transform")
+    return tr and safe(tr.call, tr, "get_Position"), tr and safe(tr.call, tr, "get_Rotation")
+end
+-- the chapter we stand in: the story's reading (coop8_story.lua; SceneTransitionManager.get_CurrentChapter isn't kept
+-- up by in-game chapter changes), that one when the story has none
+local function chapter()
+    local c = coop8_current_chapter and safe(coop8_current_chapter)
+    if c then return tostring(c) end
+    local stm = sdk.get_managed_singleton("app.SceneTransitionManager")
+    return tostring(stm and safe(stm.call, stm, "get_CurrentChapter") or "-")
+end
+coop8_items_chapter = chapter              -- (bot tests)
+local function say(text)
+    log(text)
+    if coop8_join_say then pcall(coop8_join_say, text) end
+end
+local function reply(tok, where) if coop8_send_event then coop8_send_event("idropok " .. tok .. " " .. where) end end
+local function count(t) local n = 0 for _ in pairs(t) do n = n + 1 end return n end
+-- pickups within r m of `at`: { [object address] = { id, n } }
+local function pickups_near(at, r)
+    local out = {}
+    for _, c in ipairs(find_all("app.InteractItemGet") or {}) do
+        local go = safe(c.call, c, "get_GameObject")
+        local p = go and safe(function() return go:call("get_Transform"):call("get_Position") end)
+        if p and (p.x - at.x) ^ 2 + (p.z - at.z) ^ 2 < r * r and math.abs(p.y - at.y) < 2 then
+            local core = safe(c.get_field, c, "ItemCore")
+            local w = core and (safe(core.get_field, core, "<work>k__BackingField") or safe(core.call, core, "get_work"))
+            out[safe(go.get_address, go) or tostring(go)] = { id = w and safe(w.get_field, w, "ItemID"), n = w and safe(w.get_field, w, "StackSize") }
+        end
+    end
+    return out
+end
+
+-- Ours: the discards of one inventory visit. Hooks don't see them: in the real flow (bot B, keys) neither
+-- onContextDiscard nor onDiscardDecideDialog ran, nor Inventory.removeItem / removeList when the entry went. What the
+-- game does show: at the question's Yes the entry is marked isReserveOnRemove (and IsHidden; our total drops), and when
+-- the inventory closes it is gone. So, while the inventory shows (GUIManager.isShowingGUIInventory, read 5 times a
+-- second): our totals of the discardable items when it opened, and each entry of one marked for removal; once it has
+-- closed, an item's discard is what was marked, at most what really left the bag (stacking or moving marks nothing
+-- away: the total stays).
+local DISCARD_LOOK = 0.2
+local can_discard = {}
+local function discardable(id)
+    if can_discard[id] == nil then
+        local spec = spec_of(id)
+        local b = spec and safe(spec.call, spec, "get_basic")
+        can_discard[id] = b ~= nil and safe(b.call, b, "get_canDiscard") == true
+    end
+    return can_discard[id]
+end
+local function inventory_showing()
+    if coop8_items_test_inv_open ~= nil then return coop8_items_test_inv_open end
+    local gm = sdk.get_managed_singleton("app.GUIManager")
+    return gm ~= nil and safe(gm.call, gm, "isShowingGUIInventory") == true
+end
+local function bag_entries()
+    local im = sdk.get_managed_singleton("app.InventoryManager")
+    local inv = im and safe(im.call, im, "get_activeInventory")
+    local items = inv and safe(inv.call, inv, "get_items")
+    local out = {}
+    for i = 0, (items and safe(items.call, items, "get_Count") or 0) - 1 do
+        local core = safe(items.call, items, "get_Item", i)
+        local w = core and (safe(core.get_field, core, "<work>k__BackingField") or safe(core.call, core, "get_work"))
+        if w then out[#out + 1] = w end
+    end
+    return out
+end
+D.visit = D.visit or { open = false, look_t = 0 }
+local function discard_steps(now)
+    local V = D.visit
+    if now - V.look_t < DISCARD_LOOK then return end
+    V.look_t = now
+    local showing = inventory_showing()
+    if showing then
+        if not V.open then
+            V.open, V.start, V.marked, V.seen = true, {}, {}, {}
+            for _, w in ipairs(bag_entries()) do
+                local id = safe(w.get_field, w, "ItemID")
+                if id and discardable(id) and V.start[id] == nil then V.start[id] = total_of(id) or 0 end
+            end
+        end
+        for _, w in ipairs(bag_entries()) do
+            local id = safe(w.get_field, w, "ItemID")
+            if id and discardable(id) and safe(w.get_field, w, "<isReserveOnRemove>k__BackingField") == true then
+                local key = safe(w.get_address, w) or tostring(w)
+                if not V.seen[key] then
+                    V.seen[key] = true
+                    V.marked[id] = (V.marked[id] or 0) + (safe(w.get_field, w, "StackSize") or 0)
+                end
+            end
+        end
+        V.closed_t = nil
+    elseif V.open then
+        V.closed_t = V.closed_t or now
+        if now - V.closed_t < 0.4 then return end           -- (the marked entries go as it closes)
+        for id, n in pairs(V.marked) do
+            local gone = (V.start[id] or 0) - (total_of(id) or 0)
+            n = math.min(n, gone)
+            if n > 0 then D.q[#D.q + 1] = { id = id, n = n, t = now } end
+        end
+        V.open, V.start, V.marked, V.seen, V.closed_t = false, nil, nil, nil, nil
+    end
+end
+local function send_drop(d, now)
+    local p = player_pose()
+    if not p then return end
+    local tok = string.format("%x%04x", os.time() % 0x10000000, math.random(0, 0xFFFF))
+    local line = string.format("idrop %s %d %d %.2f %.2f %.2f %s", tok, d.id, d.n, p.x, p.y, p.z, chapter())
+    if coop8_join_allows and not coop8_join_allows(line) then return end
+    D.out[tok] = { id = d.id, n = d.n, t = now, last = now, waited = 0, got = false }
+    coop8_send_event(line)
+    say(string.format("%s x%d: dropped for your friend", coop8_items_item_name(d.id), d.n))
+end
+local function send_steps(now)
+    discard_steps(now)
+    for i = #D.q, 1, -1 do
+        local d = D.q[i]
+        table.remove(D.q, i)
+        local linked = coop8_friend_pos and coop8_friend_pos(now) ~= nil
+        if linked and coop8_send_event and coop8_items_shareable(d.id) then send_drop(d, now) end
+    end
+    local present = coop8_friend_pos and coop8_friend_pos(now) ~= nil
+    local wait = coop8_items_test_drop_wait or DROP_WAIT
+    for tok, o in pairs(D.out) do
+        if present then o.waited = (o.waited or 0) + math.max(0, now - (o.last or now)) end
+        o.last = now
+        if not o.got and (o.waited or 0) > wait then
+            D.out[tok] = nil
+            I.inv_queue[#I.inv_queue + 1] = { kind = "back", item = o.id, count = o.n, why = "your friend's game didn't take it" }
+        elseif o.got and now - o.t > GOT_KEEP then
+            D.out[tok] = nil                  -- theirs: it was acknowledged, and nothing more came
+        end
+    end
+end
+
+-- Theirs: on our ground when we can, else in our bag (see the top of this part).
+local RequestEnemyDrop = nil
+local function put_on_ground(e, rot)
+    local holder = (find_all("app.ItemSpawnInfoHolder") or {})[1]
+    if not holder then return false end
+    if not RequestEnemyDrop then
+        for _, m in ipairs(holder:get_type_definition():get_methods()) do
+            if m:get_name() == "RequestEnemyDrop" and m:get_num_params() == 9 then RequestEnemyDrop = m end
+        end
+    end
+    if not RequestEnemyDrop then return false end
+    local at = Vector3f.new(e.x, e.y + 0.05, e.z)
+    rot = rot or Quaternion.new(1, 0, 0, 0)
+    local ok, h = pcall(RequestEnemyDrop.call, RequestEnemyDrop, holder, e.id, e.n, at, rot, at, rot, false, 0.0, false)
+    return ok and h ~= nil
+end
+-- the drop slot (ItemSpawnInfo_EmDrop_NN) still waiting with our item at our spot: its request taken back
+local function cancel_drop(o)
+    local n = 0
+    for _, s in ipairs(find_all("app.Spawn.ItemSpawnInfo") or {}) do
+        local go = safe(s.call, s, "get_GameObject")
+        local p = go and safe(function() return go:call("get_Transform"):call("get_Position") end)
+        if obj_name(s):find("_EmDrop_") and safe(s.get_field, s, "RequestDropItemID") == o.id and safe(s.call, s, "get_isReserveSpawn") == true
+            and p and (p.x - o.at.x) ^ 2 + (p.z - o.at.z) ^ 2 < 1.0 then
+            pcall(s.set_field, s, "IsRequestEnemyDropCancel", true)
+            pcall(s.call, s, "cancelRequestOption")
+            pcall(s.call, s, "ResetRequestEnemyDropCancel")
+            n = n + 1
+        end
+    end
+    return n
+end
+local function take_drop(tok, e, now)
+    local name = coop8_items_item_name(e.id)
+    if e.n < 1 or e.n > 9999 or not coop8_items_shareable(e.id) then
+        log(string.format("friend's drop %s: %s x%d isn't a supply: sent back", tok, name, e.n))
+        reply(tok, "back")
+        return
+    end
+    local p, rot = player_pose()
+    local near = p ~= nil and (p.x - e.x) ^ 2 + (p.y - e.y) ^ 2 + (p.z - e.z) ^ 2 <= DROP_RANGE * DROP_RANGE
+    local can = coop8_items_test_force_ground or (one_area() and coop8_items_pool_free(e.id) > 0)
+    if near and e.ch == chapter() and count(D.ours) < DROP_MAX and can then
+        local at = { x = e.x, y = e.y, z = e.z }
+        local before = pickups_near(at, 0.8)
+        if put_on_ground(e, rot) then
+            D.ours[tok] = { id = e.id, n = e.n, at = at, t = now, before = before, out = nil }
+            log(string.format("friend's drop %s: %s x%d asked for on our ground at %.1f %.1f %.1f", tok, name, e.n, e.x, e.y, e.z))
+            return
+        end
+    end
+    I.inv_queue[#I.inv_queue + 1] = { kind = "gift", item = e.id, count = e.n, token = tok, why = "the friend's discard" }
+end
+-- our drop out on the ground: a pickup at the spot that wasn't there before, with the item and count
+local function came_out(o)
+    for addr, it in pairs(pickups_near(o.at, 0.8)) do
+        if not o.before[addr] and it.id == o.id and (it.n == nil or it.n == o.n) then return addr end
+    end
+    return nil
+end
+local function ground_steps(now)
+    for tok, o in pairs(D.ours) do
+        if not o.out then
+            local addr = came_out(o)
+            if addr then
+                o.out, o.look_t = addr, now
+                reply(tok, "ground")
+                say(string.format("Your friend dropped %s x%d: it's on the ground where they were", coop8_items_item_name(o.id), o.n))
+            elseif now - o.t > OUT_CHECK then
+                local n = cancel_drop(o)
+                addr = came_out(o)                -- (it may have come out just now)
+                if addr then
+                    o.out, o.look_t = addr, now
+                    reply(tok, "ground")
+                else
+                    D.ours[tok] = nil
+                    log(string.format("friend's drop %s didn't come out on the ground (%d request(s) taken back): to the bag", tok, n))
+                    I.inv_queue[#I.inv_queue + 1] = { kind = "gift", item = o.id, count = o.n, token = tok, why = "the friend's discard" }
+                end
+            end
+        elseif now - o.look_t > 1.0 then
+            o.look_t = now
+            if not pickups_near(o.at, 0.8)[o.out] then D.ours[tok] = nil end      -- picked up (or the area went)
+        end
+    end
+end
+local function settled(now)
+    local ok_play = (coop8_settled ~= nil and coop8_settled(now)) or (coop8_settled == nil and (coop8_in_play == nil or coop8_in_play()))
+    return ok_play and not (coop8_event_running and coop8_event_running(now))
+end
+local function inbox_steps(now)
+    if next(D.inbox) == nil then return end
+    local ready = settled(now)
+    for tok, e in pairs(D.inbox) do
+        if ready then
+            D.inbox[tok] = nil
+            local ok, err = pcall(take_drop, tok, e, now)
+            if not ok then log("friend's drop error: " .. tostring(err)) reply(tok, "back") end
+        elseif now - e.t > INBOX_GIVEUP then
+            D.inbox[tok] = nil
+            reply(tok, "back")
+        end
+    end
+end
+-- room in our bag for n of the item (Inventory.canAddItem: Put 0 / Integration 1 fit; IntegrationAndNoPut 2, NoPut 3,
+-- LimitOver 4 don't). createAndAddItem itself takes anything (it made a 3000-bullet stack on bot B).
+local function fits(id, n)
+    if coop8_items_test_full then return false end
+    local im = sdk.get_managed_singleton("app.InventoryManager")
+    local inv = im and safe(im.call, im, "get_activeInventory")
+    local w = safe(sdk.create_instance, "app.ItemCore.InstanceWork")
+    if not (inv and w) then return true end
+    w = w:add_ref()
+    safe(w.call, w, ".ctor")
+    pcall(w.set_field, w, "ItemID", id)
+    pcall(w.set_field, w, "StackSize", n)
+    local spec = spec_of(id)
+    local c = spec and safe(spec.call, spec, "categoryOf")
+    local h = c and safe(c.get_field, c, "H")
+    if h then pcall(w.set_field, w, "ItemCategoryHash", h) end
+    local r = safe(inv.call, inv, "canAddItem", w, false)
+    local v = r and safe(function() return r:call("get_value"):get_field("V") end)
+    if v == nil then return true end
+    return v == 0 or v == 1
+end
+I.apply_gift = function(q)
+    local name = coop8_items_item_name(q.item)
+    if q.kind == "back" then
+        give_now(q.item, q.count)
+        say(string.format("%s x%d came back to you: %s", name, q.count, q.why))
+        return
+    end
+    if not fits(q.item, q.count) then
+        reply(q.token, "back")
+        say(string.format("Your friend dropped %s x%d, but your bag is full: it went back to them", name, q.count))
+        return
+    end
+    local before = total_of(q.item) or 0
+    give_now(q.item, q.count)
+    local got = (total_of(q.item) or 0) - before
+    reply(q.token, got > 0 and "bag" or "back")
+    if got > 0 then say(string.format("Your friend dropped %s x%d: it's in your bag", name, q.count)) end
+end
+coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
+    if coop8_items_gen ~= GEN then return end
+    local tok, id, n, x, y, z, ch = text:match("^idrop (%x+) (%d+) (%d+) (%-?[%d%.]+) (%-?[%d%.]+) (%-?[%d%.]+) (%S+)$")
+    if tok then
+        if D.seen[tok] then return end
+        D.seen[tok] = true
+        reply(tok, "got")                    -- ours to place from now on: the friend's game won't take it back
+        D.inbox[tok] = { id = tonumber(id), n = tonumber(n), x = tonumber(x), y = tonumber(y), z = tonumber(z), ch = ch, t = os.clock() }
+        return
+    end
+    local otok, where = text:match("^idropok (%x+) (%a+)$")
+    if not otok then return end
+    local o = D.out[otok]
+    if not o then return end                -- not ours, or answered already
+    if where == "got" then o.got = true return end
+    D.out[otok] = nil
+    local name = coop8_items_item_name(o.id)
+    if where == "back" then
+        I.inv_queue[#I.inv_queue + 1] = { kind = "back", item = o.id, count = o.n, why = "your friend couldn't take it" }
+    elseif where == "ground" then say(string.format("%s x%d: on your friend's ground, where you dropped it", name, o.n))
+    else say(string.format("%s x%d: in your friend's bag", name, o.n)) end
+end
+re.on_frame(function()
+    if coop8_items_gen ~= GEN then return end
+    local now = os.clock()
+    local ok, err = pcall(send_steps, now)              -- (the inventory is looked at 5 times a second in there)
+    if not ok and now - (D.err_t or -100) > 10 then D.err_t = now log("discard send error: " .. tostring(err)) end
+    if next(D.inbox) == nil and next(D.ours) == nil then return end
+    ok, err = pcall(inbox_steps, now)
+    if not ok then log("friend's drop error: " .. tostring(err)) end
+    ok, err = pcall(ground_steps, now)
+    if not ok then log("ground drop error: " .. tostring(err)) end
 end)
 
 log("loaded (generation " .. GEN .. ")")

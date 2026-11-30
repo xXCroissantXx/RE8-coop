@@ -62,9 +62,12 @@ function coop8_join_following() return J.role == "guest" or (J.role == "joiner" 
 -- What a joiner may send: only the join talk (and the enemy tie-break number, which carries no state).
 -- (2026-11-29) and the joiner's own body: its look (gparts) and its weapon / arms / sounds / what it carries (the w...
 -- lines of coop8_weapons.lua and coop8_carry.lua: they only change how its body looks in the host's game). Held back,
--- the host saw the joiner with no knife for the whole join (bots).
+-- the host saw the joiner with no knife for the whole join (bots). (2026-11-30) its character (look) and the discard
+-- drops both ways (idrop / idropok, coop8_items.lua): a gift between players, no world state; held back, the host
+-- saw the joiner as Ethan for the whole join, and a host's discard came back to the host while the joiner kept it too
+-- (review).
 local ALLOW = { "^hello", "^join", "^erank ", "^goalsask$", "^gparts ", "^wequip ", "^wres ", "^wpose ", "^wsnd ", "^wshot ",
-    "^wlegs ", "^wext ", "^wjack ", "^wpick ", "^wcarry ", "^lobbystart " }
+    "^wlegs ", "^wext ", "^wjack ", "^wpick ", "^wcarry ", "^lobbystart ", "^look ", "^idrop ", "^idropok " }
 function coop8_join_allows(text)
     if coop8_join_gen ~= GEN or J.role ~= "joiner" then return true end
     for _, p in ipairs(ALLOW) do if tostring(text):find(p) then return true end end

@@ -24,7 +24,8 @@ import start_pair as sp  # noqa: E402
 
 user32 = ctypes.windll.user32
 KEYS = {"up": (0x48, True), "down": (0x50, True), "enter": (0x1C, False), "esc": (0x01, False),
-        "back": (0x0E, False), "f": (0x21, False), "left": (0x4B, True), "right": (0x4D, True)}
+        "back": (0x0E, False), "f": (0x21, False), "left": (0x4B, True), "right": (0x4D, True),
+        "tab": (0x0F, False)}     # Tab: the game's inventory
 
 
 def usable(hwnd):

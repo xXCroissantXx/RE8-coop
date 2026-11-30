@@ -20,6 +20,10 @@ What is shared:
   in the village gate), breakable crates and barricades, hanging item cages (one shot down comes down in both games),
   enemies (who's out, their health, who's dead), and items lying around. Key items go to both of you. Supplies (ammo,
   herbs, scrap) are picked up once for both by default; the co-op menu switches that to "each your own".
+- **Discard to give**: ammo you discard in your inventory (the only thing Village lets you discard) goes to your
+  friend: on their ground where you stood when their game can put it there (only items that enemies in that area
+  can drop), otherwise straight into their bag. If their bag is full, or their game doesn't answer, it comes back to
+  you.
 - **Going down and getting back up** instead of an instant game over.
 
 **Co-op in the game's main menu:** a **Co-op** line right under Continue opens the co-op page in the game's own menu
