@@ -1,0 +1,342 @@
+"""test_installers.py (dev): the release packages and their installers, run for real against stand-in game folders.
+
+    python -I dev/test_installers.py              every group
+    python -I dev/test_installers.py pkg          one group (pkg, win or lin)
+
+pkg  the packages python -I dev/build_zip.py made: each carries REFramework in bundled/ (and .NET only when
+     build_zip.py's BUNDLE_DOTNET is True) and nothing of the other platform, its installer pins the hash of every
+     third-party file it may use, the mod's files are the repo's byte for byte.
+win  the unpacked Windows zip's Install.cmd / install-village-coop.ps1 (-NoPause, stdin closed unless a test answers
+     a question) against temp folders with an empty re8.exe: fresh install, the same version again, updates from
+     older installs, the .NET installer cancelled or failing, run from inside the zip, another mod's dinput8.dll,
+     a damaged bundled .NET installer, a friend's SteamID given, uninstall. Microsoft's .NET installer is never
+     started: when this PC lacks .NET 10, every run gets -TestNoDotnet (the installer then only acts out the step).
+
+Prints PASS / FAIL lines and "<group> n/m"; exits 1 when anything failed.
+"""
+import hashlib, json, os, re, shutil, subprocess, sys, tarfile, tempfile, zipfile
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+with open(os.path.join(ROOT, "reframework", "autorun", "coop8_menu.lua"), encoding="utf-8") as f:
+    VERSION = re.search(r'local VERSION = "([0-9.]+)"', f.read()).group(1)
+NAME = "village-coop-v" + VERSION
+ZIP = os.path.join(ROOT, "dist", NAME + ".zip")
+TGZ = os.path.join(ROOT, "dist", NAME + "-linux.tar.gz")
+WIN_FILES = ["Install.cmd", "Uninstall.cmd", "install-village-coop.ps1", "INSTALL.txt", "THIRD-PARTY.txt"]
+LIN_FILES = ["install-linux.sh", "uninstall-linux.sh", "INSTALL.txt", "THIRD-PARTY.txt"]
+with open(os.path.join(ROOT, "dev", "build_zip.py"), encoding="utf-8") as f:
+    BUNDLE_DOTNET = re.search(r"^BUNDLE_DOTNET = (True|False)$", f.read(), re.M).group(1) == "True"
+CACHE = os.path.join(ROOT, "dist", "cache")       # build_zip.py downloads every third-party file there
+NET_EXE, NET_ZIP = "dotnet-runtime-10.0.15-win-x64.exe", "dotnet-runtime-10.0.15-win-x64.zip"
+WIN_BUNDLED = ["REFramework.zip", "csharp-api.zip"] + ([NET_EXE] if BUNDLE_DOTNET else [])
+LIN_BUNDLED = ["REFramework.zip", "csharp-api.zip"] + ([NET_ZIP] if BUNDLE_DOTNET else [])
+MOD = ["README.md", "LICENSE", "LICENSE.molded-together", "reframework/data/coopnet_config.json",
+       "reframework/plugins/source/CoopNet.cs"]
+MOD += ["reframework/autorun/" + f for f in sorted(os.listdir(os.path.join(ROOT, "reframework", "autorun"))) if f.endswith(".lua")]
+OURS = [m for m in MOD if m.startswith("reframework/autorun/")] + ["reframework/plugins/source/CoopNet.cs"]
+OUR_DINPUT = "cb1acc11be71184be1eb5c29ccea2db156a55eee861686b71bbc522865d2c98a"   # dinput8.dll in REFramework.zip
+GAME = "Resident Evil Village BIOHAZARD VILLAGE"
+PEER = "76561198000000002"                       # a made-up SteamID64 for the tests
+OTHER_DINPUT = b"another mod's dinput8.dll"
+VERSION_FILE = "reframework/data/village-coop-version.txt"
+CONFIG = "reframework/data/coopnet_config.json"
+
+
+class Report:
+    def __init__(self, name):
+        self.name, self.rows = name, []
+
+    def check(self, label, ok, detail=""):
+        self.rows.append(bool(ok))
+        print(("PASS " if ok else "FAIL ") + label + ("" if ok or not detail else ": " + str(detail)), flush=True)
+
+
+def repo(f):
+    with open(os.path.join(ROOT, f), "rb") as fh:
+        return fh.read()
+
+
+def pinned(data, installer_text):
+    """True when the installer text carries this file's SHA-256 or SHA-512."""
+    return hashlib.sha256(data).hexdigest() in installer_text or hashlib.sha512(data).hexdigest() in installer_text
+
+
+def crlf(data):
+    return data.count(b"\n") > 0 and data.count(b"\n") == data.count(b"\r\n")
+
+
+def check_package(r, label, files, read, plat_files, bundled, net, foreign, installer, eol_ok, install_words):
+    """Shared checks for one package: files maps the path inside the top folder to its member, read(member) -> bytes."""
+    want = set(plat_files + MOD + ["bundled/" + b for b in bundled])
+    r.check(f"{label}: installer, INSTALL.txt, THIRD-PARTY.txt, the mod and bundled/", want <= set(files),
+            "missing " + str(sorted(want - set(files))))
+    extra = sorted(f for f in files if f.endswith(foreign))
+    r.check(f"{label}: nothing of the other platform", not extra, extra)
+    inst = read(files[installer]).decode("ascii", "replace") if installer in files else ""
+    present = [b for b in bundled if "bundled/" + b in files]
+    unpinned = [b for b in present if not pinned(read(files["bundled/" + b]), inst)]
+    r.check(f"{label}: {installer} pins the hash of every bundled file", inst and present == bundled and not unpinned,
+            unpinned or "no installer or bundled files")
+    with open(os.path.join(CACHE, net), "rb") as fh:
+        r.check(f"{label}: {installer} pins the hash of Microsoft's {net}", inst and pinned(fh.read(), inst))
+    if not BUNDLE_DOTNET:
+        r.check(f"{label}: Microsoft's .NET is not redistributed in it", not [f for f in files if "dotnet-runtime" in f])
+    txt = read(files["INSTALL.txt"]) if "INSTALL.txt" in files else b""
+    words = [w for w in [VERSION] + install_words if w.encode() not in txt]
+    r.check(f"{label}: INSTALL.txt names the version and the steps", txt and not words and eol_ok(txt), words or "line ends")
+    third = read(files["THIRD-PARTY.txt"]) if "THIRD-PARTY.txt" in files else b""
+    r.check(f"{label}: THIRD-PARTY.txt names REFramework and .NET with their licences",
+            all(w in third for w in (b"REFramework", b".NET", b"MIT", b"Copyright (c) 2019 praydog", b"Microsoft")))
+    differ = [m for m in MOD if m in files and read(files[m]) != repo(m)]
+    r.check(f"{label}: the mod's files are the repo's, byte for byte", not differ, differ)
+
+
+def group_pkg(r):
+    if not os.path.isfile(ZIP):
+        r.check("Windows zip built", False, ZIP + " is missing (python -I dev/build_zip.py)")
+    else:
+        with zipfile.ZipFile(ZIP) as z:
+            names = [n for n in z.namelist() if not n.endswith("/")]
+            r.check(f"Windows zip: one top folder {NAME}/", all(n.startswith(NAME + "/") for n in names))
+            files = {n[len(NAME) + 1:]: n for n in names if n.startswith(NAME + "/")}
+            check_package(r, "Windows zip", files, z.read, WIN_FILES, WIN_BUNDLED, NET_EXE, (".sh", "-win-x64.zip"),
+                          "install-village-coop.ps1", crlf, ["Extract All", "Install.cmd"])
+            for c in ("Install.cmd", "Uninstall.cmd", "install-village-coop.ps1"):
+                data = z.read(files[c]) if c in files else b""
+                ok = data and data.isascii() and (crlf(data) or not c.endswith(".cmd"))
+                r.check(f"Windows zip: {c} is ASCII" + (" with CRLF line ends" if c.endswith(".cmd") else ""), ok)
+            stored = [b for b in WIN_BUNDLED if "bundled/" + b in files
+                      and z.getinfo(files["bundled/" + b]).compress_type == zipfile.ZIP_STORED]
+            r.check("Windows zip: bundled files stored as they are", stored == WIN_BUNDLED, stored)
+        print(f"  {os.path.basename(ZIP)}: {os.path.getsize(ZIP) / 1e6:.1f} MB")
+    if not os.path.isfile(TGZ):
+        r.check("Linux tar built", False, TGZ + " is missing (python -I dev/build_zip.py)")
+    else:
+        with tarfile.open(TGZ) as t:
+            members = [m for m in t.getmembers() if m.isfile()]
+            r.check(f"Linux tar: one top folder {NAME}/", all(m.name.startswith(NAME + "/") for m in members))
+            files = {m.name[len(NAME) + 1:]: m for m in members if m.name.startswith(NAME + "/")}
+            check_package(r, "Linux tar", files, lambda m: t.extractfile(m).read(), LIN_FILES, LIN_BUNDLED, NET_ZIP,
+                          (".cmd", ".ps1", ".exe"), "install-linux.sh", lambda d: b"\r" not in d,
+                          ["install-linux.sh", 'WINEDLLOVERRIDES="dinput8=n,b" %command%'])
+            notx = [s for s in ("install-linux.sh", "uninstall-linux.sh") if s in files and not files[s].mode & 0o111]
+            r.check("Linux tar: the .sh scripts are executable", not notx, notx)
+        print(f"  {os.path.basename(TGZ)}: {os.path.getsize(TGZ) / 1e6:.1f} MB")
+
+
+def at(game, rel):
+    return os.path.join(game, *rel.split("/"))
+
+
+def put(game, rel, data):
+    os.makedirs(os.path.dirname(at(game, rel)), exist_ok=True)
+    with open(at(game, rel), "wb") as f:
+        f.write(data)
+
+
+def get(game, rel):
+    if not os.path.isfile(at(game, rel)):
+        return None
+    with open(at(game, rel), "rb") as f:
+        return f.read()
+
+
+def fake_game(base, name, dinput=None):
+    """a stand-in game folder: <base>/<name>/Resident Evil Village BIOHAZARD VILLAGE with an empty re8.exe"""
+    g = os.path.join(base, name, GAME)
+    os.makedirs(g)
+    put(g, "re8.exe", b"")
+    if dinput is not None:
+        put(g, "dinput8.dll", dinput)
+    return g
+
+
+def only_exe(game):
+    return os.listdir(game) == ["re8.exe"]
+
+
+def tail(out, n=6):
+    return " | ".join(out.strip().splitlines()[-n:])
+
+
+def has_net10():
+    pf = os.environ.get("ProgramW6432") or os.environ.get("ProgramFiles") or r"C:\Program Files"
+    d = os.path.join(pf, "dotnet", "shared", "Microsoft.NETCore.App")
+    return os.path.isdir(d) and any(n.startswith("10.") for n in os.listdir(d))
+
+
+def run(cmd, stdin=b""):
+    p = subprocess.run(cmd, input=stdin, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=900)
+    return p.returncode, p.stdout.decode("utf-8", "replace")
+
+
+def ps(pkg, game, *args, stdin=b""):
+    return run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                os.path.join(pkg, "install-village-coop.ps1"), "-GameDir", game, "-NoPause", *args], stdin)
+
+
+def mod_differs(pkg, game):
+    return [f for f in OURS if get(game, f) != get(pkg, f)]
+
+
+def config(game):
+    try:
+        return json.loads(get(game, CONFIG).decode("utf-8-sig"))
+    except Exception:
+        return {}
+
+
+def make_older(game, pkg, version_line):
+    """an older install: the package's scripts with an older coop8_menu.lua, an obsolete script, a development
+    tool, another mod's script, a friend's SteamID and menu settings"""
+    for f in OURS:
+        put(game, f, get(pkg, f))
+    put(game, "reframework/autorun/coop8_menu.lua", version_line + b"\n-- an older menu\n")
+    put(game, "reframework/autorun/coop8_old.lua", b"-- a script an older version had\n")
+    put(game, "reframework/autorun/coop8_dev.lua", b"-- a development tool\n")
+    put(game, "reframework/autorun/other_mod.lua", b"-- someone else's script\n")
+    put(game, CONFIG, json.dumps({"mode": "steam", "peerSteamId": PEER, "sendHz": 30}).encode())
+    put(game, "reframework/data/coop8_menu.json", b'{"open_key": 120}')
+
+
+def group_win(r):
+    if not os.path.isfile(ZIP):
+        r.check("Windows zip built", False, ZIP + " is missing (python -I dev/build_zip.py)")
+        return
+    base = tempfile.mkdtemp(prefix="vct-")
+    try:
+        with zipfile.ZipFile(ZIP) as z:
+            z.extractall(os.path.join(base, "pkg"))
+        pkg = os.path.join(base, "pkg", NAME)
+        with zipfile.ZipFile(os.path.join(pkg, "bundled", "REFramework.zip")) as z:
+            ours = z.read("dinput8.dll")
+        with zipfile.ZipFile(os.path.join(pkg, "bundled", "csharp-api.zip")) as z:
+            addon = [n for n in z.namelist() if not n.endswith("/")]
+        net = [] if has_net10() else ["-TestNoDotnet"]      # Microsoft's installer is never started by a test
+
+        g1 = fake_game(base, "g1")
+        code, out = run(["cmd", "/c", os.path.join(pkg, "Install.cmd"), "-GameDir", g1, "-NoPause",
+                         "-TestNoDotnet", "-TestDotnetExit", "0"])
+        r.check(f"fresh install through Install.cmd: exit 0, 'Installing village-coop v{VERSION}'",
+                code == 0 and f"Installing village-coop v{VERSION}" in out, tail(out))
+        d = get(g1, "dinput8.dll")
+        r.check("fresh install: REFramework's dinput8.dll and its C# add-on",
+                d is not None and hashlib.sha256(d).hexdigest() == OUR_DINPUT and all(get(g1, n) is not None for n in addon))
+        r.check("fresh install: the mod's files are the package's", not mod_differs(pkg, g1), mod_differs(pkg, g1))
+        cfg = config(g1)
+        r.check(f"fresh install: settings in Steam mode with no friend, version file {VERSION}",
+                cfg.get("mode") == "steam" and not cfg.get("peerSteamId") and get(g1, VERSION_FILE) == VERSION.encode(),
+                (cfg, get(g1, VERSION_FILE)))
+        r.check("fresh install: no SteamID question; the .NET step ran (acted out)",
+                "Friend's SteamID64" not in out and ".NET 10 runtime installed." in out, tail(out))
+
+        code, out = ps(pkg, g1, *net)
+        r.check(f"the same version again: 'Reinstalling village-coop v{VERSION}', REFramework left as it is",
+                code == 0 and f"Reinstalling village-coop v{VERSION}" in out and "already installed" in out, tail(out))
+        if not net:
+            r.check("this PC's .NET 10 is found and nothing is started",
+                    ".NET 10 runtime: found." in out and "Starting Microsoft" not in out, tail(out))
+
+        g2 = fake_game(base, "g2", ours)
+        make_older(g2, pkg, b'local VERSION = "0.3"')
+        code, out = ps(pkg, g2, *net)
+        r.check(f"update from v0.3: 'Updating village-coop v0.3 -> v{VERSION}', nothing asked, exit 0",
+                code == 0 and f"Updating village-coop v0.3 -> v{VERSION}" in out, tail(out))
+        r.check("update: the obsolete script and the dev tool removed, another mod's script kept",
+                get(g2, "reframework/autorun/coop8_old.lua") is None and get(g2, "reframework/autorun/coop8_dev.lua") is None
+                and get(g2, "reframework/autorun/other_mod.lua") is not None
+                and "Removed old reframework\\autorun\\coop8_old.lua" in out, tail(out))
+        r.check("update: the friend's SteamID and the menu settings kept",
+                config(g2).get("peerSteamId") == PEER and get(g2, "reframework/data/coop8_menu.json") == b'{"open_key": 120}',
+                config(g2))
+        r.check(f"update: the mod's files are the package's, version file {VERSION}",
+                not mod_differs(pkg, g2) and get(g2, VERSION_FILE) == VERSION.encode(), mod_differs(pkg, g2))
+
+        g3 = fake_game(base, "g3", ours)
+        make_older(g3, pkg, b"-- no version line (v0.1)")
+        code, out = ps(pkg, g3, *net)
+        r.check(f"update from an install without a version: 'Updating village-coop (older version) -> v{VERSION}'",
+                code == 0 and f"Updating village-coop (older version) -> v{VERSION}" in out, tail(out))
+
+        g4 = fake_game(base, "g4")
+        code, out = ps(pkg, g4, "-TestNoDotnet", "-TestDotnetExit", "1602")
+        r.check(".NET permission declined: the mod is installed, the message says to run Install.cmd again",
+                code == 0 and not mod_differs(pkg, g4) and "cancelled" in out and "Install.cmd again" in out, tail(out))
+        g5 = fake_game(base, "g5")
+        code, out = ps(pkg, g5, "-TestNoDotnet", "-TestDotnetExit", "1603")
+        r.check(".NET installer failed: the mod is installed, Microsoft's download page shown",
+                code == 0 and not mod_differs(pkg, g5) and "https://dotnet.microsoft.com/download/dotnet/10.0" in out, tail(out))
+
+        lone = os.path.join(base, "lone")
+        os.makedirs(lone)
+        shutil.copy(os.path.join(pkg, "install-village-coop.ps1"), lone)
+        g6 = fake_game(base, "g6")
+        code, out = ps(lone, g6, *net)
+        r.check("the script alone (run inside the zip): 'Extract All' first, exit 1, nothing changed",
+                code == 1 and "Extract All" in out and only_exe(g6), tail(out))
+        lone2 = os.path.join(base, "lone2")
+        os.makedirs(lone2)
+        shutil.copy(os.path.join(pkg, "Install.cmd"), lone2)
+        code, out = run(["cmd", "/c", os.path.join(lone2, "Install.cmd")])
+        r.check("Install.cmd alone (double-clicked inside the zip): 'Extract All' first, exit 1",
+                code == 1 and "Extract All" in out, tail(out))
+
+        g7 = fake_game(base, "g7", OTHER_DINPUT)
+        code, out = ps(pkg, g7, *net, stdin=b"n\r\n")
+        r.check("another mod's dinput8.dll, answer n: stops, nothing changed",
+                code == 1 and "nothing was changed" in out and get(g7, "dinput8.dll") == OTHER_DINPUT
+                and sorted(os.listdir(g7)) == ["dinput8.dll", "re8.exe"], tail(out))
+        g8 = fake_game(base, "g8", OTHER_DINPUT)
+        code, out = ps(pkg, g8, *net, stdin=b"y\r\n")
+        d = get(g8, "dinput8.dll")
+        r.check("another mod's dinput8.dll, answer y: replaced, the old one kept as dinput8.dll.backup",
+                code == 0 and d is not None and hashlib.sha256(d).hexdigest() == OUR_DINPUT
+                and get(g8, "dinput8.dll.backup") == OTHER_DINPUT, tail(out))
+
+        bad = os.path.join(base, "bad")
+        shutil.copytree(pkg, bad)
+        exe = os.path.join(bad, "bundled", "dotnet-runtime-10.0.15-win-x64.exe")
+        with open(exe, "r+b") as f:
+            f.seek(os.path.getsize(exe) // 2)
+            b = f.read(1)
+            f.seek(-1, 1)
+            f.write(bytes([b[0] ^ 0xFF]))
+        g9 = fake_game(base, "g9")
+        code, out = ps(bad, g9, "-TestNoDotnet")
+        r.check("a damaged bundled .NET installer: 'damaged', exit 1, nothing changed, never started",
+                code == 1 and "damaged" in out and only_exe(g9) and "Starting Microsoft" not in out, tail(out))
+
+        g10 = fake_game(base, "g10")
+        code, out = ps(pkg, g10, *net, "-FriendId", "12345")
+        r.check("-FriendId that isn't a SteamID64: exit 1, nothing changed", code == 1 and only_exe(g10), tail(out))
+        code, out = ps(pkg, g10, *net, "-FriendId", PEER)
+        r.check("-FriendId <SteamID64>: saved as the friend", code == 0 and config(g10).get("peerSteamId") == PEER, tail(out))
+
+        put(g1, "reframework/autorun/coop8_old.lua", b"-- left by an older version\n")
+        put(g1, "reframework/autorun/other_mod.lua", b"-- someone else's script\n")
+        code, out = ps(pkg, g1, "-Uninstall")
+        left = [f for f in OURS + [VERSION_FILE, "dinput8.dll", "reframework/autorun/coop8_old.lua"] if get(g1, f) is not None]
+        r.check("uninstall: the mod's files, old coop8 scripts, the version file and dinput8.dll removed",
+                code == 0 and not left, left or tail(out))
+        r.check("uninstall: the settings and another mod's script left", get(g1, CONFIG) is not None
+                and get(g1, "reframework/autorun/other_mod.lua") is not None)
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+
+
+GROUPS = {"pkg": group_pkg, "win": group_win}
+
+
+def main(argv):
+    names = argv or list(GROUPS)
+    failed = 0
+    for name in names:
+        r = Report(name)
+        print(f"== {name}", flush=True)
+        GROUPS[name](r)
+        print(f"{name} {sum(r.rows)}/{len(r.rows)}", flush=True)
+        failed += len(r.rows) - sum(r.rows)
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

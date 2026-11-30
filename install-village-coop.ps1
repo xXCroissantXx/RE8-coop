@@ -30,6 +30,13 @@ $Files = @(
     @{ Name = "csharp-api.zip";  Sha = "87a909fedbec028ccd7017cc1dfb671d9f4206f07520bcb114fc6ecd74e8629b" }
 )
 $OurDinput = "cb1acc11be71184be1eb5c29ccea2db156a55eee861686b71bbc522865d2c98a"   # dinput8.dll inside that REFramework.zip
+# Microsoft's .NET 10 runtime installer (Windows x64), started when .NET 10 is missing. SHA-512 from Microsoft's
+# release metadata (dotnet/core release-notes/10.0/releases.json, 10.0.15).
+$Dotnet = @{
+    Name = "dotnet-runtime-10.0.15-win-x64.exe"
+    Url = "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.15/dotnet-runtime-10.0.15-win-x64.exe"
+    Sha512 = "c202a6721d66f49086e087a58e31c448062b0718fdd66b31807d7b2b31673adae5d3ccb36fc7451e113172ce59913d6c8034a35d5cc1cf6b079d5b544f1f425b"
+}
 $GameFolderName = "Resident Evil Village BIOHAZARD VILLAGE"
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 

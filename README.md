@@ -1,4 +1,4 @@
-# village-coop v0.4 (test build): play Resident Evil Village together
+# village-coop v0.4.1 (test build): play Resident Evil Village together
 
 An online co-op prototype for **Resident Evil Village on Steam**, over Steam (no port forwarding). You and one
 friend each run your own game; the mod keeps the two games one world.

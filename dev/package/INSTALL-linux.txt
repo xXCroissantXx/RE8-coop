@@ -1,0 +1,29 @@
+village-coop v{VERSION}: online co-op for Resident Evil Village (Steam on Linux and Steam Deck, through Proton)
+
+INSTALL OR UPDATE (the same steps both times; an update keeps your settings)
+
+  1. Close the game. On a Steam Deck, switch to Desktop Mode.
+  2. Extract the archive: right-click it > Extract > Extract archive here, or in a terminal
+         tar xzf village-coop-v{VERSION}-linux.tar.gz
+  3. Open a terminal in the folder it made (Konsole on the Deck) and run
+         bash install-linux.sh
+  4. Only the first time: in Steam, right-click Resident Evil Village > Properties > General > Launch Options and
+     paste
+         WINEDLLOVERRIDES="dinput8=n,b" %command%
+     The installer shows that line again at the end (and copies it for you when it can).
+  5. Start the game from Steam. The first start takes a few minutes longer while REFramework sets itself up.
+
+REFramework (the mod loader) is in the bundled folder. Microsoft's .NET 10 runtime, which the mod's network part runs
+on, is downloaded from Microsoft the first time (about 37 MB) into the game's own Proton folder, so nothing is
+installed on your Linux system. If the game has never been started on this PC, that Proton folder doesn't exist yet:
+start the game once, quit at the title screen, and run bash install-linux.sh again.
+
+PLAYING
+  You both need the same version of village-coop.
+  In the game's main menu, pick Co-op to host a session or join one.
+  In the game, F9 (or both sticks pressed in, L3 + R3, on a controller or the Deck) opens the co-op menu.
+
+UNINSTALL
+  bash uninstall-linux.sh
+
+README.md is the full guide. THIRD-PARTY.txt says what the bundled folder holds and where it comes from.
