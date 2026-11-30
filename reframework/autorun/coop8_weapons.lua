@@ -647,11 +647,16 @@ end
 local function move_gun()
     -- our player object changed (a load made a new one): the models we kept went with the old one, in hand or not.
     -- Before, only the model in hand noticed (below), and a cached one was found dead by get_Transform throwing
-    -- (review M8, 2026-11-29).
+    -- (review M8, 2026-11-29). No player for a moment is no change (review 2026-11-30); any model still there at a
+    -- change is hidden (left in place, as models are never destroyed during play) and forgotten.
     local me = player()
     local pk = me and safe(me.get_address, me) or nil
-    if pk ~= F.player_key then
+    if pk ~= nil and pk ~= F.player_key then
         if F.player_key ~= nil and (F.go or next(F.cache)) then
+            for _, e in pairs(F.cache) do
+                if e.go and safe(e.go.call, e.go, "get_Transform") then pcall(e.go.call, e.go, "set_DrawSelf", false) end
+            end
+            if F.go and safe(F.go.call, F.go, "get_Transform") then pcall(F.go.call, F.go, "set_DrawSelf", false) end
             F.go, F.fx, F.snd, F.motion, F.posed, F.entry = nil, nil, nil, nil, false, nil
             F.cache = {}
             if F.info then F.lost_t = os.clock() end

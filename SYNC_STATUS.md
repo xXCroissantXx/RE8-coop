@@ -230,6 +230,12 @@ Facts for the in-game "Co-op" line (docs/superpowers/plans/2026-11-29-coop-in-ga
   screen) waits until it closes, at most 60 s; at the main menu the game's component list reads empty for a frame
   every second or two, which counts as "can't tell" (in play: none in 1200 frames). t_lobby_guest.py 7/7 with Options
   open, 6/6 first person, 5/5 plain, each with a drawn-screen check.
+  Review 2026-11-30: a waiting start could run the guest's Continue on top of the player's own start (they answer the
+  game's own question box: between it closing and the loading screen, nothing was "open"). Now, once nothing is open
+  over the menu, a load running (SaveLoadHelper.IsNowLoad, a scene transition) or the main menu gone means the
+  player started on their own: the host's start is dropped without a word (the usual join puts them together). The
+  load screen reads its saves while open, so a load counts only once nothing is open. Bonuses (GUIBonusMenuGE, the
+  main menu drawn under it, bot A) is waited for too.
 * **v0.4.1 menu** (the owner's report: Co-op after backing out opened the difficulty screen): Co-op under Continue,
   every row with its own click zone, the list never left scrolled. A click (and a right click, which goes back) keeps
   the cursor on the row under the still pointer; a key or the pad goes to the page's first line, back to the line a

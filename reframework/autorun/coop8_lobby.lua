@@ -602,9 +602,11 @@ end
 -- of the one drawing, false when none, nil when the screens can't be read this time (bots 2026-11-29: the game's
 -- findComponents gave nil for a frame every second or two; read as "none", a start went ahead under Options).
 -- (bot B, 2026-11-29: Options, the difficulty choice and the first / third person one after it, the load screen, the
--- game's question box, a loading screen; the main menu stays drawn under each)
+-- game's question box, a loading screen; the main menu stays drawn under each. Bot A, 2026-11-30: Bonuses is
+-- GUIBonusMenuGE, the main menu drawn under it too: any GUIBonus... counts, review 2026-11-30)
 local OVER_MENU = { GUIOption = true, GUIDifficulty = true, GUIPlayerCameraType = true, GUISaveLoad = true,
-    GUIDialog = true, GUISceneLoading = true }
+    GUIDialog = true, GUISceneLoading = true, GUIBonusMenuGE = true, GUIBonusMenu = true }
+local function over_menu_name(name) return OVER_MENU[name] == true or name:find("^GUIBonus") ~= nil end
 local function screen_over_menu()
     local sc = safe(sdk.call_native_func, sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene")
     local arr = sc and safe(sc.call, sc, "findComponents(System.Type)", sdk.typeof("via.gui.GUI"))
@@ -613,13 +615,23 @@ local function screen_over_menu()
     for _, g in ipairs(els) do
         local go = safe(g.call, g, "get_GameObject")
         local name = go and safe(go.call, go, "get_Name")
-        if name and OVER_MENU[name] and safe(go.call, go, "get_DrawSelf") == true and safe(g.call, g, "get_Enabled") == true then
+        if name and over_menu_name(name) and safe(go.call, go, "get_DrawSelf") == true and safe(g.call, g, "get_Enabled") == true then
             return name
         end
     end
     local mm = main_menu()
     if mm and safe(mm.get_field, mm, "<isOpenedLoadMenu>k__BackingField") == true then return "the load screen" end
     return false
+end
+-- A load running here: the save being read, or a scene transition (the player's own start, from a question box they
+-- just answered, the load screen, the difficulty choice...). Review 2026-11-30: between that screen closing and the
+-- loading screen showing, a waiting start saw "nothing open" and ran the guest's own Continue on top of it.
+local function loading_now()
+    local H = sdk.find_type_definition("app.SaveLoadHelper")
+    local m = H and H:get_method("IsNowLoad")
+    if m and safe(m.call, m, nil) == true then return true end
+    local stm = sdk.get_managed_singleton("app.SceneTransitionManager")
+    return stm ~= nil and safe(stm.call, stm, "get_isRunningTransition") == true
 end
 local start_as_guest
 local DEFER_MAX = 60                   -- s a start waits for the screen over the main menu to close
@@ -639,6 +651,9 @@ local function on_lobbystart(kind, stamp, n)
         log("lobbystart " .. stamp .. ": not at the main menu (loading?), ignored") return
     end
     local over = screen_over_menu()
+    if over == false and loading_now() then
+        log("lobbystart " .. stamp .. ": a load is running here (the player's own start), ignored") return
+    end
     if over ~= false then
         L.deferred = { kind = kind, host = host, t = os.clock(), unread = 0 }
         if over then
@@ -658,22 +673,37 @@ local function deferred_step()
     local D = L.deferred
     if not D then return end
     if coop8_session().state ~= "joined" or in_play() then L.deferred = nil return end
+    -- the player started on their own meanwhile (the main menu gone; or, below, a load running once nothing is open
+    -- over the menu any more): the usual join puts the two of them together; nothing to start, nothing to say
+    -- (review 2026-11-30)
+    local mm = main_menu()
+    local mgo = mm and safe(mm.call, mm, "get_GameObject")
+    if not (mgo and safe(mgo.call, mgo, "get_DrawSelf") == true) then
+        L.deferred = nil
+        log("the player started on their own: " .. D.host .. "'s start isn't followed")
+        return
+    end
+    if L.guest then return end
     -- the clock read here, not the frame's: the start is put here later in that same frame (bots 2026-11-29: the
     -- frame's time was before it, so it was dropped at once)
     local now = os.clock()
-    if now - D.t > DEFER_MAX or now < D.t then
+    local late = now - D.t > DEFER_MAX or now < D.t
+    local function give_up()
         L.deferred = nil
         say("Didn't follow " .. D.host .. "'s start: pick Continue to join them")
-        return
     end
-    local mm = main_menu()
-    local mgo = mm and safe(mm.call, mm, "get_GameObject")
-    if not (mgo and safe(mgo.call, mgo, "get_DrawSelf") == true) or L.guest then return end
     local over = screen_over_menu()
     if over == nil then
         D.unread = (D.unread or 0) + 1
-        if D.unread < UNREAD_MAX then return end
-    elseif over then D.unread = 0 return end
+        if D.unread < UNREAD_MAX then if late then give_up() end return end
+    elseif over then D.unread = 0 if late then give_up() end return end
+    -- (the load screen reads its saves while it is open: a load counts only once nothing is open over the menu)
+    if loading_now() then
+        L.deferred = nil
+        log("the player started on their own: " .. D.host .. "'s start isn't followed")
+        return
+    end
+    if late then give_up() return end
     L.deferred = nil
     log("the screen over the main menu closed: following " .. D.host .. "'s start")
     start_as_guest(D.kind, D.host)

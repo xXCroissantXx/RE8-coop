@@ -3,7 +3,11 @@
 
     python -I t_lobby_guest.py            (plain: the start with nothing open over the main menu;
                                            fps: A's remembered view is first person;
-                                           coop: the start arrives while A shows the Co-op page)
+                                           coop: the start arrives while A shows the Co-op page;
+                                           bonus: while A has Bonuses open (closed by a right click);
+                                           own: while A has the game's own "Load most recent saved data?" box
+                                           open, and the player answers Yes (a real click): A starts once, on
+                                           its own, the host's start not run on top of it, review 2026-11-30)
 
 1. a start sent while A isn't in the session yet, then A joins: A doesn't start (RF5: never one from before joining);
 2. a start after joining, while A has the game's Options open (not with plain): A waits at the menu 12 s (review
@@ -30,17 +34,18 @@ def lua(c, code, t=15):
 FAKE = ('coop8_session_fake = { state = "%s", type = "public", lobby = "109775241000000001", owner = "2", '
         'owner_name = "Bot B", peer = "2", members = 2, error = "-" } return "fake %s"')
 PLAY = 'return tostring(coop8_in_play and coop8_in_play()) .. "|" .. tostring(coop8_join_forced and coop8_join_forced())'
-OPEN_OPTIONS = ('local sc = sdk.call_native_func(sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene") '
-                'local m = sc:call("findGameObject(System.String)", "GUIMainMenu"):call("getComponent(System.Type)", sdk.typeof("app.GUIMainMenu")) '
-                'coop8_gamemenu_data.main.bypass = true local ok = pcall(m.call, m, "onOption") coop8_gamemenu_data.main.bypass = false '
-                'return "Options opened: " .. tostring(ok)')
+OPEN_SCREEN = ('local sc = sdk.call_native_func(sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene") '
+               'local m = sc:call("findGameObject(System.String)", "GUIMainMenu"):call("getComponent(System.Type)", sdk.typeof("app.GUIMainMenu")) '
+               'coop8_gamemenu_data.main.bypass = true local ok = pcall(m.call, m, "%s") coop8_gamemenu_data.main.bypass = false '
+               'return "%s opened: " .. tostring(ok)')
+OPEN_OPTIONS = OPEN_SCREEN % ("onOption", "Options")
 FSCREEN = ('local stm = sdk.get_managed_singleton("app.SceneTransitionManager") '
            'if coop8_in_play and coop8_in_play() then return "play" end '
            'if stm:call("get_isRunningTransition") and stm:get_field("MainLoopNo") == 12 then return "fscreen" end '
            'return "menu or loading"')
 
 
-def main(plain=False, fps=False, coop=False):
+def main(plain=False, fps=False, coop=False, bonus=False, own=False):
     rows = []
 
     def check(name, ok, detail):
@@ -66,21 +71,31 @@ def main(plain=False, fps=False, coop=False):
     if coop:            # where a guest usually is when the host starts: on the Co-op page it joined from
         print(lua("A", 'return "Co-op page open: " .. tostring(coop8_gamemenu_open("main", coop8_lobby_root_page()))'))
         time.sleep(2.0)
+    elif bonus:
+        print(lua("A", OPEN_SCREEN % ("onBonusMenu", "Bonuses")))
+        time.sleep(2.0)
+    elif own:
+        print(lua("A", OPEN_SCREEN % ("onContinue", "Continue's question box")))
+        time.sleep(2.0)
     elif not plain:
         print(lua("A", OPEN_OPTIONS))
         time.sleep(2.0)
     print(lua("B", 'coop8_send_event("lobbystart continue - " .. "' + run + '2") return "start sent"'))
     if not plain and not coop:
-        # 12 s with Options open: the game's screen list reads as nothing for a frame every second or two (bots
-        # 2026-11-29), which must not count as Options closing
+        # 12 s with the screen open: the game's screen list reads as nothing for a frame every second or two (bots
+        # 2026-11-29), which must not count as it closing
+        what = "Bonuses" if bonus else ("Continue's question box" if own else "Options")
         time.sleep(12.0)
         st = lua("A", FSCREEN)
         lines = [l for i, l in enumerate(open(log, encoding="utf-8", errors="replace")) if i >= start]
         waiting = [l for l in lines if "waiting for it to close" in l]
         closed = [l for l in lines if "closed: following" in l]
-        check("a start with Options open: A waits at the menu", st.startswith("menu") and len(waiting) == 1 and not closed,
+        check(f"a start with {what} open: A waits at the menu", st.startswith("menu") and len(waiting) == 1 and not closed,
               f"{st}; waiting lines {len(waiting)}; 'closed' lines {len(closed)}")
-        botkeys.send("A", "rclick", ["0.5", "0.3"])
+        if own:
+            botkeys.send("A", "seq", ["click:0.5:0.555", "wait:1"])      # the box's Yes: the player's own start
+        else:
+            botkeys.send("A", "rclick", ["0.5", "0.3"])
     t0 = time.time()
     st = ""
     while time.time() - t0 < 40:                 # its own save loads: the "press F" screen (a player presses F) or play
@@ -104,6 +119,12 @@ def main(plain=False, fps=False, coop=False):
         if st.startswith("true"):
             break
     check("A is in play, the joiner", st == "true|joiner", st)
+    if own:
+        lines = [l for i, l in enumerate(open(log, encoding="utf-8", errors="replace")) if i >= start]
+        own_l = [l for l in lines if "started on their own" in l]
+        ours = [l for l in lines if "guest: loading our latest save" in l or "closed: following" in l]
+        check("the player's own start: the host's start isn't run on top of it", len(own_l) >= 1 and not ours,
+              f"'on their own' lines {len(own_l)}, our start's lines {len(ours)}")
     tps = lua("A", 'local m = sdk.find_type_definition("app.UtilApp"):get_method("isTPSGameMode") return tostring(m:call(nil))')
     want = "false" if fps else "true"
     check(f"A plays in its own ({'first' if fps else 'third'} person) view", tps == want, "isTPSGameMode=" + tps)
@@ -128,4 +149,4 @@ def main(plain=False, fps=False, coop=False):
 
 if __name__ == "__main__":
     a = sys.argv[1:]
-    sys.exit(main(plain="plain" in a, fps="fps" in a, coop="coop" in a))
+    sys.exit(main(plain="plain" in a, fps="fps" in a, coop="coop" in a, bonus="bonus" in a, own="own" in a))
