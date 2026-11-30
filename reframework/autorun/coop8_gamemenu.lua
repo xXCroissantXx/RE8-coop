@@ -215,12 +215,32 @@ local function coop_slot(m, l)
     end
     return 0
 end
+-- Ours from an earlier copy of this script whose state is gone (REFramework's "Reset scripts": review 2026-11-30, the
+-- next copy put a second entry in, and the first showed as another "Options"): the Options item right where ours
+-- goes, and again further down. Kept instead of put in twice; Options items after the game's last line (a page's
+-- extra rows) taken off.
+local function adopt_entry(m, l)
+    local at = coop_slot(m, l)
+    local it = safe(l.call, l, "get_Item", at)
+    if not it or safe(m.call, m, "getMenuType", at) ~= OPTION_TYPE then return false end
+    local a = addr(it)
+    local function count_a()
+        local n = 0
+        for i = 0, count_of(l) - 1 do if addr(safe(l.call, l, "get_Item", i)) == a then n = n + 1 end end
+        return n
+    end
+    if count_a() < 2 then return false end
+    while count_a() > 2 and last_is(l, a) do l:call("RemoveAt", count_of(l) - 1) end
+    S.added = { count = count_of(l), item = a, index = at }
+    log("Co-op line found from before (line " .. (at + 1) .. "): kept")
+    return true
+end
 -- Before the game builds the rows: our entry in its list, and a row for it.
 local function ensure_entry(m)
     if #S.pages > 0 or S.repair then return end
     local l = list_of(m)
     if not l then return end
-    if not coop_present(l) then
+    if not coop_present(l) and not (S.added == nil and adopt_entry(m, l)) then
         if S.added and not S.added.index and count_of(l) == S.added.count and last_is(l, S.added.item) then
             l:call("RemoveAt", count_of(l) - 1)                -- (a reload over v0.4's line, at the end)
         end

@@ -291,5 +291,15 @@ Facts for the in-game "Co-op" line (docs/superpowers/plans/2026-11-29-coop-in-ga
   t_pausemenu_stress 100 rounds, a reload and a "Reset scripts" stand-in with a page open (the data repaired at once),
   Go to my friend from the paused page (moved next to the friend). F9 stays. Not tried: a controller, the DLC's /
   The Mercenaries' pause menus (left alone: the line needs the story's menu, Restart first).
+* **Overnight 2026-11-30, the rest:** after a lost script state at the main menu (REFramework's "Reset scripts";
+  stood in for on bot B by dropping coop8_gamemenu_data and loading the script again) the next setup put a second
+  Co-op entry in and the first showed as another "Options" (the game makes its list afresh only when the main menu
+  is entered again). Now the entry is found again by where it is (Options right under Continue and again further
+  down) and kept. The friend's body's per-frame posing (aim bend, eyelids) waits while not in play and during a scene
+  transition: a "blink error: Invoke threw an exception" line at a load or a main menu jump is gone. A 45-minute soak
+  (both bots, a drop every 10 min): no crash, memory flat, both short drops rejoined; the long drop's restart came
+  back in Chapter 1 (the bots' only save is now the owner's prologue autosave), and a player behind the friend's
+  chapter is told to play on, so that join never "ends" (by design: no chapter jumps). The bot loader's
+  requestLoadGameJump argument is false now (true skipped "press F" and left third-person loads black).
 * **Not tested yet:** a second Steam account joining a session (Friends only, Public), an invite arriving through
   Steam, the link between two different PCs in a session.
