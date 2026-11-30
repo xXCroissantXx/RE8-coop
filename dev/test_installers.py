@@ -91,6 +91,10 @@ def check_package(r, label, files, read, plat_files, bundled, net, foreign, inst
     third = read(files["THIRD-PARTY.txt"]) if "THIRD-PARTY.txt" in files else b""
     r.check(f"{label}: THIRD-PARTY.txt names REFramework and .NET with their licences",
             all(w in third for w in (b"REFramework", b".NET", b"MIT", b"Copyright (c) 2019 praydog", b"Microsoft")))
+    parts = [w for w in (b"Microsoft.CodeAnalysis", b"Hexa.NET.ImGui", b"HexaGen.Runtime", b"Ijwhost.dll",
+                         b"Copyright (c) 2022 Juna Meinhold", b"Copyright (c) 2023 Juna Meinhold",
+                         b"Copyright (c) .NET Foundation and Contributors") if w not in third]
+    r.check(f"{label}: THIRD-PARTY.txt names what REFramework's C# add-on carries, with their notices", not parts, parts)
     differ = [m for m in MOD if m in files and read(files[m]) != repo(m)]
     r.check(f"{label}: the mod's files are the repo's, byte for byte", not differ, differ)
     scripts = [f for f in plat_files if f.endswith((".cmd", ".ps1", ".sh"))]
@@ -108,7 +112,7 @@ def group_pkg(r):
             r.check(f"Windows zip: one top folder {NAME}/", all(n.startswith(NAME + "/") for n in names))
             files = {n[len(NAME) + 1:]: n for n in names if n.startswith(NAME + "/")}
             check_package(r, "Windows zip", files, z.read, WIN_FILES, WIN_BUNDLED, NET_EXE, (".sh", "-win-x64.zip"),
-                          "install-village-coop.ps1", crlf, ["Extract All", "Install.cmd"])
+                          "install-village-coop.ps1", crlf, ["Extract All", "Install.cmd", "-linux.tar.gz"])
             for c in ("Install.cmd", "Uninstall.cmd", "install-village-coop.ps1"):
                 data = z.read(files[c]) if c in files else b""
                 ok = data and data.isascii() and (crlf(data) or not c.endswith(".cmd"))
@@ -173,8 +177,8 @@ def has_net10():
     return os.path.isdir(d) and any(n.startswith("10.") for n in os.listdir(d))
 
 
-def run(cmd, stdin=b"", env=None):
-    p = subprocess.run(cmd, input=stdin, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=900,
+def run(cmd, stdin=b"", env=None, cwd=None):
+    p = subprocess.run(cmd, input=stdin, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=900, cwd=cwd,
                        env=None if env is None else dict(os.environ, **env))
     return p.returncode, p.stdout.decode("utf-8", "replace")
 
@@ -279,6 +283,16 @@ def group_win(r):
         code, out = ps(pkg, g4, *zd, "-TestNoDotnet", "-TestDotnetExit", "1602")
         r.check(".NET permission declined: the mod is installed, the message says to run Install.cmd again",
                 code == 0 and not mod_differs(pkg, g4) and "cancelled" in out and "Install.cmd again" in out, tail(out))
+        for exit_code, words, what in ((1223, ["cancelled", "Install.cmd again"], "declined (1223)"),
+                                       (1618, ["Another installation"], "another installation running (1618)"),
+                                       (3010, [".NET 10 runtime installed.", "restart"], "needing a restart (3010)")):
+            gx = fake_game(base, f"gx{exit_code}")
+            code, out = ps(pkg, gx, *zd, "-TestNoDotnet", "-TestDotnetExit", str(exit_code))
+            r.check(f".NET installer {what}: the mod installed, the right message",
+                    code == 0 and not mod_differs(pkg, gx) and all(w in out for w in words), tail(out))
+        code, out = ps(pkg, g4, *zd, "-TestNoDotnet", "-TestDotnetExit", "0")
+        r.check("Install.cmd again after a declined .NET: tries .NET again",
+                code == 0 and "Reinstalling" in out and ".NET 10 runtime installed." in out, tail(out))
         g5 = fake_game(base, "g5")
         code, out = ps(pkg, g5, *zd, "-TestNoDotnet", "-TestDotnetExit", "1603")
         r.check(".NET installer failed: the mod is installed, Microsoft's download page shown",
@@ -295,8 +309,24 @@ def group_win(r):
         os.makedirs(lone2)
         shutil.copy(os.path.join(pkg, "Install.cmd"), lone2)
         code, out = run(["cmd", "/c", os.path.join(lone2, "Install.cmd"), "-GameDir", g6, "-NoPause"])
-        r.check("Install.cmd alone (double-clicked inside the zip): 'Extract All' first, exit 1",
-                code == 1 and "Extract All" in out, tail(out))
+        r.check("Install.cmd alone (double-clicked inside the zip): 'Extract All' first, then which folder to open",
+                code == 1 and "Extract All" in out and "open the village-coop folder" in out, tail(out))
+
+        part = os.path.join(base, "part")                   # a partly extracted package: one script missing
+        shutil.copytree(pkg, part)
+        os.remove(os.path.join(part, "reframework", "autorun", "coop8_lobby.lua"))
+        g12 = fake_game(base, "g12")
+        code, out = ps(part, g12, *zd, *net)
+        r.check("a partly extracted package (a script missing): 'Extract All' again, exit 1, nothing changed",
+                code == 1 and "Extract All" in out and only_exe(g12), tail(out))
+        part2 = os.path.join(base, "part2")                 # a bundled file missing (extraction, antivirus)
+        shutil.copytree(pkg, part2)
+        os.remove(os.path.join(part2, "bundled", "csharp-api.zip"))
+        g13 = fake_game(base, "g13")
+        code, out = ps(part2, g13, *zd, *net)
+        r.check("a bundled file missing: says so, exit 1, nothing changed, nothing downloaded",
+                code == 1 and "bundled\\csharp-api.zip is missing" in out and "Downloading" not in out
+                and only_exe(g13), tail(out))
 
         g7 = fake_game(base, "g7", OTHER_DINPUT)
         code, out = ps(pkg, g7, *zd, *net, stdin=b"n\r\n")
@@ -407,9 +437,9 @@ def group_lin(r):
     home = os.path.join(base, "home")                       # never the real HOME: no real Steam can be found
     os.makedirs(home)
 
-    def sh(script_dir, *args, stdin=b"", env=None):
+    def sh(script_dir, *args, stdin=b"", env=None, cwd=None):
         return run([bash, fwd(os.path.join(script_dir, "install-linux.sh")), *args], stdin,
-                   dict(env or {}, HOME=fwd(home)))
+                   dict(env or {}, HOME=fwd(home)), cwd)
 
     try:
         with tarfile.open(TGZ) as t:
@@ -490,6 +520,38 @@ def group_lin(r):
         r.check("another mod's dinput8.dll, nobody answers (stdin closed): stops, nothing changed",
                 code == 1 and "nothing was changed" in out and get(g7, "dinput8.dll") == OTHER_DINPUT
                 and sorted(os.listdir(g7)) == ["dinput8.dll", "re8.exe"], tail(out))
+
+        part = os.path.join(base, "part")                   # a partly extracted archive: one script missing
+        shutil.copytree(pkg, part)
+        os.remove(os.path.join(part, "reframework", "autorun", "coop8_lobby.lua"))
+        lib8, g8, _ = fake_library(base, "lib8")
+        code, out = sh(part, "--game-dir", fwd(g8), *zd)
+        r.check("a partly extracted archive (a script missing): extract it again, exit 1, nothing changed",
+                code == 1 and "Extract the whole archive" in out and only_exe(g8), tail(out))
+        part2 = os.path.join(base, "part2")                 # a bundled file missing
+        shutil.copytree(pkg, part2)
+        os.remove(os.path.join(part2, "bundled", "csharp-api.zip"))
+        lib12, g12, _ = fake_library(base, "lib12")
+        code, out = sh(part2, "--game-dir", fwd(g12), *zd)
+        r.check("a bundled file missing: says so, exit 1, nothing changed, nothing downloaded",
+                code == 1 and "bundled/csharp-api.zip is missing" in out and "Downloading" not in out
+                and only_exe(g12), tail(out))
+
+        planted = os.path.join(base, "planted")              # run from a folder holding a json.py
+        os.makedirs(planted)
+        put(planted, "json.py", b'raise SystemExit("a json.py in the current folder was imported")\n')
+        lib9, g9, _ = fake_library(base, "lib9")
+        code, out = sh(pkg, "--game-dir", fwd(g9), *zd, cwd=planted)
+        r.check("run from a folder with a json.py: the helper doesn't import it",
+                code == 0 and "was imported" not in out and not mod_differs(pkg, g9), tail(out))
+
+        for name, args, answer in (("lib10", ["--yes"], b""), ("lib11", [], b"y\n")):
+            _, gy, _ = fake_library(base, name, dinput=OTHER_DINPUT)
+            code, out = sh(pkg, "--game-dir", fwd(gy), *zd, *args, stdin=answer)
+            d = get(gy, "dinput8.dll")
+            r.check(f"another mod's dinput8.dll, {'--yes' if args else 'answer y'}: replaced, the old one kept as dinput8.dll.backup",
+                    code == 0 and d is not None and hashlib.sha256(d).hexdigest() == OUR_DINPUT
+                    and get(gy, "dinput8.dll.backup") == OTHER_DINPUT, tail(out))
 
         lone = os.path.join(base, "lone")
         os.makedirs(lone)

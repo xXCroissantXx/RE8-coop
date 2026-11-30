@@ -1,11 +1,12 @@
 village-coop v{VERSION}: online co-op for Resident Evil Village (Steam, Windows)
+(On Linux or a Steam Deck, use village-coop-v{VERSION}-linux.tar.gz instead: it has its own INSTALL.txt.)
 
 INSTALL OR UPDATE (the same steps both times; an update keeps your settings)
 
   1. Close the game.
   2. Right-click the zip you downloaded > Extract All... > Extract.
      (Install.cmd doesn't work from inside the zip: extract it first.)
-  3. In the folder that opens, double-click Install.cmd.
+  3. In the window that opens, open the village-coop-v{VERSION} folder and double-click Install.cmd.
      - If Windows says "Windows protected your PC": click More info, then Run anyway.
        The installer is a plain script (install-village-coop.ps1, readable in Notepad); it isn't signed.
      - If your PC doesn't have Microsoft .NET 10 yet, the installer downloads Microsoft's .NET 10 installer from

@@ -77,7 +77,7 @@ can play together: the connection goes through Steam either way.
 1. Close the game.
 2. Download **village-coop-v0.4.1.zip** from the release page, right-click it > **Extract All...** > Extract.
    (Install.cmd doesn't work from inside the zip: it says so if you try.)
-3. Double-click **Install.cmd** in the extracted folder. It:
+3. In the window that opens, open the **village-coop-v0.4.1** folder and double-click **Install.cmd**. It:
    - finds Resident Evil Village in your Steam libraries;
    - installs **REFramework** (the tested nightly-01433 build, in the zip's `bundled` folder; each file's SHA-256 is
      checked before use);
@@ -110,7 +110,8 @@ version.
    ```
 
    It does the same as the Windows installer (finds the game in every Steam library, SD card included; installs the
-   bundled REFramework; copies the mod, removes files an older version had and keeps your settings; asks nothing).
+   bundled REFramework; copies the mod, removes files an older version had and keeps your settings; asks nothing unless another mod's
+   `dinput8.dll` is in the game folder).
    It also puts the Windows **.NET 10 runtime** into the game's own Proton folder
    (`steamapps/compatdata/1196590/pfx`), downloaded from Microsoft the first time (about 37 MB, SHA-512 checked).
    Nothing is installed on your Linux system and no `sudo` is needed. It needs `python3` (and `curl` for that

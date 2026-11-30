@@ -65,6 +65,11 @@ for inst, rx in (("install-village-coop.ps1", r'\$OurFiles = @\((.*?)\)'), ("ins
 for _, pinner, _, _, needs, _ in PACKAGES:
     for b in needs:
         assert BUNDLE[b][2] in text(pinner), f"{pinner} doesn't pin the {BUNDLE[b][1]} of {b}"
+# The docs say how .NET arrives; they must match BUNDLE_DOTNET (final review 2026-11-29).
+for f, marker in (("dev/package/THIRD-PARTY.txt", "(not in this package)"),
+                  ("dev/package/INSTALL-windows.txt", "downloads Microsoft's .NET 10 installer"),
+                  ("dev/package/INSTALL-linux.txt", "downloaded from Microsoft")):
+    assert (marker in text(f)) != BUNDLE_DOTNET, f"{f} doesn't match BUNDLE_DOTNET = {BUNDLE_DOTNET}: reword it (and README.md)"
 for f in ("install-village-coop.ps1", "Install.cmd", "Uninstall.cmd"):
     with open(os.path.join(ROOT, f), "rb") as fh:
         assert fh.read().isascii(), f + " must stay ASCII (Windows PowerShell 5.1 reads a file without a BOM as ANSI)"

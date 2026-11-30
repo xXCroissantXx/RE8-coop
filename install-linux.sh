@@ -84,8 +84,19 @@ mod_version() {   # mod_version <coop8_menu.lua>: its VERSION line's value, or n
     sed -n 's/^local VERSION = "\([0-9][0-9.]*\)".*/\1/p' "$1" | head -n 1
 }
 NEW_VERSION="$(mod_version "$HERE/reframework/autorun/coop8_menu.lua")"
-if [ "$UNINSTALL" = 0 ] && [ -z "$NEW_VERSION" ]; then
-    fail "The installer's files aren't next to it. Extract the whole archive first (right-click it > Extract > Extract archive here), then run bash install-linux.sh in the folder it makes."
+if [ "$UNINSTALL" = 0 ]; then   # the whole package next to the script: nothing left out of the extraction
+    missing=""
+    for f in "${OUR_FILES[@]}" "reframework/data/coopnet_config.json"; do
+        if [ ! -f "$HERE/$f" ]; then missing="$f"; break; fi
+    done
+    if [ -z "$NEW_VERSION" ] || [ -n "$missing" ]; then
+        fail "The installer's files aren't all next to it${missing:+ ($missing is missing)}. Extract the whole archive first (right-click it > Extract > Extract archive here), then run bash install-linux.sh in the folder it makes."
+    fi
+    if [ -d "$HERE/bundled" ]; then
+        for b in REFramework.zip csharp-api.zip; do
+            [ -f "$HERE/bundled/$b" ] || fail "bundled/$b is missing: the archive wasn't extracted completely. Nothing was changed. Extract the whole archive again, then run bash install-linux.sh."
+        done
+    fi
 fi
 if [ -n "$FRIEND_ID" ] && ! [[ "$FRIEND_ID" =~ ^7656119[0-9]{10}$ ]]; then
     fail "--friend-id: that doesn't look like a SteamID64 (17 digits starting with 7656119). Nothing was changed."
@@ -97,7 +108,7 @@ done
 [ -n "$PY" ] || fail "python3 was not found (it comes with SteamOS and nearly every Linux). Install python3 and run this again."
 
 # One small Python helper for the parts bash is bad at (zip, hashes, Steam's library list, JSON).
-helper() { "$PY" - "$@" <<'PYEOF'
+helper() { "$PY" -I - "$@" <<'PYEOF'
 import hashlib, json, os, re, sys, zipfile
 cmd, a = sys.argv[1], sys.argv[2:]
 try: sys.stdout.reconfigure(newline=chr(10))
@@ -238,7 +249,7 @@ fetch() {   # fetch <name> <url> <algo> <hash>: --zip-dir first, then bundled/, 
     else
         command -v curl >/dev/null || fail "curl was not found, and $1 has to be downloaded. Install curl and run this again."
         say "Downloading $1 ..."
-        curl -fL --retry 3 --proto '=https' --tlsv1.2 -o "$dst" "$2" || fail "Downloading $1 failed (internet connection?). Nothing was changed; run this again."
+        curl -fL --retry 3 --proto '=https' --tlsv1.2 -o "$dst" "$2" || fail "Downloading $1 failed (internet connection?). Nothing was changed; run this again. (Or download it yourself from $2 into the bundled folder next to install-linux.sh, then run this again.)"
     fi
     h="$(helper hash "$3" "$dst")"
     if [ "$h" != "$4" ]; then

@@ -59,6 +59,26 @@ $Dotnet = @{
 }
 $GameFolderName = "Resident Evil Village BIOHAZARD VILLAGE"
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
+$OurFiles = @(
+    "reframework\autorun\coop8_ghost.lua",
+    "reframework\autorun\coop8_story.lua",
+    "reframework\autorun\coop8_enemies.lua",
+    "reframework\autorun\coop8_world.lua",
+    "reframework\autorun\coop8_gimmicks.lua",
+    "reframework\autorun\coop8_revive.lua",
+    "reframework\autorun\coop8_menu.lua",
+    "reframework\autorun\coop8_weapons.lua",
+    "reframework\autorun\coop8_items.lua",
+    "reframework\autorun\coop8_goals.lua",
+    "reframework\autorun\coop8_carry.lua",
+    "reframework\autorun\coop8_join.lua",
+    "reframework\autorun\coop8_gamemenu.lua",
+    "reframework\autorun\coop8_lobby.lua",
+    "reframework\plugins\source\CoopNet.cs"
+)
+# Research and test tools from development builds; never part of a release (the save guard blocks saving).
+$DevFiles = @("reframework\autorun\coop8_dev.lua", "reframework\autorun\coop8_probe.lua", "reframework\autorun\coop8_saveguard.lua",
+              "reframework\autorun\coop8_flowtrace.lua", "reframework\data\coop8_run.lua")
 
 function Get-ModVersion($menu) {   # the VERSION line of a coop8_menu.lua, or $null
     if (-not (Test-Path -LiteralPath $menu)) { return $null }
@@ -67,8 +87,20 @@ function Get-ModVersion($menu) {   # the VERSION line of a coop8_menu.lua, or $n
     return $null
 }
 $NewVersion = Get-ModVersion (Join-Path $Here "reframework\autorun\coop8_menu.lua")
-if (-not $Uninstall -and -not $NewVersion) {
-    Fail "The installer's files aren't next to it (was it started from inside the zip?). Unzip first: right-click the village-coop zip > Extract All... > Extract, then double-click Install.cmd in the folder that opens."
+if (-not $Uninstall) {   # the whole package next to the script: not started from inside the zip, nothing left out
+    $missing = @(($OurFiles + "reframework\data\coopnet_config.json") | Where-Object { -not (Test-Path -LiteralPath (Join-Path $Here $_)) })
+    if (-not $NewVersion -or $missing.Count) {
+        $what = if ($missing.Count) { " ($($missing[0]) is missing)" } else { "" }
+        Fail "The installer's files aren't all next to it${what}: was it started from inside the zip, or not fully extracted? Unzip first: right-click the village-coop zip > Extract All... > Extract; in the window that opens, open the village-coop folder and double-click Install.cmd."
+    }
+    $bundledDir = Join-Path $Here "bundled"
+    if (Test-Path -LiteralPath $bundledDir) {
+        foreach ($f in $Files) {
+            if (-not (Test-Path -LiteralPath (Join-Path $bundledDir $f.Name))) {
+                Fail "bundled\$($f.Name) is missing: the zip wasn't extracted completely, or an antivirus removed it (REFramework's dinput8.dll is a common false alarm). Nothing was changed. Extract All again (and allow the file in your antivirus if it removed it), then run Install.cmd."
+            }
+        }
+    }
 }
 if ($FriendId -and $FriendId -notmatch '^7656119\d{10}$') {
     Fail "-FriendId: that doesn't look like a SteamID64 (17 digits starting with 7656119). Nothing was changed."
@@ -106,26 +138,6 @@ if ($running) { Fail "Resident Evil Village is running. Close the game and run t
 $Rf = Join-Path $GameDir "reframework"
 $Autorun = Join-Path $Rf "autorun"
 $VersionFile = Join-Path $Rf "data\village-coop-version.txt"
-$OurFiles = @(
-    "reframework\autorun\coop8_ghost.lua",
-    "reframework\autorun\coop8_story.lua",
-    "reframework\autorun\coop8_enemies.lua",
-    "reframework\autorun\coop8_world.lua",
-    "reframework\autorun\coop8_gimmicks.lua",
-    "reframework\autorun\coop8_revive.lua",
-    "reframework\autorun\coop8_menu.lua",
-    "reframework\autorun\coop8_weapons.lua",
-    "reframework\autorun\coop8_items.lua",
-    "reframework\autorun\coop8_goals.lua",
-    "reframework\autorun\coop8_carry.lua",
-    "reframework\autorun\coop8_join.lua",
-    "reframework\autorun\coop8_gamemenu.lua",
-    "reframework\autorun\coop8_lobby.lua",
-    "reframework\plugins\source\CoopNet.cs"
-)
-# Research and test tools from development builds; never part of a release (the save guard blocks saving).
-$DevFiles = @("reframework\autorun\coop8_dev.lua", "reframework\autorun\coop8_probe.lua", "reframework\autorun\coop8_saveguard.lua",
-              "reframework\autorun\coop8_flowtrace.lua", "reframework\data\coop8_run.lua")
 $OurNames = $OurFiles | ForEach-Object { Split-Path $_ -Leaf }
 function Remove-OldScripts {   # coop8_*.lua this version doesn't have: left by older versions
     foreach ($o in @(Get-ChildItem -LiteralPath $Autorun -Filter "coop8_*.lua" -File -ErrorAction SilentlyContinue)) {
@@ -193,7 +205,10 @@ try {
             Say "Downloading $name ..."
             $ProgressPreference = "SilentlyContinue"
             try { Invoke-WebRequest -Uri $url -OutFile $dst -UseBasicParsing }
-            catch { Fail "Downloading $name failed (internet connection?). Nothing was changed; run Install.cmd again." }
+            catch {
+                $hint = if ($name -eq $Dotnet.Name) { " Or install '.NET Runtime 10' (Windows x64) yourself from https://dotnet.microsoft.com/download/dotnet/10.0, then run Install.cmd again." } else { "" }
+                Fail "Downloading $name failed (internet connection?). Nothing was changed; run Install.cmd again.$hint"
+            }
         }
         $h = (Get-FileHash -LiteralPath $dst -Algorithm $algo).Hash.ToLower()
         if ($h -ne $want) {

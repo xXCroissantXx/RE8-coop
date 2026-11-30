@@ -1,16 +1,26 @@
 Third-party software
 
-REFramework (in the bundled folder)
+In the bundled folder
   bundled/REFramework.zip and bundled/csharp-api.zip are REFramework's official nightly-01433 build (commit
   d4611aef1d63effd3a736bdf9404ea702428017d), unchanged, from
   https://github.com/praydog/REFramework-nightly/releases/tag/nightly-01433-d4611aef1d63effd3a736bdf9404ea702428017d
-  Source code: https://github.com/praydog/REFramework
-  What for: the mod loader. The installer puts its dinput8.dll and its C# add-on next to re8.exe; the mod's
-  scripts run inside it. The installer checks both files' SHA-256 before using them.
+  What for: the mod loader. The installer puts its dinput8.dll and its C# add-on (csharp-api.zip) next to
+  re8.exe; the mod's scripts run inside it. The installer checks both files' SHA-256 before using them.
+
+  They hold, each under the MIT License (below) with its own copyright line:
+  - REFramework: dinput8.dll; in csharp-api.zip REFramework.NET.dll, AssemblyGenerator.dll, REFCoreDeps.dll.
+    Copyright (c) 2019 praydog. https://github.com/praydog/REFramework
+  - Roslyn, the C# compiler (in csharp-api.zip: Microsoft.CodeAnalysis.dll, Microsoft.CodeAnalysis.CSharp.dll).
+    Copyright (c) .NET Foundation and Contributors. All rights reserved. https://github.com/dotnet/roslyn
+  - Hexa.NET.ImGui (in csharp-api.zip: Hexa.NET.ImGui.dll).
+    Copyright (c) 2022 Juna Meinhold. https://github.com/HexaEngine/Hexa.NET.ImGui
+  - HexaGen.Runtime (in csharp-api.zip: HexaGen.Runtime.dll).
+    Copyright (c) 2023 Juna Meinhold. https://github.com/HexaEngine/HexaGen
+  - Ijwhost.dll (in csharp-api.zip), .NET's host for mixed C++ / .NET code, from Microsoft's
+    Microsoft.NETCore.App.Host package. Copyright (c) .NET Foundation and Contributors.
+    https://github.com/dotnet/runtime
 
   MIT License
-
-  Copyright (c) 2019 praydog
 
   Permission is hereby granted, free of charge, to any person obtaining a copy
   of this software and associated documentation files (the "Software"), to deal

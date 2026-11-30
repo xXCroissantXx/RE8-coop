@@ -6,8 +6,8 @@ exit /b %errorlevel%
 :unzip
 echo.
 echo   village-coop: unzip first.
-echo   Right-click the village-coop zip ^> Extract All... ^> Extract, then double-click Install.cmd
-echo   in the folder that opens. (Install.cmd doesn't work from inside the zip.)
+echo   Right-click the village-coop zip ^> Extract All... ^> Extract. In the window that opens,
+echo   open the village-coop folder and double-click Install.cmd there. (It doesn't work from inside the zip.)
 echo.
 pause
 exit /b 1
