@@ -975,7 +975,7 @@ local AIM_POSES = { [2100] = true, [2101] = true, [2102] = true, [2106] = true, 
 -- a look further round than LOOK_BEHIND (the camera in front, looking back at them) lets the head go back to rest.
 local LOOK = { { "Neck_1", 0.45 }, { "Head", 0.55 } }
 local LOOK_YAW_MAX, LOOK_PITCH_MAX, LOOK_BEHIND = 1.2, 0.6, 1.75
-local bend = { list = nil, pitch = 0, err = false }
+local bend = { list = nil, pitch = 0, err = false, root = nil, retry_t = 0 }
 local look = { list = nil, yaw = 0, pitch = 0 }
 local function qm(a, b)
     return { w = a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z, x = a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
@@ -985,24 +985,30 @@ local function joints_of(spec, what)
     local m, tr = G.motion, G.rtr
     local list = {}
     for _, e in ipairs(spec) do
-        local j = tr:call("getJointByName", e[1])
-        local idx = j and m:call("getJointIndexByNameHash", j:call("get_NameHash"))
+        local j = safe(tr.call, tr, "getJointByName", e[1])
+        local h = j and safe(j.call, j, "get_NameHash")
+        local idx = h and safe(m.call, m, "getJointIndexByNameHash", h)
         if j and idx and idx >= 0 then list[#list + 1] = { j = j, idx = idx, share = e[2] } end
     end
     log(what .. ": " .. #list .. " joints")
     return list
 end
--- turn each joint of list by its share of D(share) (a model-space rotation), taken into its parent's space
+-- turn each joint of list by its share of D(share) (a model-space rotation), taken into its parent's space; false when
+-- a joint can't be turned (its body is gone): the caller looks the joints up again
 local function turn(list, D_of)
     local m = G.motion
     for _, e in ipairs(list) do
-        local D = D_of(e.share)
-        local pw = m:call("getWorldRotation", m:call("getParentJointIndex", e.idx))
-        local al = m:call("getCalculatedLocalRotation", e.idx)
-        local P = { w = pw.w, x = pw.x, y = pw.y, z = pw.z }
-        local n = qm(qm(qm({ w = P.w, x = -P.x, y = -P.y, z = -P.z }, D), P), { w = al.w, x = al.x, y = al.y, z = al.z })
-        e.j:call("set_LocalRotation", Quaternion.new(n.w, n.x, n.y, n.z))
+        local ok = pcall(function()
+            local D = D_of(e.share)
+            local pw = m:call("getWorldRotation", m:call("getParentJointIndex", e.idx))
+            local al = m:call("getCalculatedLocalRotation", e.idx)
+            local P = { w = pw.w, x = pw.x, y = pw.y, z = pw.z }
+            local n = qm(qm(qm({ w = P.w, x = -P.x, y = -P.y, z = -P.z }, D), P), { w = al.w, x = al.x, y = al.y, z = al.z })
+            e.j:call("set_LocalRotation", Quaternion.new(n.w, n.x, n.y, n.z))
+        end)
+        if not ok then return false end
     end
+    return true
 end
 local function about(ax, ay, az, ang)
     local sh = math.sin(ang / 2)
@@ -1010,6 +1016,13 @@ local function about(ax, ay, az, ang)
 end
 local function apply_bend()
     if coop8_ghost_gen ~= GEN or G.state ~= "ready" or not G.shown or not G.motion then bend.list, look.list = nil, nil return end
+    -- The joint lists belong to the body they were taken from. A load here builds the friend's body again, and this
+    -- doesn't run during a load (PrepareRendering waits for play), so the body is compared, as the blink does: v0.4.2
+    -- turned the old body's joints after every load, "set_LocalRotation" thrown ~120 times a second and the head
+    -- still, until the friend restarted (bots, 2026-11-30, t_look_after_load.py).
+    if bend.root ~= G.root then bend.list, look.list, bend.root = nil, nil, G.root end
+    local now = os.clock()
+    if now < bend.retry_t then return end                -- a joint failed: look again in a moment, not every frame
     if coop8_ghost_pose_active and coop8_ghost_pose_active() then return end
     local s = coop8_friend_last
     local aiming = G.upper_clip ~= nil and AIM_POSES[G.upper_clip] == true
@@ -1021,7 +1034,10 @@ local function apply_bend()
         bend.list = bend.list or joints_of(BEND, "aim bend")
         local sx, sz = 1, 0
         if coop8_ghost_bend_axis == "z" then sx, sz = 0, 1 end
-        turn(bend.list, function(share) return about(sx, 0, sz, coop8_ghost_pitch_sign * bend.pitch * share) end)
+        if not turn(bend.list, function(share) return about(sx, 0, sz, coop8_ghost_pitch_sign * bend.pitch * share) end) then
+            bend.list, bend.retry_t = nil, now + 1.0
+            return
+        end
     end
     -- not aiming: the head, by the look yaw and pitch
     local hy, hp = 0, 0
@@ -1033,9 +1049,10 @@ local function apply_bend()
     look.pitch = look.pitch + (hp - look.pitch) * 0.25
     if math.abs(look.yaw) + math.abs(look.pitch) >= 0.01 then
         look.list = look.list or joints_of(LOOK, "head look")
-        turn(look.list, function(share)
+        local ok = turn(look.list, function(share)
             return qm(about(0, 1, 0, look.yaw * share), about(1, 0, 0, coop8_ghost_pitch_sign * look.pitch * share))
         end)
+        if not ok then look.list, bend.retry_t = nil, now + 1.0 end
     end
 end
 coop8_ghost_bend_state = function() return bend, look end
