@@ -462,8 +462,8 @@ local function mesh_loaded(path, folder)
 end
 local function put_on_look(c, folder)
     for i, p in ipairs(c.parts) do
+        local go = new_object("coop8_friend_look" .. i, folder)
         local ok, err = pcall(function()
-            local go = new_object("coop8_friend_look" .. i, folder)
             if not go then error("create failed") end
             safe(go.call, go, "set_DrawSelf", false)
             local m = add(go, "via.render.Mesh")
@@ -481,7 +481,10 @@ local function put_on_look(c, folder)
             tr:call("set_SameJointsConstraint", true)
             LOOK.objs[#LOOK.objs + 1] = go
         end)
-        if not ok then log("look: part " .. p .. " of " .. c.name .. ": " .. tostring(err)) end
+        if not ok then
+            if go then pcall(go.call, go, "destroy", go) end     -- (not left undrawn and forgotten)
+            log("look: part " .. p .. " of " .. c.name .. ": " .. tostring(err))
+        end
     end
 end
 local function update_look(now)
@@ -510,6 +513,9 @@ local function update_look(now)
         ask_look_files(c)
         LOOK.wait_t0, LOOK.probe_t = now, 0
     end
+    -- each body gets its own LOOK_WAIT s (review 2026-11-30: a body built again after a load kept the first wait's
+    -- start, so one probe that missed made the friend Ethan for the rest of the session)
+    if LOOK.probe_root ~= G.root then LOOK.probe_root, LOOK.wait_t0 = G.root, now end
     if now < (LOOK.probe_t or 0) then return end
     LOOK.probe_t = now + 0.25
     local folder = safe(G.root.call, G.root, "get_Folder")
@@ -910,8 +916,8 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
     log("friend's body parts: " .. s)
 end
 -- Our character (coop8_my_look, the co-op menus' "Your character") for the friend: "look <key>" when it changes
--- (looked at every second; held back like gparts while this game joins), and in the re-sync. The friend's is put on
--- their body here (update_look); a key this version doesn't know is Ethan.
+-- (looked at every second; a joining game sends it too, like gparts: coop8_join.lua's ALLOW), and in the re-sync. The
+-- friend's is put on their body here (update_look); a key this version doesn't know is Ethan.
 local look_t, look_sent = -100, nil
 local function send_look(now)
     if now - look_t < 1 or not coop8_send_event then return end
