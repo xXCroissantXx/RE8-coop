@@ -75,6 +75,7 @@ $OurFiles = @(
     "reframework\autorun\coop8_gamemenu.lua",
     "reframework\autorun\coop8_lobby.lua",
     "reframework\autorun\coop8_pausemenu.lua",
+    "reframework\autorun\coop8_kit.lua",
     "reframework\plugins\source\CoopNet.cs"
 )
 # Research and test tools from development builds; never part of a release (the save guard blocks saving).

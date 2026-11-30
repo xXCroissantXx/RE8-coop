@@ -4,7 +4,7 @@
 -- put back after.
 if not (coop8_set_look and coop8_look_by_key) then return "FAIL: no coop8_set_look" end
 local before = coop8_my_look or "ethan"
-local pick = before == "heisenberg" and "luiza" or "heisenberg"
+local pick = before == "heisenberg" and "rose" or "heisenberg"
 local ME = { t0 = os.clock(), sent = {} }
 TLS = ME
 local orig = coop8_send_event

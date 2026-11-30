@@ -13,7 +13,7 @@ local function safe(f, ...) local ok, r = pcall(f, ...) if ok then return r end 
 local ref_log = log
 local function log(msg) if ref_log then pcall(ref_log.info, "[coop8_menu] " .. tostring(msg)) end end
 
-local VERSION = "0.4.4"
+local VERSION = "0.4.5"
 local OPEN_KEY = 0x78     -- F9
 local SETTINGS_FILE = "coop8_menu.json"
 
@@ -143,11 +143,10 @@ local function session_page()
     end }
 end
 
--- Your character (2026-11-30, from Molded Together's "You appear as"): who the friend sees you as (COOP8_LOOKS,
--- coop8_ghost.lua). A page of the five groups, then a group's characters, six lines a page at most (the pause menu's
--- rows; "More..." goes on). Picking one keeps it in the settings and coop8_ghost.lua sends it. Your own view stays.
-local LOOK_GROUPS = { "Heroes", "Villains", "Villagers", "Soldiers", "Monsters" }
-local LOOK_ROWS = 6
+-- Your character (2026-11-30, from Molded Together's "You appear as"; cut to Ethan, Chris, Rose and Heisenberg the same
+-- day): who the friend sees you as (COOP8_LOOKS, coop8_ghost.lua). One page: each character, and a line for a group
+-- (Chris) that opens its page (his outfits). Picking one keeps it in the settings and coop8_ghost.lua sends it; in
+-- third person we see ourselves as them too (coop8_ghost.lua update_self).
 local function look_name() return coop8_look_by_key and coop8_look_by_key(S.look).name or "Ethan" end
 function coop8_set_look(key)
     local c = coop8_look_by_key and coop8_look_by_key(key)
@@ -160,38 +159,31 @@ function coop8_set_look(key)
 end
 -- the "Your character" page; open(page) / back() are the menu's (F9's or the pause menu's)
 function coop8_look_pages(open, back)
-    local function in_group(g)
-        local list = {}
-        for _, c in ipairs(COOP8_LOOKS or {}) do if c.group == g then list[#list + 1] = c end end
-        return list
+    local function pick_line(c, label)
+        return { label = label or c.name, value = (S.look == c.key) and "picked" or nil,
+            hint = "You are " .. c.name .. ": your friend sees you as them, and so do you in third person.",
+            run = function() coop8_set_look(c.key) end }
     end
-    local function group_page(g, from)
+    local function group_page(g)
         return { title = g, build = function()
-            local list = in_group(g)
-            local room = LOOK_ROWS - 1                                   -- the last line is Back
-            local more = #list - from + 1 > room
-            if more then room = room - 1 end                             -- ... and More... before it
             local lines = {}
-            for i = from, math.min(#list, from + room - 1) do
-                local c = list[i]
-                lines[#lines + 1] = { label = c.name, value = (S.look == c.key) and "picked" or nil,
-                    hint = "Your friend sees you as " .. c.name .. ". Your own view stays the same.",
-                    run = function() coop8_set_look(c.key) end }
-            end
-            if more then
-                local nxt = from + room
-                lines[#lines + 1] = { label = "More...", value = string.format("%d-%d of %d", from, nxt - 1, #list),
-                    hint = "The rest of the " .. g:lower() .. ".", run = function() open(group_page(g, nxt)) end }
-            end
+            for _, c in ipairs(COOP8_LOOKS or {}) do if c.group == g then lines[#lines + 1] = pick_line(c, c.short) end end
             lines[#lines + 1] = { label = "Back", hint = "", run = function() back() end }
             return lines
         end }
     end
     return { title = "Your character", build = function()
-        local lines = {}
-        for _, g in ipairs(LOOK_GROUPS) do
-            lines[#lines + 1] = { label = g, value = tostring(#in_group(g)), hint = "Who your friend sees you as.",
-                run = function() open(group_page(g, 1)) end }
+        local lines, seen = {}, {}
+        local mine = coop8_look_by_key and coop8_look_by_key(S.look)
+        for _, c in ipairs(COOP8_LOOKS or {}) do
+            if not c.group then
+                lines[#lines + 1] = pick_line(c)
+            elseif not seen[c.group] then
+                seen[c.group] = true
+                local g = c.group
+                lines[#lines + 1] = { label = g, value = (mine and mine.group == g) and (mine.short or "picked") or nil,
+                    hint = g .. "'s outfits.", run = function() open(group_page(g)) end }
+            end
         end
         lines[#lines + 1] = { label = "Back", hint = "", run = function() back() end }
         return lines
@@ -199,7 +191,7 @@ function coop8_look_pages(open, back)
 end
 local function look_item(open, back)
     return { label = function() return "Your character", look_name() end,
-        hint = "Who your friend sees you as: Chris, Rose, Heisenberg, a Lycan... Your own view stays the same.",
+        hint = "Who you are: Ethan, Chris (three outfits), Rose or Heisenberg. Your friend sees you as them, and so do you in third person.",
         run = function() open(coop8_look_pages(open, back)) end }
 end
 

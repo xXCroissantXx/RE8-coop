@@ -12,6 +12,9 @@
 --     (InventoryManager histories);
 --   * supplies (ResourceItem folders): with "Supplies: One shared world" (F9, the default) the friend's pickup takes
 --     it out of my world; with "Each your own" both of us can pick it up.
+--   * Lei and treasures (worth Lei) are always each your own (owner 2026-11-30: "make the players lei balance not
+--     shared"): the friend's pickup neither takes one out of my world nor puts it in my bag (coop8_kit.lua keeps our
+--     Lei and upgrades across worlds);
 --   * enemy drops and crate contents are left alone: each game makes its own (enemy drops come out of the
 --     ItemSpawnInfo_EmDrop_NN slots, which are in ItemSet folders: they are left out by name);
 --   * what you discard in your inventory goes to the friend: on their ground at your spot when their game can put it
@@ -97,9 +100,20 @@ local function give(item, count)
     return true
 end
 
+-- Lei and treasures (app.ItemCategory Money 8, Treasure 12): each player's own wherever they lie
+local OWN_CATS = { [8] = true, [12] = true }
+local function each_own(item)
+    local s = sdk.get_managed_singleton("app.ItemSpecification")
+    local spec = s and item and item ~= 0 and safe(s.call, s, "findItemSpec", item)
+    local c = spec and safe(spec.call, spec, "categoryOf")
+    local v = c and safe(c.get_field, c, "V")
+    return v ~= nil and OWN_CATS[v] == true
+end
+coop8_items_each_own = each_own      -- (for the tests)
 -- The friend picked up placement `id` (item, count). Returns true when it's settled here.
 local function apply(id, item, count, c)
     if not c then return false end
+    if each_own(item) then return true end   -- Lei / a treasure: theirs; ours stays here for us
     local key = not is_supply(id)
     if key and item and item ~= 0 then
         if give(item, count or 1) then log("friend's key item " .. id .. " (" .. item .. "): queued for my inventory") end

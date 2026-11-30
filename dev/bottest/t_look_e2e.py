@@ -43,7 +43,7 @@ def main():
         print("SKIP setup: no body of B in A's game")
         return 0
     before = lua("B", "return coop8_my_look or 'ethan'")
-    pick = "luiza" if before == "heisenberg" else "heisenberg"
+    pick = "rose" if before == "heisenberg" else "heisenberg"
     n = lua("A", "return #coop8_look_by_key('%s').parts" % pick)
     lua("B", "coop8_set_look('%s') return 1" % pick)
     ok1, st1 = wait_a("%s true %s" % (pick, n))

@@ -67,7 +67,7 @@ function coop8_join_following() return J.role == "guest" or (J.role == "joiner" 
 -- saw the joiner as Ethan for the whole join, and a host's discard came back to the host while the joiner kept it too
 -- (review).
 local ALLOW = { "^hello", "^join", "^erank ", "^goalsask$", "^gparts ", "^wequip ", "^wres ", "^wpose ", "^wsnd ", "^wshot ",
-    "^wlegs ", "^wext ", "^wjack ", "^wpick ", "^wcarry ", "^lobbystart ", "^look ", "^idrop ", "^idropok " }
+    "^wlegs ", "^wext ", "^wjack ", "^wpick ", "^wcarry ", "^wback ", "^wparts ", "^lobbystart ", "^look ", "^idrop ", "^idropok " }
 function coop8_join_allows(text)
     if coop8_join_gen ~= GEN or J.role ~= "joiner" then return true end
     for _, p in ipairs(ALLOW) do if tostring(text):find(p) then return true end end

@@ -1,33 +1,32 @@
--- t_look_list.lua (dev test): the characters a player can appear as (COOP8_LOOKS, coop8_ghost.lua) are well formed:
--- Ethan first (the body's own meshes, no parts), every key unique and plain, every other entry a folder and its parts
--- as lowercase file paths (the game knows a loaded file by the exact text asked for; the list's spelling is lowercase),
--- groups from the menu's five; coop8_look_by_key finds a key and gives Ethan for one it doesn't know (a newer
--- version's character).
-if type(COOP8_LOOKS) ~= "table" or not coop8_look_by_key then return "FAIL: no COOP8_LOOKS / coop8_look_by_key" end
-local GROUPS = { Heroes = true, Villains = true, Villagers = true, Soldiers = true, Monsters = true }
-local bad, seen, parts = {}, {}, 0
+-- t_look_list.lua (dev test): the characters (COOP8_LOOKS, coop8_ghost.lua; cut to Ethan, Chris, Rose and Heisenberg
+-- 2026-11-30). Ethan first; Chris's three outfits on the "Chris" page; every character but Ethan with a dir, parts, a
+-- number lift, its physics files and guns well formed; a key this version doesn't know (v0.4.4's "chris", a newer
+-- version's) is Ethan.
+if not (COOP8_LOOKS and coop8_look_by_key) then return "FAIL: no character list" end
+local bad = {}
+local want = { "ethan", "chris_coat", "chris_gear", "chris_nv", "rose", "heisenberg" }
+for i, k in ipairs(want) do
+    if not COOP8_LOOKS[i] or COOP8_LOOKS[i].key ~= k then bad[#bad + 1] = "entry " .. i .. " is " .. tostring(COOP8_LOOKS[i] and COOP8_LOOKS[i].key) .. ", want " .. k end
+end
+if #COOP8_LOOKS ~= #want then bad[#bad + 1] = #COOP8_LOOKS .. " characters, want " .. #want end
+local parts = 0
 for i, c in ipairs(COOP8_LOOKS) do
-    local k = tostring(c.key)
-    if type(c.key) ~= "string" or not c.key:match("^[a-z0-9_]+$") then bad[#bad + 1] = i .. ": key" end
-    if seen[k] then bad[#bad + 1] = k .. ": twice" end
-    seen[k] = true
-    if type(c.name) ~= "string" or c.name == "" then bad[#bad + 1] = k .. ": name" end
-    if not GROUPS[c.group] then bad[#bad + 1] = k .. ": group " .. tostring(c.group) end
-    if i == 1 then
-        if k ~= "ethan" or c.parts ~= nil then bad[#bad + 1] = "first isn't Ethan without parts" end
-    elseif type(c.dir) ~= "string" or type(c.parts) ~= "table" or #c.parts == 0 then
-        bad[#bad + 1] = k .. ": no folder / parts"
-    else
-        for _, p in ipairs(c.parts) do
-            parts = parts + 1
-            if not (c.dir .. p):match("^[a-z0-9_/]+$") then bad[#bad + 1] = k .. ": path " .. c.dir .. p end
-        end
+    if i > 1 then
+        if type(c.dir) ~= "string" or type(c.parts) ~= "table" or #c.parts == 0 then bad[#bad + 1] = c.key .. ": no dir / parts" end
+        if type(c.lift) ~= "number" or math.abs(c.lift) > 0.15 then bad[#bad + 1] = c.key .. ": lift " .. tostring(c.lift) end
+        if c.chain ~= nil and type(c.chain) ~= "string" then bad[#bad + 1] = c.key .. ": chain" end
+        for pi, p in pairs(c.part_chain or {}) do if not c.parts[pi] or type(p) ~= "string" then bad[#bad + 1] = c.key .. ": part_chain " .. tostring(pi) end end
+        if c.facial and (not c.parts[c.facial[1]] or type(c.facial[2]) ~= "string") then bad[#bad + 1] = c.key .. ": facial" end
+        if c.flare and (type(c.flare[1]) ~= "number" or type(c.flare[2]) ~= "number") then bad[#bad + 1] = c.key .. ": flare" end
+        for k, g in pairs(c.guns or {}) do if g ~= false and type(g) ~= "string" then bad[#bad + 1] = c.key .. ": gun " .. k end end
+        if (c.group ~= nil) ~= (c.short ~= nil) then bad[#bad + 1] = c.key .. ": group without short name" end
+        parts = parts + #c.parts
     end
 end
-local unk = coop8_look_by_key("no_such_one")
-if not unk or unk.key ~= "ethan" then bad[#bad + 1] = "an unknown key isn't Ethan" end
-if not coop8_look_by_key(nil) or coop8_look_by_key(nil).key ~= "ethan" then bad[#bad + 1] = "nil isn't Ethan" end
-local h = coop8_look_by_key("heisenberg")
-if not h or h.name ~= "Heisenberg" then bad[#bad + 1] = "heisenberg not found" end
+for _, k in ipairs({ "chris_coat", "chris_gear", "chris_nv" }) do
+    if coop8_look_by_key(k).group ~= "Chris" then bad[#bad + 1] = k .. " not on Chris's page" end
+end
+if coop8_look_by_key("chris").key ~= "ethan" then bad[#bad + 1] = "v0.4.4's chris isn't Ethan here" end
+if coop8_look_by_key("no_such_one").key ~= "ethan" then bad[#bad + 1] = "an unknown key isn't Ethan" end
 return (#bad == 0 and "PASS" or "FAIL") .. string.format(" %d characters, %d parts; problems: %s", #COOP8_LOOKS, parts,
-    #bad > 0 and table.concat(bad, "; ") or "none")
+    #bad == 0 and "none" or table.concat(bad, "; "))

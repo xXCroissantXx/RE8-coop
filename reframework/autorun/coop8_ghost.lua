@@ -20,6 +20,7 @@ coop8_ghost_gen = GEN
 -- The previous copy's body is removed first: reloading this script left the old body standing frozen where it was
 -- (seen as a second Ethan with its hands down next to the real one, 2026-11-27).
 if coop8_ghost_destroy then pcall(coop8_ghost_destroy) end
+if coop8_ghost_self_off then pcall(coop8_ghost_self_off) end      -- (and our own character's meshes, third person)
 
 local function safe(f, ...) local ok, r = pcall(f, ...) if ok then return r end return nil end
 local ref_log = log
@@ -80,86 +81,74 @@ local PARTS = {   -- root first; the others follow its joints (SameJointsConstra
     { "coop8_friend_Hair", "1240/ch01_1240_Hair" },
 }
 
--- Characters (2026-11-30, owner: "add a character selector in like how re7 had"): each player picks who the other sees
--- them as (the co-op menus' "Your character", coop8_menu.lua); the pick goes over as "look <key>" and the friend's body
--- here wears that character's meshes on its own skeleton, so Ethan's animations drive them all (SameJointsConstraint
--- matches the joints by name). Paths are the game's file list's (lowercase: the game finds a file whatever the case,
--- and knows a loaded one by the exact text it was asked for); every character here was put on the friend's body on
--- bot B 2026-11-30 and looked at (dev/bottest/snip/look_show.lua). The bosses' big forms (Dimitrescu's dragon,
--- Heisenberg's machine, Moreau's fish, Urias, the Duke) don't fit a body Ethan's size and aren't here.
--- Generated from the file list by dev/gen_looks.py.
+-- Characters (2026-11-30, owner: "add a character selector in like how re7 had"; cut down the same day: "lets just have
+-- chris and all of his outfits, rose from the dlc and hesienberg ... rigged correctly for animation ... if they have
+-- physics objects attached to the model those work properly"). Each player picks who the other sees them as (the co-op
+-- menus' "Your character", coop8_menu.lua); the pick goes over as "look <key>" and the friend's body is built from that
+-- character's own meshes: its first mesh is the animated root, so the character keeps its own skeleton (its own
+-- proportions, its own hair / jacket / coat bones) and Ethan's clips drive the joints it shares with him; its other
+-- meshes follow the root's joints (SameJointsConstraint). Before (v0.4.4) the meshes followed Ethan's skeleton, and a
+-- joint with the same name as one of Ethan's took Ethan's place: Rose's jacket and hair were pulled to his.
+-- Found on bot B 2026-11-30 (dev/bottest/snip/_lookrig.lua, _chainscan.lua, _chainmeasure.lua):
+--   chain    the root's via.motion.Chain (each character's own: Chris's and Heisenberg's hair, Rose's jacket, hair and
+--            hood); part_chain[i] one on part i. The coats are GPU cloth in the game, whose asset a script can't set:
+--            Moreau's coat chain from the game's model gallery drives their coat_N_2..4 bones (16-47 degrees on a turn)
+--   jcns     constraint files besides the common twist and muscle ones (the game's player has those three layers)
+--   facial   { part, bank }: that part plays the character's own facial idle clip (the bank's FacialBasic list,
+--            clip 0: blinks, eyelids moving 26-29 degrees). Heisenberg has none (his facial bank holds only his
+--            cutscenes' lists): his face stays still, behind his dark glasses
+--   lift     m the root stands above the friend's place: Ethan's clips put the hip at Ethan's height, so a character
+--            with longer legs stood in the floor (the ankles' height in the stand clip against the bind pose)
+--   flare    { bone, degrees }: a coat on a chain doesn't drape over what is under it as the game's cloth does (Chris's
+--            holster showed through his coat, owner 2026-11-30): each strand's coat_N_<bone> is turned outward from the
+--            hip by that much before drawing (8 degrees covered it on bot B; 14 flared the coat too wide)
+--   guns     the character's own weapon models, drawn in place of the friend's own of the same kind (coop8_weapons.lua
+--            gun_kind: handgun, shotgun, machinegun, sniper, magnum, grenadelauncher, knife, bomb; owner 2026-11-30:
+--            "match the weapon type", so a kind the character has no gun of shows the friend's own); false = not
+--            drawn (Heisenberg fights with his hammer and his powers: his guns' shots come from his empty hand)
+--   bank     the character's own third-person motion bank (owner 2026-11-30, Ethan's aiming and knife clipped through
+--            Chris's body: "use their own animations"): the same clip ids as Ethan's (stand 10, walk 20-23, jog 25-28,
+--            crouch 12 and 40-43 by name in all three, bots 2026-11-30) and the same weapon bank types (knife 30,
+--            handgun 100, shotgun 115, machinegun 120...); bank_types = those it has. For any other type the body
+--            plays Ethan's bank (use_bank_for). Heisenberg's (Mercenaries) bank is first-person arms: he keeps Ethan's
+--   group / short   the menu page the character is on (Chris's outfits) and its name there
+local GALLERY_COAT = "character/ch/prefab/gallery/ch04_0000/ch04_0001.chain"
+local CHRIS_GUNS = { handgun = "character/it/it02/005/it02_005_handgun_chris", machinegun = "character/it/it02/065/it02_065_machinegun_houndwolf01",
+    sniper = "character/it/it02/075/it02_075_sniperrifle_houndwolf", knife = "character/it/it01/025/it01_025_blade_chrisknife",
+    bomb = "character/it/it01/305/it01_305_bomb_chris01" }
+local CHRIS_BANK = "_ge/character/ch/animation/ch01_1000/motbank/ch01_2100bank.motbank"
+local CHRIS_BANK_TYPES = { [0] = true, [1] = true, [30] = true, [100] = true, [101] = true, [102] = true, [115] = true, [120] = true,
+    [150] = true, [200] = true, [220] = true, [230] = true, [260] = true, [300] = true, [400] = true }
+local NO_GUNS = { handgun = false, shotgun = false, machinegun = false, sniper = false, magnum = false, grenadelauncher = false }
 COOP8_LOOKS = {
-    { key = "ethan", name = "Ethan", group = "Heroes" },
-    { key = "chris", name = "Chris", group = "Heroes", dir = "_ge/character/ch/ch01/1300/",
-      parts = { "1301/ch01_1301_upperbody", "1302/ch01_1302_lowerbody", "1320/ch01_1320_face", "1340/ch01_1340_hair", "1350/ch01_1350_rhand", "1360/ch01_1360_lhand" } },
-    { key = "chris_nv", name = "Chris (night vision)", group = "Heroes", dir = "_ge/character/ch/ch01/2100/",
-      parts = { "2101/ch01_2101_upperbody", "2102/ch01_2102_lowerbody", "2120/ch01_2120_head", "2140/ch01_2140_hair", "2150/ch01_2150_rhand", "2160/ch01_2160_lhand", "2180/ch01_2180_nightvision" } },
-    { key = "chris_coat", name = "Chris (coat)", group = "Heroes", dir = "character/ch/ch09/3000/",
-      parts = { "3000/ch09_3000_body", "3001/ch09_3001_gpucloth", "3020/ch09_3020_face", "3030/ch09_3030_eyes", "3040/ch09_3040_hair" } },
-    { key = "chris_gear", name = "Chris (gear)", group = "Heroes", dir = "character/ch/ch09/3200/",
-      parts = { "3200/ch09_3200_body", "3220/ch09_3220_face", "3240/ch09_3240_hair" } },
-    { key = "rose", name = "Rose", group = "Heroes", dir = "_ge/character/ch/ch01/6000/",
-      parts = { "6000/ch01_6000_body", "6001/ch01_6001_jacket", "6004/ch01_6004_slingbelt", "6020/ch01_6020_rose_face", "6030/ch01_6030_rose_eyes", "6040/ch01_6040_hair", "6050/ch01_6050_hand_r", "6060/ch01_6060_hand_l" } },
-    { key = "mia", name = "Mia", group = "Heroes", dir = "character/ch/ch09/0500/",
-      parts = { "0500/ch09_0500_body", "0520/ch09_0520_face", "0530/ch09_0530_eyes", "0540/ch09_0540_hair" } },
-    { key = "dimitrescu", name = "Lady Dimitrescu", group = "Villains", dir = "character/ch/ch02/1000/",
-      parts = { "1000/ch02_1000_body", "1001/ch02_1001_gpucloth", "1020/ch02_1020_face", "1030/ch02_1030_eyes", "1040/ch02_1040_hair" } },
-    { key = "bela", name = "Bela", group = "Villains", dir = "character/ch/ch02/0000/",
-      parts = { "0000/ch02_0000_body", "0020/ch02_0020_face", "0040/ch02_0040_bela_hair" } },
-    { key = "cassandra", name = "Cassandra", group = "Villains", dir = "character/ch/ch02/0100/",
-      parts = { "0100/ch02_0100_body", "0120/ch02_0120_face", "0140/ch02_0140_cassandra_hair" } },
-    { key = "daniela", name = "Daniela", group = "Villains", dir = "character/ch/ch02/0200/",
-      parts = { "0200/ch02_0200_body", "0201/ch02_0201_gpucloth", "0220/ch02_0220_face", "0240/ch02_0240_daniela_hair" } },
-    { key = "donna", name = "Donna", group = "Villains", dir = "character/ch/ch05/1000/",
-      parts = { "1000/ch05_1000_body" } },
-    { key = "moreau", name = "Moreau", group = "Villains", dir = "character/ch/ch04/0000/",
-      parts = { "0000/ch04_0000_body", "0001/ch04_0001_gpucloth", "0020/ch04_0020_face", "0030/ch04_0030_eyes", "0040/ch04_0040_hair" } },
-    { key = "heisenberg", name = "Heisenberg", group = "Villains", dir = "character/ch/ch03/5000/",
-      parts = { "5000/ch03_5000_body", "5001/ch03_5001_gpucloth", "5020/ch03_5020_face", "5030/ch03_5030_eyes", "5040/ch03_5040_hair", "5050/ch03_5050_glasses" } },
-    { key = "miranda", name = "Mother Miranda", group = "Villains", dir = "character/ch/ch09/4000/",
-      parts = { "4000/ch09_4000_body", "4001/ch09_4001_gpucloth", "4020/ch09_4020_face", "4030/ch09_4030_eyes", "4040/ch09_4040_hair" } },
-    { key = "elena", name = "Elena", group = "Villagers", dir = "character/ch/ch10/0600/",
-      parts = { "0600/ch10_0600_body", "0601/ch10_0601_gpucloth", "0620/ch10_0620_elena_face", "0630/ch10_0630_eyes", "0640/ch10_0640_hair" } },
-    { key = "luiza", name = "Luiza", group = "Villagers", dir = "character/ch/ch10/0700/",
-      parts = { "0700/ch10_0700_body", "0701/ch10_0701_gpucloth", "0720/ch10_0720_luiza_face", "0740/ch10_0740_hair" } },
-    { key = "leonardo", name = "Leonardo", group = "Villagers", dir = "character/ch/ch10/0800/",
-      parts = { "0800/ch10_0800_body", "0801/ch10_0801_gpucloth", "0820/ch10_0820_leonard_face", "0830/ch10_0830_eyes", "0840/ch10_0840_hair" } },
-    { key = "grigori", name = "Grigori", group = "Villagers", dir = "character/ch/ch10/0100/",
-      parts = { "0100/ch10_0100_grigori", "0101/ch10_0101_gpucloth", "0120/ch10_0120_grigori_face", "0130/ch10_0130_eyes", "0140/ch10_0140_grigori_hair" } },
-    { key = "anton", name = "Anton", group = "Villagers", dir = "character/ch/ch10/0200/",
-      parts = { "0200/ch10_0200_body", "0201/ch10_0201_gpucloth", "0220/ch10_0220_anton_face", "0240/ch10_0240_hair" } },
-    { key = "sebastian", name = "Sebastian", group = "Villagers", dir = "character/ch/ch10/0300/",
-      parts = { "0300/ch10_0300_body", "0301/ch10_0301_gpucloth", "0320/ch10_0320_sebastian_face", "0340/ch10_0340_hair" } },
-    { key = "roxana", name = "Roxana", group = "Villagers", dir = "character/ch/ch10/0500/",
-      parts = { "0500/ch10_0500_body", "0501/ch10_0501_gpucloth", "0520/ch10_0520_roxana_face", "0540/ch10_0540_hair" } },
-    { key = "houndwolf1", name = "Hound Wolf 1", group = "Soldiers", dir = "character/ch/ch09/3500/",
-      parts = { "3500/ch09_3500_body" } },
-    { key = "houndwolf2", name = "Hound Wolf 2", group = "Soldiers", dir = "character/ch/ch09/3600/",
-      parts = { "3600/ch09_3600_body", "3601/ch09_3601_gpucloth" } },
-    { key = "houndwolf3", name = "Hound Wolf 3", group = "Soldiers", dir = "character/ch/ch09/3700/",
-      parts = { "3700/ch09_3700_body", "3701/ch09_3701_gpucloth" } },
-    { key = "houndwolf4", name = "Hound Wolf 4", group = "Soldiers", dir = "character/ch/ch09/3800/",
-      parts = { "3800/ch09_3800_body" } },
-    { key = "houndwolf5", name = "Hound Wolf 5", group = "Soldiers", dir = "character/ch/ch09/3900/",
-      parts = { "3900/ch09_3900_body", "3901/ch09_3901_gpucloth" } },
-    { key = "soldier_mask", name = "Soldier (masked)", group = "Soldiers", dir = "character/ch/ch09/5000/",
-      parts = { "5000/ch09_5000_body", "5020/ch09_5020_face" } },
-    { key = "soldier_helmet", name = "Soldier (helmet)", group = "Soldiers", dir = "character/ch/ch09/5100/",
-      parts = { "5100/ch09_5100_body" } },
-    { key = "canino", name = "Canino", group = "Soldiers", dir = "_ge/character/ch/ch20/1000/",
-      parts = { "1001/ch20_1001_canine_upperbody", "1002/ch20_1002_gpucloth", "1020/ch20_1020_canine_face" } },
-    { key = "agent", name = "Agent", group = "Soldiers", dir = "character/ch/ch09/6500/",
-      parts = { "6500/ch09_6500_body", "6520/ch09_6520_face", "6540/ch09_6540_hair", "6550/ch09_6550_agent_earphone" } },
-    { key = "lycan", name = "Lycan", group = "Monsters", dir = "character/ch/ch13/0100/",
-      parts = { "body/body00/ch13_0100_body00", "face/face00/ch13_0100_face00", "hair/hair00/ch13_0100_hair00" } },
-    { key = "lycan_hood", name = "Lycan (hooded)", group = "Monsters", dir = "character/ch/ch13/1000/",
-      parts = { "1000/ch13_1000_body" } },
-    { key = "lycan_cloak", name = "Lycan (cloaked)", group = "Monsters", dir = "character/ch/ch13/2000/",
-      parts = { "2000/ch13_2000_body" } },
-    { key = "lycan_mask", name = "Lycan (masked)", group = "Monsters", dir = "character/ch/ch13/4000/",
-      parts = { "4000/ch13_4000_body" } },
-    { key = "soldat", name = "Soldat", group = "Monsters", dir = "character/ch/ch03/0600/",
-      parts = { "0600/ch03_0600_body" } },
+    { key = "ethan", name = "Ethan" },
+    { key = "chris_coat", name = "Chris (coat)", group = "Chris", short = "Coat", dir = "character/ch/ch09/3000/",
+      parts = { "3000/ch09_3000_body", "3001/ch09_3001_gpucloth", "3020/ch09_3020_face", "3030/ch09_3030_eyes", "3040/ch09_3040_hair" },
+      chain = "character/ch/ch09/3000/3000/ch09_3000.chain", part_chain = { [2] = GALLERY_COAT }, flare = { 1, 8 },
+      facial = { 3, "character/ch/animation/ch09_3000/motbank/ch09_3000_facial.motbank" }, lift = 0.053, guns = CHRIS_GUNS,
+      bank = CHRIS_BANK, bank_types = CHRIS_BANK_TYPES },
+    { key = "chris_gear", name = "Chris (tactical gear)", group = "Chris", short = "Tactical gear", dir = "character/ch/ch09/3200/",
+      parts = { "3200/ch09_3200_body", "3220/ch09_3220_face", "3240/ch09_3240_hair" },
+      facial = { 2, "character/ch/animation/ch09_3000/motbank/ch09_3000_facial.motbank" }, lift = 0.053, guns = CHRIS_GUNS,
+      bank = CHRIS_BANK, bank_types = CHRIS_BANK_TYPES },
+    { key = "chris_nv", name = "Chris (night vision)", group = "Chris", short = "Night vision", dir = "_ge/character/ch/ch01/2100/",
+      parts = { "2101/ch01_2101_upperbody", "2102/ch01_2102_lowerbody", "2120/ch01_2120_head", "2140/ch01_2140_hair",
+          "2150/ch01_2150_rhand", "2160/ch01_2160_lhand", "2180/ch01_2180_nightvision" },
+      chain = "_ge/character/ch/ch01/2100/2100/ch01_2100.chain", jcns = { "character/ch/ch01/0000/ch01_0000.jcns" },
+      facial = { 3, "_ge/character/ch/animation/ch01_2100/motbank/ch01_2000_facial.motbank" }, lift = 0, guns = CHRIS_GUNS,
+      bank = CHRIS_BANK, bank_types = CHRIS_BANK_TYPES },
+    { key = "rose", name = "Rose", dir = "_ge/character/ch/ch01/6000/",
+      parts = { "6000/ch01_6000_body", "6001/ch01_6001_jacket", "6004/ch01_6004_slingbelt", "6020/ch01_6020_rose_face",
+          "6030/ch01_6030_rose_eyes", "6040/ch01_6040_hair", "6050/ch01_6050_hand_r", "6060/ch01_6060_hand_l" },
+      chain = "_ge/character/ch/ch01/6000/6000/ch01_6000_player.chain", jcns = { "_ge/character/ch/ch01/6000/6000/ch01_6000.jcns" },
+      facial = { 4, "_ge/character/ch/animation/ch01_6000/motbank/ch01_6000_facial.motbank" }, lift = -0.028,
+      guns = { handgun = "_ge/character/it/it02/004/it02_004_handgun_01", shotgun = "_ge/character/it/it02/023/it02_023_shotgun_04" },
+      bank = "_ge/character/ch/animation/ch01_6000/motbank/ch01_6000bank.motbank", bank_types = { [0] = true, [100] = true, [115] = true, [200] = true } },
+    { key = "heisenberg", name = "Heisenberg", dir = "character/ch/ch03/5000/",
+      parts = { "5000/ch03_5000_body", "5001/ch03_5001_gpucloth", "5020/ch03_5020_face", "5030/ch03_5030_eyes",
+          "5040/ch03_5040_hair", "5050/ch03_5050_glasses" },
+      chain = "character/ch/ch03/5000/5040/ch03_5040.chain", part_chain = { [2] = GALLERY_COAT }, lift = 0.067,
+      guns = setmetatable({ knife = "character/it/it01/021/it01_021_blunt_heisenberghammer" }, { __index = NO_GUNS }) },
 }
 -- the character with this key; Ethan for nil or a key this version doesn't know (a newer version's character)
 function coop8_look_by_key(key)
@@ -215,21 +204,17 @@ end
 -- Ghost body ------------------------------------------------------------------------------------------------
 local G = { objs = {}, state = "none" }   -- none -> building -> waiting_clip -> ready (shown or hidden)
 G.friend_parts = nil        -- the friend's own body's mesh parts ("gparts"), kept across rebuilds
--- The friend's character (see COOP8_LOOKS): key = their pick (kept across rebuilds), objs = the parts worn now (drawn
--- once dressed; Ethan's own meshes are then not), worn / root = the character and body they were made for, res = the
--- character's files asked for (kept while it is the pick, so a rebuilt body is dressed at once), failed = a pick whose
--- files never loaded here (Ethan stays until another pick).
-local LOOK = { key = "ethan", objs = {}, dressed = false, res = {} }
+-- The friend's character (see COOP8_LOOKS): key = their pick (kept across rebuilds), ready = a character whose files
+-- are loaded (the body is built as it), res = the character's files asked for (kept while it is the pick, so a body
+-- built again after a load is that character at once), failed = a pick whose files never loaded here (the body stays
+-- Ethan until another pick). G.look_key = the character the body is built as ("ethan": Ethan's own meshes).
+local LOOK = { key = "ethan", res = {} }
 
-local function take_off_look()
-    for _, go in ipairs(LOOK.objs) do pcall(go.call, go, "destroy", go) end
-    LOOK.objs, LOOK.dressed, LOOK.worn, LOOK.root = {}, false, nil, nil
-end
 local function destroy_ghost()
-    take_off_look()
     for _, go in ipairs(G.objs) do pcall(go.call, go, "destroy", go) end
     G.objs, G.root, G.rtr, G.motion, G.layer, G.cur_clip = {}, nil, nil, nil, nil, nil
-    G.state, G.shown = "none", false
+    G.state, G.shown, G.look_key, G.lift, G.face, G.flare = "none", false, nil, 0, nil, nil
+    G.banks, G.bank_types, G.bank_kind = nil, nil, nil
 end
 coop8_ghost_destroy = destroy_ghost
 -- For coop8_weapons.lua: the friend's body (root object) and whether it is shown right now.
@@ -240,8 +225,7 @@ end
 
 local function set_drawn(on)
     if G.shown == on then return end
-    for _, go in ipairs(G.objs) do pcall(go.call, go, "set_DrawSelf", on and not LOOK.dressed) end
-    for _, go in ipairs(LOOK.objs) do pcall(go.call, go, "set_DrawSelf", on and LOOK.dressed) end
+    for _, go in ipairs(G.objs) do pcall(go.call, go, "set_DrawSelf", on) end
     G.shown = on
 end
 
@@ -314,7 +298,7 @@ local function own_parts(player)
     if not player_is_tps(player) then return nil end
     local t = {}
     for path, m in pairs(meshes_of(player)) do
-        local key = mesh_key(path)
+        local key = path:find(TPS, 1, true) and mesh_key(path)     -- (not our own character's parts on our player)
         if key then
             local off = {}
             for i = 0, PART_SPAN - 1 do if safe(m.call, m, "getPartsEnable", i) == false then off[#off + 1] = i end end
@@ -332,6 +316,7 @@ local function apply_off(m, off)
     end
 end
 local function sync_parts(player)
+    if G.look_key and G.look_key ~= "ethan" then return end      -- Ethan's own meshes only
     local real = meshes_of(player)
     for _, go in ipairs(G.objs) do
         local m = safe(go.call, go, "getComponent(System.Type)", sdk.typeof("via.render.Mesh"))
@@ -354,76 +339,48 @@ local function sync_parts(player)
     end
 end
 
-local function build_ghost(player)
-    local folder = player:call("get_Folder")
-    local create = sdk.find_type_definition("via.GameObject"):get_method("create(System.String, via.Folder)")
-    for i, p in ipairs(PARTS) do
-        local go = create:call(nil, p[1], folder)
-        if not go then log("build: create failed for " .. p[1]) destroy_ghost() return false end
-        go = go:add_ref(); safe(go.call, go, ".ctor")
-        safe(go.call, go, "set_DrawSelf", false)
-        local m = add(go, "via.render.Mesh")
-        local h, mh = holders(TPS .. p[2])
-        m:call("setMesh", h); m:call("set_Material", mh)
-        safe(m.call, m, "set_DrawDefault", true); safe(m.call, m, "set_DrawShadowCast", true)
-        add(go, "via.render.ComputeSkinning")
-        safe(go.call, go, "set_UpdateSelf", true)
-        G.objs[#G.objs + 1] = go
-        if i == 1 then
-            G.root, G.rtr = go, go:call("get_Transform")
-        else
-            local tr = go:call("get_Transform")
-            safe(tr.call, tr, "set_Parent", G.rtr)
-            safe(tr.call, tr, "set_SameJointsConstraint", true)
+-- The joint constraints the game's third-person player has (bot A 2026-11-30, three layers): the arms' and legs'
+-- twist joints, its own file and the muscle joints. The friend's body had the component with no layers (v0.4.4), so
+-- its twist and muscle joints never moved with the arms (a raised arm folded the sleeve and the shoulder).
+local JC_TWIST = "Character/Ch/common/jointConstraints/human_joints_twist.jcns"
+local JC_MUSCLE = "Character/Ch/common/jointConstraints/muscle_joints_default.jcns"
+local JC_ETHAN = "Character/Ch/ch01/0000/ch01_0000.jcns"
+local function file_holder(rtype, htype, path)
+    local r = safe(sdk.create_resource, rtype, path)
+    if not r then log("couldn't load " .. path) return nil end
+    r:add_ref()
+    local h = safe(r.create_holder, r, htype)
+    if h then h:add_ref() end
+    return h
+end
+local function add_chain(go, holder)
+    local c = holder and add(go, "via.motion.Chain")
+    if c then safe(holder.add_ref, holder); safe(c.call, c, "set_ChainAsset", holder) end
+    return c
+end
+local function add_constraints(go, files)
+    local jc = add(go, "via.motion.JointConstraints")
+    if not jc then return end
+    local layers = {}
+    for _, p in ipairs(files) do
+        local h = file_holder("via.motion.JointConstraintsResource", "via.motion.JointConstraintsResourceHolder", p)
+        local l = h and sdk.create_instance("via.motion.JointConstraintsLayer")
+        if l then
+            l = l:add_ref(); safe(l.call, l, ".ctor")
+            safe(l.call, l, "set_JointConstraintsAsset", h)
+            layers[#layers + 1] = l
         end
     end
-    G.shown = false
-    -- Animation (Molded Together recipe): constructed TreeLayer, DynamicMotionBank, player's bank + joint map.
-    local pm = player:call("getComponent(System.Type)", sdk.typeof("via.motion.Motion"))
-    local mo = add(G.root, "via.motion.Motion")
-    local tl = sdk.create_instance("via.motion.TreeLayer"):add_ref(); safe(tl.call, tl, ".ctor")
-    mo:call("setLayerCount", 2); mo:call("setLayer", 0, tl)
-    -- Layer 1 = upper body, as on the player (TreeLayer JointMaskID 50, BaseLayerNo 0, 2026-11-27): the friend's arms
-    -- (gun held 2153, aiming 2101, aiming on the move 2130...) from coop8_weapons.lua's "wpose"; off (blend 0) by default.
-    local tl2 = sdk.create_instance("via.motion.TreeLayer"):add_ref(); safe(tl2.call, tl2, ".ctor")
-    mo:call("setLayer", 1, tl2)
-    safe(tl2.call, tl2, "set_JointMaskID", 50); safe(tl2.call, tl2, "set_BaseLayerNo", 0); safe(tl2.call, tl2, "set_BlendRate", 0.0)
-    G.upper_clip = nil
-    local db = sdk.create_instance("via.motion.DynamicMotionBank")
-    if db then db = db:add_ref(); safe(db.call, db, ".ctor"); safe(mo.call, mo, "setDynamicMotionBankCount", 1); safe(mo.call, mo, "setDynamicMotionBank", 0, db) end
-    -- third person: the player's own assets (the same files); first person: loaded by path
-    local own = player_is_tps(player)
-    local bank = own and pm and safe(pm.call, pm, "get_MotionBankAsset") or tps_asset("bank")
-    if bank then safe(bank.add_ref, bank); mo:call("set_MotionBankAsset", bank) end
-    local jm = own and pm and safe(pm.call, pm, "get_JointMap") or tps_asset("jmap")
-    if jm then safe(jm.add_ref, jm); safe(mo.call, mo, "set_JointMap", jm) end
-    safe(mo.call, mo, "setupMotionBank")
-    G.motion = mo
-    -- Jacket/hood secondary bones (without them the hoodie pokes through the jacket at the waist).
-    local pc = player:call("getComponent(System.Type)", sdk.typeof("via.motion.Chain"))
-    local chain_asset = own and pc and safe(pc.call, pc, "get_ChainAsset") or tps_asset("chain")
-    if chain_asset then
-        local c = add(G.root, "via.motion.Chain")
-        if c then safe(chain_asset.add_ref, chain_asset); safe(c.call, c, "set_ChainAsset", chain_asset) end
-    end
-    add(G.root, "via.motion.JointConstraints")
-    sync_parts(player)
-    for _, m in ipairs(sdk.find_type_definition("via.motion.TreeLayer"):get_methods()) do
-        if m:get_name() == "changeMotion" and #(m:get_param_types() or {}) == 6 then G.change = m end
-    end
-    G.state, G.t_build = "waiting_clip", os.clock()
-    log("build: ghost built hidden (" .. #G.objs .. " parts)")
-    return true
+    safe(jc.call, jc, "setLayerCount", #layers)
+    for i, l in ipairs(layers) do safe(jc.call, jc, "setLayer", i - 1, l) end
 end
 
--- Dressing the friend's body as their character (see COOP8_LOOKS). Found on bot B 2026-11-30:
+-- The friend's character's files (see COOP8_LOOKS). Found on bot B 2026-11-30:
 --   * a file the game hasn't loaded yet loads in the background once asked for (most in under 0.5 s), and a mesh set
---     before its file has loaded never gets its joints: so the files are asked for first, and the parts are made once
---     a fresh object with each mesh gets its joints (looked at 4 times a second, LOOK_WAIT s at most);
+--     before its file has loaded never gets its joints: so the files are asked for first, and the body is built as the
+--     character once a fresh object with each mesh gets its joints (looked at 4 times a second, LOOK_WAIT s at most);
 --   * asking for a few thousand files at once (a probe of every spelling) stalled the game's loader for good: the next
---     teleport faded out to "AsyncLoad Wait" and never came back. Only the picked character's files are asked for;
---   * the parts follow the body's joints (SameJointsConstraint, as its own parts do), so they are posed from their
---     first frame; they are made undrawn and shown a moment later, and Ethan's meshes undrawn then.
+--     teleport faded out to "AsyncLoad Wait" and never came back. Only the picked character's files are asked for.
 local LOOK_WAIT = 10
 local function release_look_files()
     for _, r in ipairs(LOOK.res) do pcall(r.release, r) end
@@ -431,12 +388,19 @@ local function release_look_files()
 end
 local function ask_look_files(c)
     release_look_files()
-    for _, p in ipairs(c.parts) do
-        for _, k in ipairs({ { "via.render.MeshResource", ".mesh" }, { "via.render.MeshMaterialResource", ".mdf2" } }) do
-            local r = safe(sdk.create_resource, k[1], c.dir .. p .. k[2])
-            if r then pcall(r.add_ref, r) LOOK.res[#LOOK.res + 1] = r end
-        end
+    local function ask(rtype, path)
+        local r = safe(sdk.create_resource, rtype, path)
+        if r then pcall(r.add_ref, r) LOOK.res[#LOOK.res + 1] = r end
     end
+    for _, p in ipairs(c.parts) do
+        ask("via.render.MeshResource", c.dir .. p .. ".mesh")
+        ask("via.render.MeshMaterialResource", c.dir .. p .. ".mdf2")
+    end
+    if c.chain then ask("via.motion.ChainResource", c.chain) end
+    for _, p in pairs(c.part_chain or {}) do ask("via.motion.ChainResource", p) end
+    for _, p in ipairs(c.jcns or {}) do ask("via.motion.JointConstraintsResource", p) end
+    if c.facial then ask("via.motion.MotionBankResource", c.facial[2]) end
+    if c.bank then ask("via.motion.MotionBankResource", c.bank) end
     LOOK.res_key = c.key
 end
 local go_create = nil
@@ -460,55 +424,152 @@ local function mesh_loaded(path, folder)
     pcall(go.call, go, "destroy", go)
     return n > 0
 end
-local function put_on_look(c, folder)
-    for i, p in ipairs(c.parts) do
-        local go = new_object("coop8_friend_look" .. i, folder)
-        local ok, err = pcall(function()
-            if not go then error("create failed") end
-            safe(go.call, go, "set_DrawSelf", false)
-            local m = add(go, "via.render.Mesh")
-            local h = sdk.create_resource("via.render.MeshResource", c.dir .. p .. ".mesh"):create_holder("via.render.MeshResourceHolder")
-            local mh = sdk.create_resource("via.render.MeshMaterialResource", c.dir .. p .. ".mdf2"):create_holder("via.render.MeshMaterialResourceHolder")
-            h:add_ref() mh:add_ref()
-            m:call("setMesh", h); m:call("set_Material", mh)
-            safe(m.call, m, "set_DrawDefault", true); safe(m.call, m, "set_DrawShadowCast", true)
-            add(go, "via.render.ComputeSkinning")
-            safe(go.call, go, "set_UpdateSelf", true)
-            local tr = go:call("get_Transform")
-            tr:call("set_Parent", G.rtr)                 -- keeps the place it was made at: put it on the root
-            safe(tr.call, tr, "set_LocalPosition", Vector3f.new(0, 0, 0))
-            safe(tr.call, tr, "set_LocalRotation", Quaternion.new(1, 0, 0, 0))
-            tr:call("set_SameJointsConstraint", true)
-            LOOK.objs[#LOOK.objs + 1] = go
-        end)
-        if not ok then
-            if go then pcall(go.call, go, "destroy", go) end     -- (not left undrawn and forgotten)
-            log("look: part " .. p .. " of " .. c.name .. ": " .. tostring(err))
+
+local CHANGE6 = nil              -- TreeLayer.changeMotion(bank, id, frame, blend frames, mode, ?)
+local function change6()
+    if not CHANGE6 then
+        for _, m in ipairs(sdk.find_type_definition("via.motion.TreeLayer"):get_methods()) do
+            if m:get_name() == "changeMotion" and #(m:get_param_types() or {}) == 6 then CHANGE6 = m end
         end
     end
+    return CHANGE6
 end
+-- a character's face part playing its own facial bank (start_face_of starts the idle clip once the bank is in)
+local function add_face(go, bank_path)
+    local fb = go and file_holder("via.motion.MotionBankResource", "via.motion.MotionBankResourceHolder", bank_path)
+    local fmo = fb and add(go, "via.motion.Motion")
+    if not fmo then return nil end
+    local ftl = sdk.create_instance("via.motion.TreeLayer"):add_ref(); safe(ftl.call, ftl, ".ctor")
+    safe(fmo.call, fmo, "setLayerCount", 1); safe(fmo.call, fmo, "setLayer", 0, ftl)
+    local fdb = sdk.create_instance("via.motion.DynamicMotionBank")
+    if fdb then fdb = fdb:add_ref(); safe(fdb.call, fdb, ".ctor"); safe(fmo.call, fmo, "setDynamicMotionBankCount", 1); safe(fmo.call, fmo, "setDynamicMotionBank", 0, fdb) end
+    safe(fmo.call, fmo, "set_MotionBankAsset", fb)
+    safe(fmo.call, fmo, "setupMotionBank")
+    return { layer = ftl }
+end
+
+-- The friend's body: Ethan's third-person meshes, or the friend's character's (its first mesh the animated root).
+local function build_ghost(player)
+    local folder = player:call("get_Folder")
+    local create = sdk.find_type_definition("via.GameObject"):get_method("create(System.String, via.Folder)")
+    local c = LOOK.ready and LOOK.ready == LOOK.key and coop8_look_by_key(LOOK.ready) or nil
+    if c and not c.parts then c = nil end
+    if c and not mesh_loaded(c.dir .. c.parts[1], folder) then
+        log("build: " .. c.name .. "'s files aren't loaded now: the friend's body is Ethan until they are")
+        LOOK.ready, c = nil, nil
+    end
+    local parts = {}
+    if c then
+        for i, p in ipairs(c.parts) do parts[i] = { i == 1 and "coop8_friend" or ("coop8_friend_" .. p:match("[^/]+$")), c.dir .. p } end
+    else
+        for i, p in ipairs(PARTS) do parts[i] = { p[1], TPS .. p[2] } end
+    end
+    for i, p in ipairs(parts) do
+        local go = create:call(nil, p[1], folder)
+        if not go then log("build: create failed for " .. p[1]) destroy_ghost() return false end
+        go = go:add_ref(); safe(go.call, go, ".ctor")
+        safe(go.call, go, "set_DrawSelf", false)
+        local m = add(go, "via.render.Mesh")
+        local h, mh = holders(p[2])
+        m:call("setMesh", h); m:call("set_Material", mh)
+        safe(m.call, m, "set_DrawDefault", true); safe(m.call, m, "set_DrawShadowCast", true)
+        add(go, "via.render.ComputeSkinning")
+        safe(go.call, go, "set_UpdateSelf", true)
+        G.objs[#G.objs + 1] = go
+        if i == 1 then
+            G.root, G.rtr = go, go:call("get_Transform")
+        else
+            local tr = go:call("get_Transform")
+            safe(tr.call, tr, "set_Parent", G.rtr)
+            safe(tr.call, tr, "set_SameJointsConstraint", true)
+        end
+    end
+    G.shown = false
+    -- Animation (Molded Together recipe): constructed TreeLayer, DynamicMotionBank, player's bank + joint map. A
+    -- character plays Ethan's clips on its own skeleton (the joints it shares with him by name).
+    local pm = player:call("getComponent(System.Type)", sdk.typeof("via.motion.Motion"))
+    local mo = add(G.root, "via.motion.Motion")
+    local tl = sdk.create_instance("via.motion.TreeLayer"):add_ref(); safe(tl.call, tl, ".ctor")
+    mo:call("setLayerCount", 2); mo:call("setLayer", 0, tl)
+    -- Layer 1 = upper body, as on the player (TreeLayer JointMaskID 50, BaseLayerNo 0, 2026-11-27): the friend's arms
+    -- (gun held 2153, aiming 2101, aiming on the move 2130...) from coop8_weapons.lua's "wpose"; off (blend 0) by default.
+    local tl2 = sdk.create_instance("via.motion.TreeLayer"):add_ref(); safe(tl2.call, tl2, ".ctor")
+    mo:call("setLayer", 1, tl2)
+    safe(tl2.call, tl2, "set_JointMaskID", 50); safe(tl2.call, tl2, "set_BaseLayerNo", 0); safe(tl2.call, tl2, "set_BlendRate", 0.0)
+    G.upper_clip = nil
+    local db = sdk.create_instance("via.motion.DynamicMotionBank")
+    if db then db = db:add_ref(); safe(db.call, db, ".ctor"); safe(mo.call, mo, "setDynamicMotionBankCount", 1); safe(mo.call, mo, "setDynamicMotionBank", 0, db) end
+    -- third person: the player's own assets (the same files); first person: loaded by path
+    local own = player_is_tps(player)
+    local bank = own and pm and safe(pm.call, pm, "get_MotionBankAsset") or tps_asset("bank")
+    local cbank = c and c.bank and file_holder("via.motion.MotionBankResource", "via.motion.MotionBankResourceHolder", c.bank)
+    G.banks, G.bank_types, G.bank_kind = cbank and { own = cbank, ethan = bank } or nil, c and c.bank_types or nil, cbank and "own" or "ethan"
+    if cbank then bank = cbank end
+    if bank then safe(bank.add_ref, bank); mo:call("set_MotionBankAsset", bank) end
+    local jm = own and pm and safe(pm.call, pm, "get_JointMap") or tps_asset("jmap")
+    if jm then safe(jm.add_ref, jm); safe(mo.call, mo, "set_JointMap", jm) end
+    safe(mo.call, mo, "setupMotionBank")
+    G.motion = mo
+    -- Secondary bones. Ethan: his jacket and hood (without them the hoodie pokes through the jacket at the waist), the
+    -- player's own chain in third person, loaded by path in first. A character: its own chain on the root, and a part's
+    -- own (the coats; a Motion beside it, as the chain ran on bot B).
+    if c then
+        if c.chain then add_chain(G.root, file_holder("via.motion.ChainResource", "via.motion.ChainResourceHolder", c.chain)) end
+        for i, path in pairs(c.part_chain or {}) do
+            local go = G.objs[i]
+            if go then
+                add(go, "via.motion.Motion")
+                add_chain(go, file_holder("via.motion.ChainResource", "via.motion.ChainResourceHolder", path))
+            end
+        end
+    else
+        local pc = player:call("getComponent(System.Type)", sdk.typeof("via.motion.Chain"))
+        add_chain(G.root, own and pc and safe(pc.call, pc, "get_ChainAsset") or tps_asset("chain"))
+    end
+    local files = { JC_TWIST }
+    if not c then files[#files + 1] = JC_ETHAN end
+    for _, p in ipairs(c and c.jcns or {}) do files[#files + 1] = p end
+    files[#files + 1] = JC_MUSCLE
+    add_constraints(G.root, files)
+    -- A character's face plays its own facial idle clip (start_face, once its bank is in): blinks and small moves.
+    -- (Ethan's face keeps the drawn blink, apply_blink.)
+    if c and c.facial then G.face = add_face(G.objs[c.facial[1]], c.facial[2]) end
+    G.look_key, G.lift, G.flare = c and c.key or "ethan", c and c.lift or 0, c and c.flare or nil
+    if not c then sync_parts(player) end
+    for _, m in ipairs(sdk.find_type_definition("via.motion.TreeLayer"):get_methods()) do
+        if m:get_name() == "changeMotion" and #(m:get_param_types() or {}) == 6 then G.change = m end
+    end
+    G.state, G.t_build = "waiting_clip", os.clock()
+    log("build: ghost built hidden (" .. #G.objs .. " parts, " .. (c and c.name or "Ethan") .. ")")
+    return true
+end
+-- a character's facial idle clip (bank 0, clip 0), asked for until it binds (twice a second, 10 s at most)
+local function start_face_of(f, now)
+    if not f or f.done or not change6() or now < (f.next_t or 0) then return end
+    f.next_t, f.tries = now + 0.5, (f.tries or 0) + 1
+    local endf = tonumber(safe(f.layer.call, f.layer, "get_EndFrame") or 0) or 0
+    if endf > 0 then f.done, f.ok = true, true return end
+    if f.tries > 20 then f.done = true log("face: the character's facial clip never bound") return end
+    pcall(CHANGE6.call, CHANGE6, f.layer, 0, 0, 0.0, 0.0, 2, 0)
+    safe(f.layer.call, f.layer, "set_Speed", 1.0)
+end
+local function start_face(now) start_face_of(G.face, now) end
+
+-- The friend's pick: their character's files are asked for, and once loaded the body is built again as them (it is
+-- Ethan, or the character before, until then; a pick whose files never load leaves it as it is).
 local function update_look(now)
     local c = coop8_look_by_key(LOOK.key)
-    local want = c.parts and c.key or nil          -- nil: Ethan, the body's own meshes
-    if #LOOK.objs > 0 then
-        if LOOK.worn == want and LOOK.root == G.root then
-            if not LOOK.dressed and now >= LOOK.show_t then
-                LOOK.dressed = true
-                for _, go in ipairs(G.objs) do pcall(go.call, go, "set_DrawSelf", false) end
-                for _, go in ipairs(LOOK.objs) do pcall(go.call, go, "set_DrawSelf", G.shown == true) end
-                log("look: friend's body dressed as " .. c.name .. " (" .. #LOOK.objs .. " parts)")
-            end
-            return
-        end
-        take_off_look()
-        for _, go in ipairs(G.objs) do pcall(go.call, go, "set_DrawSelf", G.shown == true) end
-        log("look: friend's body undressed")
-    end
+    local want = c.parts and c.key or nil          -- nil: Ethan, his own meshes
     if not want then
+        LOOK.ready = nil
         if LOOK.res_key then release_look_files() end
+        if G.look_key ~= "ethan" then
+            log("look: the friend's body is Ethan again")
+            destroy_ghost()                        -- built again next frame
+        end
         return
     end
-    if LOOK.failed == want then return end
+    if G.look_key == want or LOOK.failed == want then return end
     if LOOK.res_key ~= want then
         ask_look_files(c)
         LOOK.wait_t0, LOOK.probe_t = now, 0
@@ -524,25 +585,185 @@ local function update_look(now)
         if not mesh_loaded(c.dir .. p, folder) then
             if now - LOOK.wait_t0 > LOOK_WAIT then
                 LOOK.failed = want
-                log("look: " .. c.name .. "'s files didn't load in " .. LOOK_WAIT .. " s (" .. p .. "): the body stays Ethan")
+                log("look: " .. c.name .. "'s files didn't load in " .. LOOK_WAIT .. " s (" .. p .. "): the body stays as it is")
             end
             return
         end
     end
-    put_on_look(c, folder)
-    if #LOOK.objs == 0 then LOOK.failed = want return end
-    LOOK.worn, LOOK.root, LOOK.show_t = want, G.root, now + 0.05
-    if LOOK.loaded_key ~= want then      -- (a body built again finds them loaded: said once per pick)
+    if LOOK.loaded_key ~= want then      -- (said once per pick)
         LOOK.loaded_key = want
         log(string.format("look: %s's files loaded in %.1f s", c.name, now - LOOK.wait_t0))
     end
+    LOOK.ready = want
+    log("look: the friend's body is built again as " .. c.name)
+    destroy_ghost()                                -- built again next frame, as the character
 end
--- for the bot tests: the friend's pick here and the parts worn
+-- for the bot tests: the friend's pick here, what their body is built as, and its parts when that is the pick
 function coop8_ghost_look_state()
-    return { key = LOOK.key, dressed = LOOK.dressed == true, objs = LOOK.objs, failed = LOOK.failed,
-        waiting = LOOK.res_key ~= nil and LOOK.worn ~= LOOK.res_key }
+    local dressed = G.look_key ~= nil and G.look_key ~= "ethan" and G.look_key == LOOK.key
+    return { key = LOOK.key, dressed = dressed, built_as = G.look_key, objs = dressed and G.objs or {}, failed = LOOK.failed,
+        lift = G.lift or 0, face = G.face ~= nil and G.face.ok == true,
+        waiting = LOOK.key ~= "ethan" and G.look_key ~= LOOK.key and LOOK.failed ~= LOOK.key }
 end
 
+-- Our own character in third person (2026-11-30, owner: "even though he showed up for the bot the friend bot the
+-- actual third person player still saw himself as ethan"). With a character picked (coop8_my_look) and our player in
+-- third person, our player is drawn as them: the character's first mesh follows our player's own joints
+-- (SameJointsConstraint, as v0.4.4 dressed the friend's body), so the game's own animation, foot and hand IK and the
+-- gun in our hand fit it exactly (our player's blend trees can't be replayed clip by clip on another skeleton); its
+-- other meshes follow it, and its own chains, coat flare and face are as on the friend's body. Our player's own
+-- third-person Ethan meshes are switched off while it shows, and on again when the pick is Ethan, in first person,
+-- during a cutscene (the game shows its own Ethan in them) and when this script goes.
+local SELF = { key = nil, objs = {}, res = {}, player = nil, off = {}, wait_t0 = 0, probe_t = 0 }
+local function self_show_ethan()
+    for _, m in ipairs(SELF.off) do pcall(m.call, m, "set_Enabled", true) end
+    SELF.off = {}
+end
+local function self_off()
+    for _, go in ipairs(SELF.objs) do pcall(go.call, go, "destroy", go) end
+    SELF.objs, SELF.key, SELF.player, SELF.face, SELF.rtr, SELF.show_t, SELF.in_scene = {}, nil, nil, nil, nil, nil, nil
+    self_show_ethan()
+end
+coop8_ghost_self_off = self_off
+pcall(re.on_script_reset, function()
+    if coop8_ghost_gen ~= GEN then return end
+    pcall(self_off)
+end)
+-- our player's third-person Ethan meshes off (kept, to be switched on again); again each frame if the game drew them
+local function self_hide_ethan(player)
+    if #SELF.off == 0 then          -- (only those the game has on: the ones it has off stay off when we switch ours on)
+        for path, m in pairs(meshes_of(player)) do
+            if path:find(TPS, 1, true) and safe(m.call, m, "get_Enabled") ~= false then SELF.off[#SELF.off + 1] = m end
+        end
+    end
+    for _, m in ipairs(SELF.off) do if safe(m.call, m, "get_Enabled") ~= false then pcall(m.call, m, "set_Enabled", false) end end
+end
+local function self_ask_files(c, now)
+    for _, r in ipairs(SELF.res) do pcall(r.release, r) end
+    SELF.res, SELF.res_key, SELF.wait_t0, SELF.failed = {}, c.key, now, nil
+    local function ask(rtype, path)
+        local r = safe(sdk.create_resource, rtype, path)
+        if r then pcall(r.add_ref, r) SELF.res[#SELF.res + 1] = r end
+    end
+    for _, p in ipairs(c.parts) do
+        ask("via.render.MeshResource", c.dir .. p .. ".mesh")
+        ask("via.render.MeshMaterialResource", c.dir .. p .. ".mdf2")
+    end
+    if c.chain then ask("via.motion.ChainResource", c.chain) end
+    for _, p in pairs(c.part_chain or {}) do ask("via.motion.ChainResource", p) end
+    if c.facial then ask("via.motion.MotionBankResource", c.facial[2]) end
+end
+local function self_build(c, player, folder)
+    local ptr = player:call("get_Transform")
+    for i, p in ipairs(c.parts) do
+        local go = new_object("coop8_self_" .. p:match("[^/]+$"), folder)
+        if go then
+            safe(go.call, go, "set_DrawSelf", false)
+            local m = add(go, "via.render.Mesh")
+            local h, mh = holders(c.dir .. p)
+            m:call("setMesh", h); m:call("set_Material", mh)
+            safe(m.call, m, "set_DrawDefault", true); safe(m.call, m, "set_DrawShadowCast", true)
+            add(go, "via.render.ComputeSkinning")
+            safe(go.call, go, "set_UpdateSelf", true)
+            local tr = go:call("get_Transform")
+            tr:call("set_Parent", i == 1 and ptr or SELF.rtr)
+            safe(tr.call, tr, "set_LocalPosition", Vector3f.new(0, 0, 0))
+            safe(tr.call, tr, "set_LocalRotation", Quaternion.new(1, 0, 0, 0))
+            tr:call("set_SameJointsConstraint", true)
+            SELF.objs[#SELF.objs + 1] = go
+            if i == 1 then SELF.rtr = tr end
+        elseif i == 1 then
+            return false
+        end
+    end
+    local root = SELF.objs[1]
+    if c.chain then
+        add(root, "via.motion.Motion")
+        add_chain(root, file_holder("via.motion.ChainResource", "via.motion.ChainResourceHolder", c.chain))
+    end
+    for i, path in pairs(c.part_chain or {}) do
+        local go = SELF.objs[i]
+        if go then
+            add(go, "via.motion.Motion")
+            add_chain(go, file_holder("via.motion.ChainResource", "via.motion.ChainResourceHolder", path))
+        end
+    end
+    SELF.face = c.facial and add_face(SELF.objs[c.facial[1]], c.facial[2]) or nil
+    return true
+end
+local function update_self(player, now)
+    -- not while a load or scene change runs (the parts and our player's meshes go with it: calls on them throw)
+    if coop8_in_play and not coop8_in_play() then return end
+    local stm = sdk.get_managed_singleton("app.SceneTransitionManager")
+    if stm and safe(stm.call, stm, "get_isRunningTransition") == true then return end
+    local addr = safe(player.get_address, player)
+    if SELF.player and SELF.player ~= addr then
+        -- a new player object (a load): our parts went with the old one, and so did the meshes we had switched off;
+        -- forgotten without calling them (each call on a gone object is an engine exception line, t_load_quiet.py)
+        SELF.objs, SELF.off, SELF.key, SELF.player, SELF.face, SELF.rtr, SELF.show_t, SELF.in_scene = {}, {}, nil, nil, nil, nil, nil, nil
+        SELF.wait_t0, SELF.failed = now, nil          -- (its own wait, as the friend's body gets: review 2026-11-30)
+    end
+    local c = coop8_my_look and coop8_look_by_key(coop8_my_look) or nil
+    if c and not c.parts then c = nil end
+    if not c or not player_is_tps(player) then
+        if SELF.key or #SELF.off > 0 or #SELF.objs > 0 then self_off() end
+        if SELF.res_key then for _, r in ipairs(SELF.res) do pcall(r.release, r) end SELF.res, SELF.res_key = {}, nil end
+        return
+    end
+    if SELF.key == c.key and SELF.player == addr then
+        if coop8_cutscene_running and coop8_cutscene_running(now) then
+            if not SELF.in_scene then
+                SELF.in_scene = true
+                for _, go in ipairs(SELF.objs) do pcall(go.call, go, "set_DrawSelf", false) end
+                self_show_ethan()
+            end
+            return
+        end
+        if SELF.in_scene or (SELF.show_t and now >= SELF.show_t) then
+            SELF.in_scene, SELF.show_t = nil, nil
+            for _, go in ipairs(SELF.objs) do pcall(go.call, go, "set_DrawSelf", true) end
+        end
+        if not SELF.show_t then self_hide_ethan(player) end
+        start_face_of(SELF.face, now)
+        return
+    end
+    if SELF.key or #SELF.objs > 0 then self_off() end     -- another pick, or a new player object (a load)
+    if SELF.res_key ~= c.key then self_ask_files(c, now) end
+    if SELF.failed == c.key or now < SELF.probe_t then return end
+    SELF.probe_t = now + 0.25
+    local folder = safe(player.call, player, "get_Folder")
+    if not folder then return end
+    for _, p in ipairs(c.parts) do
+        if not mesh_loaded(c.dir .. p, folder) then
+            if now - SELF.wait_t0 > LOOK_WAIT then
+                SELF.failed = c.key
+                log("our character: " .. c.name .. "'s files didn't load in " .. LOOK_WAIT .. " s: we stay Ethan in third person")
+            end
+            return
+        end
+    end
+    SELF.player = addr
+    if not self_build(c, player, folder) then self_off() return end
+    SELF.key, SELF.player, SELF.show_t = c.key, addr, now + 0.1   -- shown a moment later (posed by then), Ethan off then
+    log("our character in third person: " .. c.name .. " (" .. #SELF.objs .. " parts)")
+end
+function coop8_ghost_self_state()
+    return { key = SELF.key, objs = #SELF.objs, ethan_off = #SELF.off, face = SELF.face ~= nil and SELF.face.ok == true,
+        failed = SELF.failed, shown = SELF.key ~= nil and not SELF.in_scene and not SELF.show_t }
+end
+
+-- The character's own bank for a weapon type it has, Ethan's for one it hasn't (COOP8_LOOKS bank / bank_types); the
+-- clips are asked for again with the new bank (as on a weapon type change)
+local function use_bank_for(bt)
+    if not (G.banks and bt and G.motion) then return end
+    local want = (G.bank_types and G.bank_types[bt]) and "own" or "ethan"
+    if want == G.bank_kind or not G.banks[want] then return end
+    G.bank_kind = want
+    safe(G.motion.call, G.motion, "set_MotionBankAsset", G.banks[want])
+    safe(G.motion.call, G.motion, "set_TargetBankType", bt)
+    safe(G.motion.call, G.motion, "setupMotionBank")
+    G.upper_clip, G.cur_clip = nil, nil
+end
 local function play(id, blend)
     if G.cur_clip == id or not G.change then return end
     local layer = safe(G.motion.call, G.motion, "getLayer", 0)
@@ -560,6 +781,7 @@ function coop8_ghost_upper(clip, bank_type)
     if coop8_ghost_gen ~= GEN or not G.motion or not G.change then return false end
     local layer = safe(G.motion.call, G.motion, "getLayer", 1)
     if not layer then return false end
+    use_bank_for(bank_type)
     if bank_type and safe(G.motion.call, G.motion, "get_TargetBankType") ~= bank_type then
         safe(G.motion.call, G.motion, "set_TargetBankType", bank_type)
         safe(G.motion.call, G.motion, "setupMotionBank")
@@ -681,6 +903,7 @@ function coop8_ghost_legs(clip, bank_type, hold_frame)
     if coop8_ghost_gen ~= GEN or not G.motion then return false end
     if clip == nil then G.legs_action, G.legs_hold = nil, nil return true end
     G.legs_hold = hold_frame
+    use_bank_for(bank_type)
     if bank_type and safe(G.motion.call, G.motion, "get_TargetBankType") ~= bank_type then
         safe(G.motion.call, G.motion, "set_TargetBankType", bank_type)
         safe(G.motion.call, G.motion, "setupMotionBank")
@@ -1045,6 +1268,8 @@ re.on_frame(function()
             friend_was_here, our_load = false, true       -- loading: hello again once back (see watch_link)
             return
         end
+        local oks, errs = pcall(update_self, player, now)
+        if not oks and not SELF.err then SELF.err = true log("our character error: " .. tostring(errs)) end
         -- (2026-11-28, profile) Opening a file costs ~0.7 ms here (fs.read or io.open alike), the most expensive
         -- thing the mod did: coopnet_rx.txt was read every frame. It is read RX_HZ times a second (the friend sends
         -- SEND_HZ), and not on a frame that has just written coopnet_tx.txt unless a read is overdue.
@@ -1078,9 +1303,12 @@ re.on_frame(function()
             return
         end
 
-        -- the friend's character on their body (posed now that a clip plays)
+        -- the friend's character: their files asked for, and the body built again as them once loaded
         local okl, errl = pcall(update_look, now)
         if not okl and not LOOK.err then LOOK.err = true log("look error: " .. tostring(errl)) end
+        if G.state ~= "ready" then return end           -- (being built again)
+        local okf, errf = pcall(start_face, now)
+        if not okf and not G.face_err then G.face_err = true log("face error: " .. tostring(errf)) end
 
         -- ready: place and animate
         if offset == nil or now - last_arrival > HIDE_AFTER then
@@ -1110,7 +1338,7 @@ re.on_frame(function()
             S.qx, S.qy, S.qz, S.qw = nlerp(S, { qx = qx, qy = qy, qz = qz, qw = qw }, kr)
         end
         S.t, G.smooth = now, S
-        G.rtr:call("set_Position", Vector3f.new(S.x, S.y, S.z))
+        G.rtr:call("set_Position", Vector3f.new(S.x, S.y + (G.lift or 0), S.z))     -- (a character's lift, COOP8_LOOKS)
         G.rtr:call("set_Rotation", Quaternion.new(S.qw, S.qx, S.qy, S.qz))   -- REFramework Quaternion.new is (w, x, y, z)
         set_drawn(true)
         -- Clip choice (Molded Together auto_animate), at most every DECIDE_EVERY s.
@@ -1315,6 +1543,48 @@ local function apply_bend()
 end
 coop8_ghost_bend_state = function() return bend, look end
 
+-- A character's coat flare (COOP8_LOOKS flare): each strand's bone turned outward from the hip, in world space, about
+-- the axis across the strand and the outward direction; after the animation and the chains, like the head look.
+local flare = { err = false, g = {}, s = {} }
+local function flare_on(st, root, rtr, f)
+    if st.root ~= root then
+        st.root, st.list, st.hip = root, {}, safe(rtr.call, rtr, "getJointByName", "Hip")
+        for s = 0, 9 do
+            local j1 = safe(rtr.call, rtr, "getJointByName", "coat_" .. s .. "_" .. f[1])
+            local j2 = safe(rtr.call, rtr, "getJointByName", "coat_" .. s .. "_" .. (f[1] + 1))
+            if j1 and j2 then st.list[#st.list + 1] = { j1, j2 } end
+        end
+        log("coat flare: " .. #st.list .. " strands")
+    end
+    if not st.hip then return end
+    local h = st.hip:call("get_Position")
+    local half = math.rad(f[2]) / 2
+    for _, e in ipairs(st.list) do
+        local p1, p2 = e[1]:call("get_Position"), e[2]:call("get_Position")
+        local ox, oz = p1.x - h.x, p1.z - h.z
+        local vx, vy, vz = p2.x - p1.x, p2.y - p1.y, p2.z - p1.z
+        local ax, ay, az = vy * oz, vz * ox - vx * oz, -vy * ox          -- v x o, o = (ox, 0, oz)
+        local al = math.sqrt(ax * ax + ay * ay + az * az)
+        if al > 1e-6 then
+            local s = math.sin(half) / al
+            local q = e[1]:call("get_Rotation")
+            local n = qm({ w = math.cos(half), x = ax * s, y = ay * s, z = az * s }, { w = q.w, x = q.x, y = q.y, z = q.z })
+            e[1]:call("set_Rotation", Quaternion.new(n.w, n.x, n.y, n.z))
+        end
+    end
+end
+local function apply_flare()
+    if coop8_ghost_gen ~= GEN then return end
+    if G.state == "ready" and G.shown and G.rtr and G.flare then flare_on(flare.g, G.root, G.rtr, G.flare) end
+    local c = SELF.key and coop8_look_by_key(SELF.key)
+    if c and c.flare and SELF.rtr and not SELF.in_scene then
+        -- our parts are on our player and go with it at a load, a frame before the loop sees it go (t_load_quiet.py:
+        -- one via.Joint.get_Position exception): only while the game's player is still the one they were made on
+        local p = get_player()
+        if p and safe(p.get_address, p) == SELF.player then flare_on(flare.s, SELF.objs[1], SELF.rtr, c.flare) end
+    end
+end
+
 -- Blinking (2026-11-29, owner: "can you also add blinking onto the character"). Third-person Ethan's Face object plays
 -- the facial bank's idle loop (ch01_1000_Facial.motbank, clip 0 FacialBasic_Idle_Loop), and its eyelids blink about
 -- every 2-3 s: upper lids ~1 cm down, lower lids ~4 mm up (local to Head; read on bot A's own face). Our body's face
@@ -1373,6 +1643,8 @@ re.on_pre_application_entry("PrepareRendering", function()
     if not ok and not bend.err then bend.err = true log("aim bend error: " .. tostring(err)) end
     ok, err = pcall(apply_blink, os.clock())
     if not ok and not blink.err then blink.err = true log("blink error: " .. tostring(err)) end
+    ok, err = pcall(apply_flare)
+    if not ok and not flare.err then flare.err = true log("coat flare error: " .. tostring(err)) end
 end)
 
 -- Pose streaming (2026-11-27, ladders): while an event's motion jack drives our body (a ladder's PlayerLadder_Up /

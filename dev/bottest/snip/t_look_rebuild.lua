@@ -6,26 +6,26 @@ if not (coop8_ghost_body and coop8_ghost_look_state and coop8_ghost_destroy) the
 if not coop8_ghost_body() then return "SKIP: no friend's body built here" end
 local ME = { t0 = os.clock(), phase = "dress" }
 TLB = ME
-deliver("look sebastian")
+deliver("look heisenberg")
 re.on_frame(function()
     if TLB ~= ME or ME.result then return end
     local now = os.clock()
     local st = coop8_ghost_look_state()
     local root = coop8_ghost_body()
     if ME.phase == "dress" then
-        if st.dressed and st.key == "sebastian" then
+        if st.dressed and st.key == "heisenberg" then
             ME.old = root and root:get_address()
             coop8_ghost_destroy()
             ME.phase, ME.t1 = "rebuild", now
         elseif now - ME.t0 > 10 then
             deliver("look ethan")
-            ME.result = "FAIL sebastian never dressed before the rebuild"
+            ME.result = "FAIL heisenberg never dressed before the rebuild"
         end
     elseif ME.phase == "rebuild" then
         local new = root and root:get_address()
-        if new and new ~= ME.old and st.dressed and st.key == "sebastian" and #st.objs == #coop8_look_by_key("sebastian").parts then
+        if new and new ~= ME.old and st.dressed and st.key == "heisenberg" and #st.objs == #coop8_look_by_key("heisenberg").parts then
             deliver("look ethan")
-            ME.result = string.format("PASS body built again and dressed as sebastian again in %.1f s (%d parts)", now - ME.t1, #st.objs)
+            ME.result = string.format("PASS body built again and dressed as heisenberg again in %.1f s (%d parts)", now - ME.t1, #st.objs)
         elseif now - ME.t1 > 20 then
             deliver("look ethan")
             ME.result = string.format("FAIL 20 s after the rebuild: body %s, key %s, dressed %s, %d parts",
@@ -33,4 +33,4 @@ re.on_frame(function()
         end
     end
 end)
-return "running: dress as sebastian, rebuild the body"
+return "running: dress as heisenberg, rebuild the body"
