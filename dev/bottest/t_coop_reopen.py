@@ -15,6 +15,10 @@ sequence of clicks and keys runs in one go (botkeys "seq"), so a click "without 
         without moving -> the list, then the page again
   TCR3  keyboard: Enter on Co-op, Esc -> the cursor on the Co-op line, Enter -> the page again
   TCR4  a right click on a page goes back to the game's list (the game's own sub-screens: right click = Back)
+  TCR7  a right click on a page opened from another, then a click without moving: the line under the pointer runs,
+        not the one the page was opened from (review 2026-11-29)
+  TCR8  a click on the game's own Options line (its click zone now under a key of our own) opens the game's Options,
+        not the co-op page
   TCR5  the Co-op line sits right under Continue; the game's own lines keep their order
   TCR6  hovering each line (real mouse moves) selects it, the Co-op line and Options included
 Prints PASS / FAIL lines and "TCR n/m". A difficulty screen that opens is closed with a right click.
@@ -76,6 +80,36 @@ coop8_gamemenu_register = function() end      -- the lobby's own page waits whil
 return "test page with " .. n .. " lines"
 """
 RESTORE = 'if TCRP and TCRP.register then coop8_gamemenu_register = TCRP.register end TCRP = nil return "restored"'
+# a page whose second line opens a child page: L1 L2 L3 Back / C1 C2 Back
+PARENT_PAGE = """
+TCRP = { ran = nil, register = TCRP and TCRP.register or coop8_gamemenu_register }
+local function child()
+    return { title = "Child", lines = { { label = "C1", hint = "", run = function() TCRP.ran = 11 end },
+        { label = "C2", hint = "", run = function() TCRP.ran = 12 end },
+        { label = "Back", hint = "", run = function() coop8_gamemenu_back("main") end } } }
+end
+TCRP.register("main", function()
+    return { title = "Parent", lines = { { label = "L1", hint = "", run = function() TCRP.ran = 1 end },
+        { label = "L2", hint = "", run = function() coop8_gamemenu_open("main", child()) end },
+        { label = "L3", hint = "", run = function() TCRP.ran = 3 end },
+        { label = "Back", hint = "", run = function() coop8_gamemenu_back("main") end } } }
+end)
+coop8_gamemenu_register = function() end
+return "parent and child pages"
+"""
+GUIS = """
+local sc = sdk.call_native_func(sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene")
+local arr = sc:call("findComponents(System.Type)", sdk.typeof("via.gui.GUI"))
+local ok, els = pcall(function() return arr:get_elements() end)
+if not ok then return "?" end
+local out = {}
+for _, g in ipairs(els) do
+    local go = g:call("get_GameObject")
+    if go and go:call("get_DrawSelf") and g:call("get_Enabled") then out[#out + 1] = go:call("get_Name") end
+end
+table.sort(out)
+return table.concat(out, ",")
+"""
 DRAWN = """
 local sc = sdk.call_native_func(sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene")
 local mm = sc:call("findGameObject(System.String)", "GUIMainMenu")
@@ -185,6 +219,33 @@ def main(c):
           and str(drawn).strip() == "menu")
     check("TCR4 a right click on a page: the game's list", ok, log + f" ({str(drawn).strip()})")
     recover(c, log)
+
+    # TCR7: parent page, its L2 opens a child; on the child the pointer on row 1 (C1), right click there, then a click
+    # without moving: the parent's line under the pointer (L1) runs, not L2 (the line the child came from)
+    print(v8bots.lua(c, PARENT_PAGE, 15))
+    log = run_seq(c, [f"click:0.501:{y}", "wait:1.5", f"click:0.501:{row_y(1)}", "wait:1.5", f"rclick:0.501:{row_y(0)}",
+                      "wait:1.5", "clickhere", "wait:1.5"])
+    ok_r, ran = v8bots.lua(c, "return tostring(TCRP and TCRP.ran)", 10)
+    ok = str(ran).strip() == "1" and settled(log)
+    check("TCR7 right click on a child page, then a click without moving: the line under the pointer", ok,
+          log + f" (ran {str(ran).strip()}, wanted 1)")
+    recover(c, log)
+    print(v8bots.lua(c, RESTORE, 10))
+
+    # TCR8: the game's own Options line (under Co-op): its own menu opens, not the co-op page; closed again after
+    before = set(str(v8bots.lua(c, GUIS, 15)[1]).split(","))
+    log = run_seq(c, [f"click:0.501:{row_y(coop + 1)}", "wait:2.0"])
+    after = set(str(v8bots.lua(c, GUIS, 15)[1]).split(","))
+    opened = sorted(after - before)
+    ok = "page" not in log and settled(log) and len(opened) > 0
+    check("TCR8 a click on Options opens the game's Options, not Co-op", ok, log + f" (new screens: {opened})")
+    for k in (["rclick", "0.5", "0.3"], ["esc"], ["back"]):          # close it: right click, else Esc, else Backspace
+        if set(str(v8bots.lua(c, GUIS, 15)[1]).split(",")) <= before:
+            break
+        botkeys.send(c, k[0], k[1:])
+        time.sleep(2.0)
+    _, drawn = v8bots.lua(c, DRAWN, 10)
+    print("after TCR8:", str(drawn).strip(), str(v8bots.lua(c, GUIS, 15)[1]))
 
     print(f"TCR {sum(rows)}/{len(rows)}")
     return 0 if all(rows) else 1

@@ -169,7 +169,7 @@ local function apply_roles()
         log("session over (" .. s.state .. "): the roles are free again")
     end
 end
--- The host keeps its session's chapter and first / third person up to date (what others see in Find a session).
+-- The host keeps its session's chapter and first / third person up to date (what others see in Search sessions).
 local function chapter_text()
     local ch = coop8_current_chapter and coop8_current_chapter()
     local a, b = tostring(ch):match("^Chapter(%d+)_?(%d*)$")
@@ -212,7 +212,8 @@ local function back(menu)
     return coop8_menu_back_page and coop8_menu_back_page()
 end
 local function back_line(menu) return { label = "Back", hint = "", run = function() back(menu) end } end
-local function note(text, hint) return { label = text, hint = hint or "", run = function() end } end
+-- (note: a line that does nothing; the main menu puts the cursor there when the line it was on went away)
+local function note(text, hint) return { label = text, hint = hint or "", note = true, run = function() end } end
 -- the page on top of that menu now (pages are tables: the same one while it shows)
 local function showing(menu, page)
     if menu == "main" then return coop8_gamemenu_top ~= nil and coop8_gamemenu_top("main") == page end
@@ -268,12 +269,14 @@ local function find_page(menu, max)
             elseif #found.list == 0 then
                 lines[#lines + 1] = note("No sessions found", "Host one, or ask a friend to.")
             end
+            -- friends' sessions are listed while the search still runs: the note counts too (review 2026-11-29: five
+            -- of them pushed Back off the main menu's seven rows)
             local n = #found.list
-            local room = max - 2                                   -- (Search again, Back)
+            local room = max - 2 - #lines                          -- (Search again, Back, the note)
             local paged = n > room
             if paged then room = room - 1 end                      -- (More...)
             local from = L.find_from or 1
-            if from > n then from = 1 end
+            if not paged or from > n then from = 1 end            -- (fewer found now: from the first again)
             local last = math.min(n, from + room - 1)
             for i = from, last do
                 local f = found.list[i]
@@ -289,7 +292,10 @@ local function find_page(menu, max)
             end
             if paged then
                 lines[#lines + 1] = { label = "More...", value = from .. "-" .. last .. " of " .. n,
-                    hint = "The next sessions found.", run = function() L.find_from = last < n and last + 1 or 1 end }
+                    hint = "The next sessions found.", run = function()
+                        L.find_from = last < n and last + 1 or 1
+                        if menu == "main" and coop8_gamemenu_refresh then coop8_gamemenu_refresh("main") end   -- (at once)
+                    end }
             end
             lines[#lines + 1] = { label = "Search again", hint = "", run = function() start_find() L.find_from = 1 end }
             lines[#lines + 1] = back_line(menu)
@@ -332,6 +338,10 @@ local function quick_step()
     end
     L.quick = nil                                                    -- the page now shows what was found
     if found.state ~= "done" then return end
+    -- only from outside a session (review 2026-11-29: a double click on a found session joined it, and the second
+    -- click started Quick join, whose join would have left the session just picked)
+    local st = coop8_session().state
+    if st ~= "none" and st ~= "failed" then log("quick join: already in a session (" .. st .. "), nothing joined") return end
     for _, f in ipairs(found.list) do
         if not is_full(f) then
             log("quick join: " .. f.kind .. " session")

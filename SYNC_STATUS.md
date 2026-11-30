@@ -222,5 +222,15 @@ Facts for the in-game "Co-op" line (docs/superpowers/plans/2026-11-29-coop-in-ga
 * **Starting together** over the bots' test link: the host's real start sends one "lobbystart" (nothing on the
   press or after backing out); the guest loads its own latest save in its own view mode, a start from before it
   joined is ignored, and one that arrives in play leaves the game alone (t_lobby_host 4/4, t_lobby_guest.py 5/5).
+* **v0.4.1 menu** (the owner's report: Co-op after backing out opened the difficulty screen): Co-op under Continue,
+  every row with its own click zone, the list never left scrolled. A click (and a right click, which goes back) keeps
+  the cursor on the row under the still pointer; a key or the pad goes to the page's first line, back to the line a
+  page came from, or to the Co-op line. When a page's lines change under the cursor, it stays on its line by label,
+  else a note, else the last line (not whatever line took its row: review 2026-11-29). A click within 0.3 s of a page
+  change is ignored (a double click's second). Quick join (the first open session found, only from outside a session
+  and only while its page shows) and Search sessions (paged). Bot B: t_coop_reopen.py (TCR1-8, real mouse and keys),
+  t_gamemenu_input.py 5/5, t_gamemenu_stress 300 cycles (one zone for the Co-op row, unscrolled, no exception),
+  t_cursor_keep, t_quick_join, t_session_menu 1-3, t_f9_session, t_review_lobby 1-3. Not tested: a list without a
+  save (Co-op first, pages longer than the list: bot B has a save), Quick join between two PCs.
 * **Not tested yet:** a second Steam account joining a session (Friends only, Public), an invite arriving through
   Steam, the link between two different PCs in a session. The pause menu has no Co-op line yet: F9 has a Session line.

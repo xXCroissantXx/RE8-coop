@@ -118,7 +118,7 @@ local function command(text)
 end
 
 -- Sessions (v0.4, coop8_lobby.lua): the "Session" line opens a page with the session's lines; pages from the lobby
--- script (Host a session, Find a session...) stack on M.stack and are drawn like the menu's own lines.
+-- script (Host a session, Search sessions...) stack on M.stack and are drawn like the menu's own lines.
 local function session_value()
     local s = coop8_session and coop8_session()
     if not s or s.state == "none" or s.state == "failed" then return "none" end
@@ -126,7 +126,7 @@ local function session_value()
     if s.state == "joined" then return "with " .. (s.owner_name ~= "-" and s.owner_name or "the host") end
     return "..."
 end
--- a page's on_show runs when it opens and when it is on top again (Find a session sends its search then; final review
+-- a page's on_show runs when it opens and when it is on top again (Search sessions sends its search then; final review
 -- 2026-11-29: from F9 it never searched)
 local function shown(page) if page and page.on_show then local ok, err = pcall(page.on_show) if not ok then log("page error: " .. tostring(err)) end end end
 function coop8_menu_open_page(page) M.stack = M.stack or {} M.stack[#M.stack + 1] = page M.sel = 1 shown(page) return true end
@@ -159,7 +159,7 @@ local ITEMS = {
       run = function() coop8_menu_open_page(session_page()) end },
     { label = function() return "Join a friend" end, hint = "Steam friends playing with this mod. Join any time; you go to their chapter.",
       run = function()
-          -- the session-aware page (an inviting friend's session, a hosting friend's in Find a session)
+          -- the session-aware page (an inviting friend's session, a hosting friend's in Search sessions)
           if coop8_lobby_pages and coop8_lobby_pages.join_friend then coop8_menu_open_page(coop8_lobby_pages.join_friend("pause", 7))
           else M.page, M.sel = "join", 1 end
       end },

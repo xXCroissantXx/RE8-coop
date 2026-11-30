@@ -5,7 +5,9 @@
 --   Search sessions shows 8 found sessions 4 at a time (More... 1-4 of 8, 5-8 of 8, then 1-4 again); 5 fit without More
 --   Quick join: "Looking for a session..." while searching; then it joins the first open session (a full friend's one
 --     skipped) and leaves its page; none open: "No open sessions right now" and nothing joined; its page left before
---     the results: nothing joined
+--     the results: nothing joined; already in a session: nothing joined
+--   (review 2026-11-29) friends' sessions listed while the search runs: Back still on the page; fewer sessions found
+--     while on page 2: from the first again
 local M = coop8_menu_state
 if not (coop8_lobby_pages and coop8_lobby_pages.quick and M and coop8_menu_open_page) then return "FAIL: scripts missing" end
 local function labels(lines)
@@ -25,9 +27,13 @@ local function sent_join()
     for _, s in ipairs(TQJ.sent) do if s:find("^session join ") then return s end end
     return nil
 end
-TQJ = { sent = {}, bad = {}, real = (TQJ and TQJ.real) or coop8_net_command, was_open = M.open, was_stack = M.stack }
+-- the lobby's own coop8_net_command (an earlier run's stub left in place is not it; the lobby reloaded since: its new one)
+local real = coop8_net_command
+if TQJ_STUB and real == TQJ_STUB then real = TQJ.real end
+TQJ = { sent = {}, bad = {}, real = real, was_open = M.open, was_stack = M.stack }
 local bad = TQJ.bad
-coop8_net_command = function(text) TQJ.sent[#TQJ.sent + 1] = text return true end
+TQJ_STUB = function(text) TQJ.sent[#TQJ.sent + 1] = text return true end
+coop8_net_command = TQJ_STUB
 coop8_session_fake = { state = "none", type = "-", lobby = "-", owner = "-", owner_name = "-", peer = "-", members = 0, error = "-" }
 coop8_invites_fake = {}
 
@@ -60,6 +66,21 @@ t = labels(fp.build())
 if not (#t == 7 and t[4] == "Host4 - Chapter 4=full" and t[5] == "Host5 - Chapter 5=public" and t[6] == "Search again") then
     bad[#bad + 1] = "five: " .. table.concat(t, ", ")
 end
+
+-- friends' sessions while the search runs: the note, then sessions, Back still the last of seven at most
+local friends = {}
+for i = 1, 5 do friends[i] = sess(10 + i, "friend", "1/2") end
+coop8_sessions_fake = { state = "searching", raw = 0, list = friends }
+fp.on_show()
+t = labels(fp.build())
+if not (#t <= 7 and t[1] == "Searching..." and t[#t] == "Back") then bad[#bad + 1] = "searching with friends: " .. table.concat(t, ", ") end
+-- on page 2, then only three found: from the first
+coop8_sessions_fake = { state = "done", raw = 8, list = eight }
+fp.on_show()
+fp.build()[5].run(os.clock())                       -- More...: page 2
+coop8_sessions_fake = { state = "done", raw = 3, list = { sess(1, "friend", "1/2"), sess(2, "public", "1/2"), sess(3, "public", "1/2") } }
+t = labels(fp.build())
+if t[1] ~= "Host1 - Chapter 1=friend" then bad[#bad + 1] = "fewer on page 2: " .. table.concat(t, ", ") end
 
 -- Quick join (F9's page stack): searching, then a full friend's session and an open public one
 M.open, M.stack = true, {}
@@ -105,8 +126,20 @@ function TQJ.step()
         coop8_menu_back_page()
         coop8_sessions_fake = { state = "done", raw = 1, list = { sess(4, "public", "1/2") } }
         TQJ.phase, TQJ.t0 = 3, os.clock()
-    else
+    elseif TQJ.phase == 3 then
         if sent_join() then b[#b + 1] = "left before the results, sent " .. sent_join() end
+        -- already in a session: nothing joined
+        TQJ.sent = {}
+        coop8_session_fake = { state = "joined", type = "public", lobby = "1", owner = "2", owner_name = "Pal", peer = "-",
+            members = 2, error = "-" }
+        coop8_sessions_fake = { state = "searching", raw = 0, list = {} }
+        M.stack = {}
+        TQJ.qp = coop8_lobby_pages.quick("pause", 7)
+        coop8_menu_open_page(TQJ.qp)
+        coop8_sessions_fake = { state = "done", raw = 1, list = { sess(5, "public", "1/2") } }
+        TQJ.phase, TQJ.t0 = 4, os.clock()
+    else
+        if sent_join() then b[#b + 1] = "in a session, sent " .. sent_join() end
         finish()
     end
 end

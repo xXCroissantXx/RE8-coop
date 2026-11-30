@@ -32,7 +32,7 @@ TESTS = [
     ("t_scene_other", None, 0, None), ("t_join_hostchapter", None, 0, None), ("t_goals_follow", None, 0, None),
     ("t_eresync_validate", None, 0, None), ("t_slot_resync_memory", None, 0, None), ("t_menu_not_play", None, 0, None),
     # sessions and menus (v0.4, instant)
-    ("t_forcerole", None, 0, None), ("t_f9_session", None, 0, None), ("t_quick_join", "TQJ", 8, None),
+    ("t_forcerole", None, 0, None), ("t_f9_session", None, 0, None), ("t_quick_join", "TQJ", 8, None), ("t_cursor_keep", None, 0, None),
 ]
 
 
