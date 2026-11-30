@@ -170,7 +170,37 @@ Facts for the in-game "Co-op" line (docs/superpowers/plans/2026-11-29-coop-in-ga
   7th line the list knows nothing about runs no handler at all.)
 * **Re-shown:** after a dialog or sub-menu closes, the game runs `setupScrollList` again: line 7 reads "Options" and the
   help line Options' help until they are set again.
-* **Help line:** the `GUIGuide` GUI, `/main/c_guide/description/m_text` (via.gui.Text).
+* **Help line:** the `GUIGuide` GUI, `/main/c_guide/description/m_text` (via.gui.Text). The game writes a line's own
+  help a frame after its cursor moves to another row (`setSelectedIndex` with either flag; `lastIndex` follows at
+  once); a cursor that lands on the row it was on leaves whatever text is there.
+* **The mouse** (bot B, 2026-11-29, after the owner's report): the cursor follows the pointer only when the mouse
+  moves (real moves: after controller input a pointer jump alone selected nothing), and a click takes the cursor's
+  row. A click without a move inside a page whose cursor the mod had set took that cursor's line, not the one under
+  the pointer (t_coop_reopen TCR2 before the fix); on the game's list right after `setupScrollList` it took the row
+  under the pointer (TCR1). The buttons this frame: `via.hid.Mouse` `get_MergedDevice()` `get_Button` /
+  `get_ButtonDown` / `get_ButtonUp` (`via.hid.MouseButton` L 1, R 2).
+* **Click zones:** `GUIMainMenu.mouseHitController` (`app.GUIMisc.MouseHitController`, `<units>` a List of `Unit`:
+  hash, subHash, `HitArea_SelectItem`, the row's Control, handler, canHighlight). `setupScrollList` registers them:
+  one `register(key, HitArea, Control, Func, bool, bool)` per row, in the rows' order from the scroll position, the
+  key the entry's menu type read directly (not through `getMenuType`), a later row with the same key replacing the
+  earlier one. The game runs `setupScrollList` on every cursor move too (`scrollListSelectionChanged` calls it). So
+  with the Co-op line (Options' type again) one of the two rows had no zone: hovering still selects it (TCR6), but a
+  click there does nothing (TCR1-4, and the owner's "only Enter works"). A zone only makes a row clickable; the click
+  takes the hovered row's entry. Fix: a pre-hook on `register` that, inside the main menu's own setup, gives a key
+  already used in that setup a key of our own (every row a zone; t_gamemenu_stress 300 cycles: one zone for the Co-op
+  row, 7 in all). Zones added by hand with `register` (from the frame callback, then from a pre-hook of the zones'
+  `update`) crashed bot B twice (c0000005): the game sets the zones up again on every cursor move.
+* **Difficulty choice** (New Game): its own GUI GameObject `GUIDifficulty` (`app.GUIDifficulty`) over the main menu;
+  its Back is a right click (Esc and Backspace left it open in bot B; `GUIMainMenu.onCancelDifficulty` alone left it
+  drawn).
+* **Co-op under Continue:** `selectMenuList.Insert(<Continue's index + 1>, <the Options item>)` (no save: index 0);
+  the game's own entries keep their order.
+* **The list scrolls** (`via.gui.ScrollList`: `Loop` true, `CursorType` 1): it keeps `SelectedIndex = ScrollIndex +
+  CursorIndex`, so `setSelectedIndex(i, false)` alone keeps the cursor's row and scrolls the list (`ScrollIndex` i):
+  the entries are drawn rotated, under labels written by row (the owner's game, 2026-11-29: "Options, Options,
+  Bonuses, Co-op, New Game, Load Game, Continue"; a click on the row labelled Co-op took Online Store's entry, a page's
+  line its neighbour's). `setCursorIndex(i, false)` then `setSelectedIndex(i, false)` puts the cursor on row i with
+  `ScrollIndex` 0 (bot B). `setCursorIndex` alone keeps the selection and scrolls the other way.
 * **Pause menu** (`app.GUIPauseMenu`): 6 SelectItems (`si_list`, `item1`..`item5`), `ItemCount` / `ItemMax` 5,
   `item5` hidden (one spare line); `MouseSelectType` 0 (main menu: 1). No `selectMenuList`: it reads
   `getMenuData()`. Handlers `onRestart`, `onOption`, `onKeyHelp`, `onRecord`, `onPhotoMode`, `onQuit` (void).

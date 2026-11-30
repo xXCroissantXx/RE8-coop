@@ -2,6 +2,11 @@
 
     python -I botkeys.py B enter                 keys: up down enter esc back f   (several: "down down enter")
     python -I botkeys.py B click 0.5 0.62        left click at a point of the client area (fractions of w, h)
+    python -I botkeys.py B rclick 0.5 0.62       right click there (the game's mouse Back on its sub-screens)
+    python -I botkeys.py B hover 0.5 0.62        only move the mouse there (the selection follows it), no click
+    python -I botkeys.py B seq click:0.5:0.83 wait:1.5 esc wait:1.5 clickhere
+                                                 steps in one go (one idle check, the window kept in front): click /
+                                                 rclick / hover:x:y, clickhere (no move), wait:s, a key (pointer stays)
 
 Waits until the owner has been idle IDLE_NEEDED s, brings that copy's window to the front, checks it really is in
 front right before sending, sends, then gives the front back to the window that had it and puts the mouse back.
@@ -22,6 +27,25 @@ KEYS = {"up": (0x48, True), "down": (0x50, True), "enter": (0x1C, False), "esc":
         "back": (0x0E, False), "f": (0x21, False), "left": (0x4B, True), "right": (0x4D, True)}
 
 
+def pointer(hwnd, action, fx, fy):
+    """Move the pointer to (fx, fy) of the client area with real moves, then click / right click / only hover."""
+    r = wt.RECT(); user32.GetClientRect(hwnd, ctypes.byref(r))
+    p = wt.POINT(int(r.right * fx), int(r.bottom * fy))
+    user32.ClientToScreen(hwnd, ctypes.byref(p))
+    user32.SetCursorPos(p.x, p.y); time.sleep(0.1)          # hover first (the list follows the mouse)
+    # small real moves too: a jump of the pointer alone doesn't wake the game's mouse (on controller prompts it ignored
+    # the hover, and a click then took the line under the controller's cursor)
+    for dx in (3, -3, 3, -3):
+        user32.mouse_event(0x0001, dx, 0, 0, 0); time.sleep(0.05)
+    time.sleep(0.3)
+    if action == "hover":
+        time.sleep(0.4)
+        return
+    down, up = (0x0002, 0x0004) if action == "click" else (0x0008, 0x0010)    # left / right button
+    user32.mouse_event(down, 0, 0, 0, 0); time.sleep(0.08)
+    user32.mouse_event(up, 0, 0, 0, 0); time.sleep(0.5)
+
+
 def send(c, action, args, deadline=None):
     deadline = deadline or time.time() + 3 * 3600
     pid = sp.copy_pids().get(c)
@@ -38,13 +62,23 @@ def send(c, action, args, deadline=None):
                 time.sleep(5); continue
             if user32.GetForegroundWindow() != hwnd:
                 continue
-            if action == "click":
-                r = wt.RECT(); user32.GetClientRect(hwnd, ctypes.byref(r))
-                p = wt.POINT(int(r.right * float(args[0])), int(r.bottom * float(args[1])))
-                user32.ClientToScreen(hwnd, ctypes.byref(p))
-                user32.SetCursorPos(p.x, p.y); time.sleep(0.4)          # hover first (the list follows the mouse)
-                user32.mouse_event(0x0002, 0, 0, 0, 0); time.sleep(0.08)  # left down
-                user32.mouse_event(0x0004, 0, 0, 0, 0); time.sleep(0.5)   # left up
+            if action == "seq":
+                for step in args:
+                    if user32.GetForegroundWindow() != hwnd:          # the owner took the front: stop there
+                        print(f"copy {c}: stopped before {step} (another window in front)"); return False
+                    k, *a = step.split(":")
+                    if k in ("click", "rclick", "hover"):
+                        pointer(hwnd, k, float(a[0]), float(a[1]))
+                    elif k == "clickhere":                           # a click where the pointer already is
+                        user32.mouse_event(0x0002, 0, 0, 0, 0); time.sleep(0.08)
+                        user32.mouse_event(0x0004, 0, 0, 0, 0); time.sleep(0.5)
+                    elif k == "wait":
+                        time.sleep(float(a[0]))
+                    else:                                           # a key, the pointer stays where it is
+                        sc, ext = KEYS[k]
+                        sp.tap(sc, ext)
+            elif action in ("click", "rclick", "hover"):
+                pointer(hwnd, action, float(args[0]), float(args[1]))
             else:
                 r = wt.RECT(); user32.GetWindowRect(hwnd, ctypes.byref(r))
                 user32.SetCursorPos(r.left + 120, r.top + 12)  # pointer off the list (it follows the mouse)

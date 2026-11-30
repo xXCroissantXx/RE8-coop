@@ -18,12 +18,14 @@ What is shared:
   once for both by default; the co-op menu switches that to "each your own".
 - **Going down and getting back up** instead of an instant game over.
 
-**Co-op in the game's main menu (v0.4):** a **Co-op** line under Online Store opens the co-op page in the game's own
-menu (mouse, keyboard or controller). There you can:
+**Co-op in the game's main menu:** a **Co-op** line right under Continue opens the co-op page in the game's own menu
+(mouse, keyboard or controller; Esc, Backspace, the pad's B or a right click goes back). There you can:
 
+- **Quick join**: joins the first open session found, a friend's first, then a public one.
+- **Search sessions**: every open session found, your friends' first, then public ones, each with the host's name,
+  their chapter and first or third person. Pick one to join it (**More...** shows the next ones).
 - **Host a session**: **Public** (anyone with the mod finds it), **Friends only** (your Steam friends find it) or
   **Invite only** (nobody finds it; you invite friends). You're the session's host.
-- **Find a session**: your friends' sessions first, then public ones. Pick one to join it.
 - **Invites**: sessions your friends invited you to.
 - As the host: **Start: Continue**, **Start: Load Game** or **Start: New Game**. Your friend's game starts too, from
   their own latest save (a new game asks them first if they have a save), each in their own first or third person.

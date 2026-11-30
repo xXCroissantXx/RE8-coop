@@ -21,7 +21,7 @@ if stage == 1 then
     coop8_invites_fake = {}
     coop8_session_fake = base("none")
     local t = labels(coop8_lobby_session_lines("pause"))
-    if not (has(t, "Host a session") and has(t, "Find a session") and has(t, "Invites=none")) then bad[#bad + 1] = "none: " .. table.concat(t, ", ") end
+    if not (t[1] == "Quick join" and t[2] == "Search sessions" and t[3] == "Host a session" and t[4] == "Invites=none") then bad[#bad + 1] = "none: " .. table.concat(t, ", ") end
     local root = labels(coop8_lobby_root_page().build())
     if not (has(root, "Join a friend") and root[#root] == "Back") then bad[#bad + 1] = "root: " .. table.concat(root, ", ") end
     coop8_invites_fake = { { lobby = "109775241000000001", id = "1", mode = "tps", chapter = "Chapter 2-1", name = "Pal" } }

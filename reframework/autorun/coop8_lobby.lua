@@ -1,6 +1,7 @@
 -- coop8_lobby.lua: village-coop's co-op sessions in the menus (v0.4). Host one (Public: anyone with the mod finds it;
--- Friends only: your Steam friends find it; Invite only: nobody finds it, you invite friends), find one (friends'
--- first, then public ones), answer invites, and - for the session's host, in the main menu - start the game for both.
+-- Friends only: your Steam friends find it; Invite only: nobody finds it, you invite friends), Quick join (the first
+-- open session found), Search sessions (every one found, friends' first, then public ones: pick one), answer invites,
+-- and - for the session's host, in the main menu - start the game for both.
 -- The Steam side is CoopNet.cs's (CoopSession): this script writes "session ..." lines to coopnet_command.txt and reads
 -- coopnet_session.txt, coopnet_sessions.txt and coopnet_invites.txt. The pages show in the game's main menu
 -- (coop8_gamemenu.lua) and in the F9 menu in play (coop8_menu.lua).
@@ -212,6 +213,12 @@ local function back(menu)
 end
 local function back_line(menu) return { label = "Back", hint = "", run = function() back(menu) end } end
 local function note(text, hint) return { label = text, hint = hint or "", run = function() end } end
+-- the page on top of that menu now (pages are tables: the same one while it shows)
+local function showing(menu, page)
+    if menu == "main" then return coop8_gamemenu_top ~= nil and coop8_gamemenu_top("main") == page end
+    local M = coop8_menu_state
+    return M ~= nil and M.open == true and M.stack ~= nil and M.stack[#M.stack] == page
+end
 
 local function host(menu, kind)
     L.last = "host"
@@ -244,9 +251,13 @@ local function host_page(menu)
         }
     end }
 end
+local function is_full(f) return f.members:match("^2/") ~= nil end
+local function view_text(f) return f.mode == "tps" and " (third person)" or f.mode == "fps" and " (first person)" or "" end
+-- Search sessions: every session found (friends' first, then public ones), as many as the page holds, "More..." for
+-- the next ones; pick one to join it.
 local function find_page(menu, max)
-    return { title = "Find a session",
-        on_show = function() start_find() end,
+    return { title = "Search sessions",
+        on_show = function() start_find() L.find_from = 1 end,
         build = function()
             local found = coop8_sessions_found()
             local lines = {}
@@ -257,22 +268,78 @@ local function find_page(menu, max)
             elseif #found.list == 0 then
                 lines[#lines + 1] = note("No sessions found", "Host one, or ask a friend to.")
             end
-            for _, f in ipairs(found.list) do
-                if #lines >= max - 2 then break end
-                local full = f.members:match("^2/") ~= nil
+            local n = #found.list
+            local room = max - 2                                   -- (Search again, Back)
+            local paged = n > room
+            if paged then room = room - 1 end                      -- (More...)
+            local from = L.find_from or 1
+            if from > n then from = 1 end
+            local last = math.min(n, from + room - 1)
+            for i = from, last do
+                local f = found.list[i]
+                local full = is_full(f)
                 lines[#lines + 1] = { label = f.host_name .. " - " .. f.chapter,
                     value = f.kind == "friend" and "friend" or (full and "full" or "public"),
-                    hint = full and "This session is full." or ("Joins " .. f.host_name .. "'s session" .. (f.mode == "tps" and " (third person)" or f.mode == "fps" and " (first person)" or "") .. "."),
+                    hint = full and "This session is full." or ("Joins " .. f.host_name .. "'s session" .. view_text(f) .. "."),
                     run = function()
                         if full then return end
                         join(menu, f.lobby, f.host_name)
                         back(menu)
                     end }
             end
-            lines[#lines + 1] = { label = "Search again", hint = "", run = function() start_find() end }
+            if paged then
+                lines[#lines + 1] = { label = "More...", value = from .. "-" .. last .. " of " .. n,
+                    hint = "The next sessions found.", run = function() L.find_from = last < n and last + 1 or 1 end }
+            end
+            lines[#lines + 1] = { label = "Search again", hint = "", run = function() start_find() L.find_from = 1 end }
             lines[#lines + 1] = back_line(menu)
             return lines
         end }
+end
+-- Quick join: a search, then the first open session it finds (the list's order: friends' first, then public ones),
+-- only while its page still shows (Back or Cancel first: nothing joined).
+local function quick_page(menu, max)
+    local page
+    page = { title = "Quick join",
+        on_show = function() start_find() L.quick = { menu = menu, page = page, t = os.clock() } end,
+        build = function()
+            local found = coop8_sessions_found()
+            if L.quick and L.quick.page == page then
+                return { note("Looking for a session...", "Friends' sessions first, then public ones."),
+                    { label = "Cancel", hint = "", run = function() L.quick = nil back(menu) end } }
+            end
+            local lines = {}
+            lines[#lines + 1] = found.state == "done" and note("No open sessions right now", "Host one: whoever joins later drops in.")
+                or note("Couldn't search", "Steam didn't answer. Is it online?")       -- (failed, or no answer in time)
+            lines[#lines + 1] = { label = "Host a session", hint = "You're the host and start the game.",
+                run = function() back(menu) open(menu, host_page(menu)) end }
+            lines[#lines + 1] = { label = "Search again", hint = "Looks for an open session again.",
+                run = function() start_find() L.quick = { menu = menu, page = page, t = os.clock() } end }
+            lines[#lines + 1] = back_line(menu)
+            return lines
+        end }
+    return page
+end
+local QUICK_GIVE_UP = 30               -- s without an answer from the search
+local function quick_step()
+    local Q = L.quick
+    if not Q then return end
+    if not showing(Q.menu, Q.page) then L.quick = nil return end     -- the page was left: no join
+    local found = coop8_sessions_found()
+    if found.state == "searching" or found.state == "none" then
+        if os.clock() - Q.t > QUICK_GIVE_UP or os.clock() < Q.t then L.quick = nil end
+        return
+    end
+    L.quick = nil                                                    -- the page now shows what was found
+    if found.state ~= "done" then return end
+    for _, f in ipairs(found.list) do
+        if not is_full(f) then
+            log("quick join: " .. f.kind .. " session")
+            join(Q.menu, f.lobby, f.host_name)
+            back(Q.menu)
+            return
+        end
+    end
 end
 local function invites_page(menu, max)
     return { title = "Invites", build = function()
@@ -303,7 +370,7 @@ local function invite_friend_page(menu, max)
     end }
 end
 -- Join a friend (the way before sessions: straight to a friend playing with the mod). A friend hosting a session is
--- found through Find a session, which joins the session itself.
+-- found through Search sessions, which joins the session itself.
 local function join_friend_page(menu, max)
     return { title = "Join a friend", build = function()
         local lines = {}
@@ -315,7 +382,7 @@ local function join_friend_page(menu, max)
                 lines[#lines + 1] = { label = f.name,
                     value = inv and "invites you" or (hosting and "session" or (f.flags:find("I") and "invites you" or "playing")),
                     hint = inv and ("Joins " .. f.name .. "'s session: they invited you.")
-                        or (hosting and ("In a session: shows it in Find a session.") or ("Joins " .. f.name .. ". You go to their chapter and side.")),
+                        or (hosting and ("In a session: shows it in Search sessions.") or ("Joins " .. f.name .. ". You go to their chapter and side.")),
                     run = function()
                         if inv then join(menu, inv.lobby, f.name) back(menu) return end
                         if hosting then back(menu) open(menu, find_page(menu, max)) return end
@@ -348,10 +415,12 @@ function coop8_lobby_session_lines(menu)
                 or ((L.last == "join" and "Couldn't join: " or "Couldn't start the session: ") .. s.error)
             lines[#lines + 1] = note(what)
         end
+        lines[#lines + 1] = { label = "Quick join", hint = "Joins the first open session found: a friend's first, then a public one.",
+            run = function() open(menu, quick_page(menu, max)) end }
+        lines[#lines + 1] = { label = "Search sessions", hint = "Every open session found, friends' first: pick the one to join.",
+            run = function() open(menu, find_page(menu, max)) end }
         lines[#lines + 1] = { label = "Host a session", hint = "You're the host and start the game. While you host, only the player in your session is linked (invite your friend).",
             run = function() open(menu, host_page(menu)) end }
-        lines[#lines + 1] = { label = "Find a session", hint = "Your friends' sessions first, then public ones.",
-            run = function() open(menu, find_page(menu, max)) end }
         local n = #coop8_invites()
         lines[#lines + 1] = { label = "Invites", value = n > 0 and tostring(n) or "none", hint = "Sessions your friends invited you to.",
             run = function() open(menu, invites_page(menu, max)) end }
@@ -388,8 +457,8 @@ function coop8_lobby_root_page()
         return lines
     end }
 end
-coop8_lobby_pages = { host = host_page, find = find_page, invites = invites_page, invite_friend = invite_friend_page,
-    join_friend = join_friend_page }
+coop8_lobby_pages = { host = host_page, find = find_page, quick = quick_page, invites = invites_page,
+    invite_friend = invite_friend_page, join_friend = join_friend_page }
 
 -- Starting together: the host (plan Task 7) ---------------------------------------------------------------------
 -- The Start lines open the game's own Continue / Load Game / New Game. The friend hears nothing until the game really
@@ -601,6 +670,7 @@ re.on_frame(function()
         local now = os.clock()
         pump_commands(now)
         guest_step(now)
+        pcall(quick_step)
         if (now - rx_t >= 0.2 or now < rx_t) and not in_play() then rx_t = now read_menu_events() end
         if now - tick_t < 0.5 and now >= tick_t then return end
         tick_t = now

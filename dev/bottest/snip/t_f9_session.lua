@@ -17,7 +17,7 @@ local ok, err = pcall(function()
     local labels = {}
     for _, x in ipairs(page) do labels[#labels + 1] = x.label end
     local s = table.concat(labels, ", ")
-    if not (s:find("Host a session", 1, true) and s:find("Find a session", 1, true) and labels[#labels] == "Back") then bad[#bad + 1] = "page: " .. s end
+    if not (s:find("Host a session", 1, true) and s:find("Search sessions", 1, true) and s:find("Quick join", 1, true) and labels[#labels] == "Back") then bad[#bad + 1] = "page: " .. s end
     if s:find("Start:", 1, true) then bad[#bad + 1] = "Start lines in play: " .. s end
     page[#page].run(os.clock())
     if M.stack and #M.stack > 0 then bad[#bad + 1] = "Back left " .. #M.stack .. " page(s)" end

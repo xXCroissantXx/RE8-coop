@@ -1,16 +1,22 @@
 -- coop8_gamemenu.lua: village-coop's "Co-op" line in the game's own main menu, and the co-op pages shown in that
 -- same list: the game's font, cursor, sounds, mouse, keyboard and pad. Facts: SYNC_STATUS.md, "Game menus".
 --
--- How: the main menu's list (app.GUIMainMenu.selectMenuList) gets one more entry at its end, the game's own Options
--- item again, so the game's input handling (a click, Enter, the pad's confirm) calls onOption for that line. A
--- pre-hook on the menu's handlers turns a decision on the Co-op line into opening the co-op page and skips the game's
--- handling (void methods only). A page shows its lines in the same rows (the list's count set to the page's, the
--- rows' texts written); a decision on a row reaches the handler of the list entry at that index, which the hooks turn
--- into running the page's line. A page longer than the list gets more Options entries at the end. The game's own
--- entries are never taken out or reordered; only the ones added here are taken off again (from the end, and only if
--- they are still there), and no game object is kept between frames (addresses only). Back (a page's last line, or
--- Esc / Backspace / the pad's B) shows the previous page, then the game's own list. Every hook does nothing on an error: the menu
--- then works as it does without the mod.
+-- How: the main menu's list (app.GUIMainMenu.selectMenuList) gets one more entry right under Continue (the first line
+-- without a save), the game's own Options item again, so the game's input handling (a click, Enter, the pad's confirm)
+-- calls onOption for that line. A pre-hook on the menu's handlers turns a decision on the Co-op line into opening the
+-- co-op page and skips the game's handling (void methods only). A page shows its lines in the same rows (the list's
+-- count set to the page's, the rows' texts written); a decision on a row reaches the handler of the list entry at that
+-- index, which the hooks turn into running the page's line. A page longer than the list gets more Options entries at
+-- the end. The game's own entries are never taken out or reordered; only the ones added here are taken off again (the
+-- page's from the end, and only if they are still there), and no game object is kept between frames (addresses only).
+-- Back (a page's last line, Esc / Backspace / the pad's B, or a right click as on the game's own sub-screens) shows the
+-- previous page, then the game's own list. Every hook does nothing on an error: the menu then works as it does without
+-- the mod.
+-- The mouse: the game moves its cursor to the row under the pointer only when the mouse moves, and a click takes the
+-- cursor's row. So when a click opens or closes a page, the cursor stays on the clicked row (the one under the still
+-- pointer); after a key or the pad it goes to the page's first line, back to the line a page was opened from, or to
+-- the Co-op line (owner 2026-11-29: a page that reset the cursor under a still pointer had the next click on Co-op
+-- start New Game, every time).
 --
 -- For the other scripts:
 --   coop8_gamemenu_register("main", fn)   fn() returns the page the Co-op line opens
@@ -18,7 +24,7 @@
 --             ... }, on_show = fn(), build = fn() }   (label / value / hint functions are read again twice a second;
 --             build, if there, gives the lines afresh then: pages that change with a session's state)
 --   coop8_gamemenu_open(menu, page), coop8_gamemenu_back(menu), coop8_gamemenu_refresh(menu),
---   coop8_gamemenu_state(menu) -> "game" | "page", coop8_gamemenu_lines_max(menu),
+--   coop8_gamemenu_state(menu) -> "game" | "page", coop8_gamemenu_top(menu) -> the page shown, coop8_gamemenu_lines_max(menu),
 --   coop8_gamemenu_call(menu, method)     runs one of the menu's own handlers (onContinue...) from a page
 -- Only the main menu for now: in play the co-op page stays on F9 / L3 + R3 (coop8_menu.lua);
 -- coop8_gamemenu_pause_ok() says false.
@@ -34,16 +40,19 @@ local HINT = "Play together: host or find a session, invite a friend, start toge
 local MAX_LINES = 7                    -- rows a page uses (the list's own seven; it isn't scrolled past them)
 local HANDLERS = { "onNewGame", "onLoadGame", "onContinue", "onOption", "onBonusMenu", "onStore", "onCampaignStore" }
 local OPTION_TYPE = 1066986038          -- GUIMainMenu.getMenuType of the Options entry (read in bot B, 2026-11-29)
+local CONTINUE_TYPE = 3262971958        -- ... and of Continue
+local MOUSE_L, MOUSE_R = 1, 2           -- via.hid.MouseButton
 
 coop8_gamemenu_data = coop8_gamemenu_data or { main = {} }
 local S = coop8_gamemenu_data.main
--- Kept across a reload: S.added = { count, item } (the list with our Co-op entry: its length, the entry's address),
--- S.extra (entries added for a page, at the end) and S.page_item (their address). A reload while a page showed
--- takes those off first (S.repair).
+-- Kept across a reload: S.added = { count, item, index } (the list with our Co-op entry: its length, the entry's
+-- address and place), S.extra (entries added for a page, at the end) and S.page_item (their address). A reload while a
+-- page showed takes those off first (S.repair); a reload over v0.4's line (at the end, no index) moves it (S.upgrade).
 S.extra = S.extra or 0
 S.repair = S.extra > 0
-S.pages, S.pending, S.bypass = {}, nil, false
-S.coop_index = S.added and (S.added.count - 1) or nil     -- (a reload at the main menu keeps the line working)
+S.upgrade = S.added ~= nil and S.added.index == nil
+S.pages, S.pending, S.bypass, S.act = {}, nil, false, nil
+S.coop_index = S.added and S.added.index or nil     -- (a reload at the main menu keeps the line working)
 
 local function current_scene()
     return sdk.call_native_func(sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene")
@@ -73,6 +82,22 @@ local function count_of(l) return l and safe(l.call, l, "get_Count") or 0 end
 local function selected(m)
     local sl = safe(m.call, m, "get_scrollList")
     return sl and safe(sl.call, sl, "get_SelectedIndex")
+end
+-- The cursor on row i with the list unscrolled. The list (Loop on) keeps SelectedIndex = ScrollIndex + CursorIndex, so
+-- setSelectedIndex alone scrolls it: the entries drawn rotated under the labels this script writes by row (owner
+-- 2026-11-29: "Options, Options, Bonuses, Co-op, New Game...", a click on "Co-op" took Online Store's entry and a page's
+-- line its neighbour's). The cursor's row first, then the selection, leaves ScrollIndex 0 (bot B).
+local function put_cursor(sl, i)
+    pcall(sl.call, sl, "setCursorIndex(System.Int32, System.Boolean)", i, false)
+    pcall(sl.call, sl, "setSelectedIndex(System.Int32, System.Boolean)", i, false)
+end
+-- every row in view (7 at most): a list scrolled any other way (a key's wrap...) is put back, its selection kept
+local function unscroll(m)
+    local sl = safe(m.call, m, "get_scrollList")
+    local s = sl and safe(sl.call, sl, "get_ScrollIndex")
+    if s == nil or s == 0 then return end
+    local sel = safe(sl.call, sl, "get_SelectedIndex")
+    if sel then put_cursor(sl, sel) log("the list was scrolled by " .. tostring(s) .. ": put back") end
 end
 local function eval(v, ...) if type(v) == "function" then return v(...) end return v end
 local function line_text(line)
@@ -110,28 +135,71 @@ local function show_hint(text)
     if t and safe(t.call, t, "get_Message") ~= text then pcall(t.call, t, "set_Message", text) end
 end
 
+-- The mouse --------------------------------------------------------------------------------------------------------
+-- The game's mouse buttons this frame: held, pressed or released (via.hid.MouseButton flags).
+local mouse_td = sdk.find_type_definition("via.hid.Mouse")
+local function mouse_buttons()
+    local ms = safe(sdk.get_native_singleton, "via.hid.Mouse")
+    local dev = ms and mouse_td and safe(sdk.call_native_func, ms, mouse_td, "get_MergedDevice")
+    if not dev then return 0 end
+    local b = 0
+    for _, g in ipairs({ "get_Button", "get_ButtonDown", "get_ButtonUp" }) do
+        b = b | math.floor(tonumber(safe(dev.call, dev, g)) or 0)
+    end
+    return b
+end
+-- The cursor when rows change under the pointer (see the top): after a click (S.act.mouse) the clicked row, else
+-- `other` (a page's first line, the line a page was opened from, the Co-op line); within the n rows.
+local function cursor_for(n, other)
+    local a = S.act
+    local at = (a and a.mouse and a.row) or other or 0
+    return math.max(0, math.min(at, n - 1))
+end
+
 -- The Co-op line ------------------------------------------------------------------------------------------------
 local function coop_present(l)
-    return S.added ~= nil and count_of(l) == S.added.count and last_is(l, S.added.item)
+    return S.added ~= nil and S.added.index ~= nil and count_of(l) == S.added.count
+        and addr(safe(l.call, l, "get_Item", S.added.index)) == S.added.item
 end
--- Before the game builds the rows: our entry at the end of its list, and a row for it.
+-- Its place: right under Continue (owner 2026-11-29), the first line without a save (no Continue).
+local function coop_slot(m, l)
+    for i = 0, count_of(l) - 1 do
+        if safe(m.call, m, "getMenuType", i) == CONTINUE_TYPE then return i + 1 end
+    end
+    return 0
+end
+-- Before the game builds the rows: our entry in its list, and a row for it.
 local function ensure_entry(m)
     if #S.pages > 0 or S.repair then return end
     local l = list_of(m)
     if not l then return end
     if not coop_present(l) then
+        if S.added and not S.added.index and count_of(l) == S.added.count and last_is(l, S.added.item) then
+            l:call("RemoveAt", count_of(l) - 1)                -- (a reload over v0.4's line, at the end)
+        end
         local item = options_item(m, l)
         if not item then return end
-        l:call("Add", item)
-        S.added = { count = count_of(l), item = addr(item) }
+        local at = coop_slot(m, l)
+        l:call("Insert", at, item)
+        S.added = { count = count_of(l), item = addr(item), index = at }
         S.hot_until = os.clock() + 0.6
-        log("Co-op line added (" .. S.added.count .. " lines)")
+        log("Co-op line added (line " .. (at + 1) .. " of " .. S.added.count .. ")")
     end
-    S.coop_index = S.added.count - 1
+    S.coop_index = S.added.index
     local sl = safe(m.call, m, "get_scrollList")
     if sl and (safe(sl.call, sl, "get_ItemMax") or 0) < S.added.count then sl:call("set_ItemMax", S.added.count) end
     if sl and safe(sl.call, sl, "get_ItemCount") ~= S.added.count then sl:call("set_ItemCount", S.added.count) end
 end
+-- Its mouse click zone. The game's mouse (GUIMainMenu.mouseHitController) gets its zones from setupScrollList (which
+-- the game also runs on every cursor move): one register(key, ...) per row, the key the row's menu type, a later row
+-- with the same key replacing the earlier one. So the Co-op line (Options' type again) left one of the two rows without
+-- a zone, and a click there did nothing (owner 2026-11-29: Co-op under Continue took no clicks; bot B, t_coop_reopen
+-- TCR1). The register pre-hook below gives the second row registered under a key already used in that setup a key of
+-- our own, inside the game's own setup: every row keeps a zone, and a click takes the line under the pointer (the zone
+-- only makes the row clickable; the row's entry decides: onOption, as Enter). By key, not by row: the setup can run on
+-- a list scrolled for a moment, or inside another setup. (Zones added by hand from outside crashed bot B twice,
+-- c0000005, 2026-11-29: the game sets them up again on every cursor move.)
+local COOP_KEY = 3221225985             -- (no menu type)
 -- After: the line reads "Co-op".
 local function label_line(m)
     if #S.pages > 0 or not S.coop_index then return end
@@ -193,7 +261,10 @@ local function keep_hint(m)
     local line = p and sel and page_lines(p)[sel + 1]
     if line then show_hint(eval(line.hint) or "") end
 end
-local function render(m, keep_cursor)
+-- start: the cursor for a page shown afresh (cursor_for); keep_cursor: the same page drawn again (its lines changed)
+-- keeps it where it was (final review 2026-11-29: results coming in moved it onto the first session just as Enter was
+-- pressed on Back)
+local function render(m, keep_cursor, start)
     local p = top()
     if not p then return end
     local lines = page_lines(p)
@@ -205,14 +276,14 @@ local function render(m, keep_cursor)
     if (safe(sl.call, sl, "get_ItemMax") or 0) < #lines then sl:call("set_ItemMax", #lines) end
     local was = keep_cursor and selected(m) or nil
     sl:call("set_ItemCount", #lines)
-    -- a new page starts on its first line; the same page drawn again (its lines changed) keeps the cursor where it was
-    -- (final review 2026-11-29: results coming in moved it onto the first session just as Enter was pressed on Back)
-    local at = (was and #lines > 0) and math.max(0, math.min(was, #lines - 1)) or 0
-    pcall(sl.call, sl, "setSelectedIndex(System.Int32, System.Boolean)", at, false)
+    local at = 0
+    if #lines > 0 then at = was and math.max(0, math.min(was, #lines - 1)) or cursor_for(#lines, start) end
+    put_cursor(sl, at)
     write_texts(m)
     S.texts_t = os.clock()
 end
-local function game_list(m)
+-- place: put the cursor back (leaving the pages): on the clicked row after a click, else on the Co-op line
+local function game_list(m, place)
     S.repair = false
     S.hot_until = os.clock() + 0.6
     shrink_list(m)
@@ -220,20 +291,31 @@ local function game_list(m)
     local sl = safe(m.call, m, "get_scrollList")
     if sl and l then sl:call("set_ItemCount", count_of(l)) end
     pcall(m.call, m, "setupScrollList")                 -- the game's own texts; our pre-hook keeps the Co-op line
+    local n = sl and safe(sl.call, sl, "get_ItemCount") or 0
+    if place and S.coop_index and n > 0 then
+        local at = cursor_for(n, S.coop_index)
+        put_cursor(sl, at)
+        -- the help line: the game writes a line's own a frame after its cursor moves, not when it lands where the
+        -- page's was; no page's words left there (the Co-op line's own is written by label_line)
+        if at ~= S.coop_index then show_hint("") end
+    end
 end
 
 function coop8_gamemenu_register(menu, fn) if coop8_gamemenu_gen == GEN and menu == "main" then S.root = fn end end
 function coop8_gamemenu_state(menu) return (menu == "main" and #S.pages > 0) and "page" or "game" end
+function coop8_gamemenu_top(menu) return menu == "main" and top() or nil end
 function coop8_gamemenu_lines_max(menu) return menu == "main" and MAX_LINES or 0 end
 function coop8_gamemenu_pause_ok() return false end
 function coop8_gamemenu_open(menu, page)
     if coop8_gamemenu_gen ~= GEN or menu ~= "main" or type(page) ~= "table" then return false end
     local m = main_menu()
     if not m then return false end
+    local from = top()
+    if from then from.cursor = selected(m) end          -- Back by a key returns to the line this page came from
     S.pages[#S.pages + 1] = page
     if page.on_show then pcall(page.on_show) end
     rebuild(page)
-    local ok, err = pcall(render, m)
+    local ok, err = pcall(render, m, false, 0)
     if not ok then
         log("page error: " .. tostring(err))
         S.pages = {}
@@ -251,10 +333,10 @@ function coop8_gamemenu_back(menu)
         local p = top()
         if p.on_show then pcall(p.on_show) end
         rebuild(p)
-        local ok, err = pcall(render, m)
-        if not ok then log("page error: " .. tostring(err)) S.pages = {} pcall(game_list, m) end
+        local ok, err = pcall(render, m, false, p.cursor)
+        if not ok then log("page error: " .. tostring(err)) S.pages = {} pcall(game_list, m, true) end
     else
-        pcall(game_list, m)
+        pcall(game_list, m, true)
     end
     return true
 end
@@ -293,7 +375,13 @@ local function hook(name, pre, post)
 end
 hook("setupScrollList", function(args)
     if coop8_gamemenu_gen ~= GEN then return end
-    pcall(function() ensure_entry(sdk.to_managed_object(args[2])) end)
+    pcall(function()
+        local m = sdk.to_managed_object(args[2])
+        ensure_entry(m)
+        -- this setup's click zones (see COOP_KEY): the main menu's controller, the keys registered so far
+        local h = safe(m.call, m, "get_mouseHitController")
+        S.reg = h and { t = os.clock(), hit = addr(h), seen = {}, dups = 0 } or nil
+    end)
 end, function(ret)
     if coop8_gamemenu_gen ~= GEN then return ret end
     pcall(function()
@@ -302,6 +390,30 @@ end, function(ret)
     end)
     return ret
 end)
+-- Every row its own click zone (see COOP_KEY): in the main menu's setup, a key already used in that setup is replaced.
+local mhc_td = sdk.find_type_definition("app.GUIMisc.MouseHitController")
+local mhc_register = nil
+for _, mt in ipairs(mhc_td and mhc_td:get_methods() or {}) do
+    if mt:get_name() == "register" and mt:get_num_params() == 6 then mhc_register = mt end
+end
+if mhc_register then
+    sdk.hook(mhc_register, function(args)
+        if coop8_gamemenu_gen ~= GEN or not S.reg then return end
+        pcall(function()
+            local R = S.reg
+            if os.clock() - R.t > 0.1 or os.clock() < R.t or sdk.to_int64(args[2]) ~= R.hit then return end
+            local key = sdk.to_int64(args[3]) & 0xFFFFFFFF
+            if R.seen[key] then
+                R.dups = R.dups + 1
+                args[3] = sdk.to_ptr(COOP_KEY + R.dups - 1)
+            else
+                R.seen[key] = true
+            end
+        end)
+    end, function(ret) return ret end)
+else
+    log("no MouseHitController.register: the Co-op line takes no clicks")
+end
 -- The help line for our line / the page's lines.
 hook("scrollListSelectionChanged", function(args) end, function(ret)
     if coop8_gamemenu_gen ~= GEN then return ret end
@@ -321,12 +433,13 @@ for _, name in ipairs(HANDLERS) do
         local skip = false
         pcall(function()
             local sel = selected(sdk.to_managed_object(args[2]))
+            local mouse = (mouse_buttons() & MOUSE_L) == MOUSE_L         -- a click, not Enter / the pad
             if #S.pages > 0 then
-                skip, S.pending = true, { run = sel }
-                log("decision on row " .. tostring(sel and sel + 1) .. " of a page (" .. name .. ")")
+                skip, S.pending = true, { run = sel, mouse = mouse }
+                log("decision on row " .. tostring(sel and sel + 1) .. " of a page (" .. name .. (mouse and ", click)" or ")"))
             elseif S.coop_index and sel == S.coop_index then
-                skip, S.pending = true, { open = true }
-                log("Co-op chosen (" .. name .. ")")
+                skip, S.pending = true, { open = true, row = sel, mouse = mouse }
+                log("Co-op chosen (" .. name .. (mouse and ", click)" or ")"))
             end
         end)
         if skip then return sdk.PreHookResult.SKIP_ORIGINAL end
@@ -349,8 +462,9 @@ local function drawn(m)
     local go = safe(m.call, m, "get_GameObject")
     return go ~= nil and safe(go.call, go, "get_DrawSelf") == true
 end
--- Back on a page: Esc / Backspace / the pad's B, read directly (the main menu never asks the game for "cancel": Esc
--- did nothing on a page, bot test 2026-11-29). New presses only; the pad's buttons as coop8_menu.lua reads them.
+-- Back on a page: Esc / Backspace / the pad's B / a right click, read directly (the main menu never asks the game for
+-- "cancel": Esc did nothing on a page, bot test 2026-11-29; a right click is Back on the game's own sub-screens, such as
+-- the difficulty choice). New presses only; the pad's buttons as coop8_menu.lua reads them.
 local PAD_B, PAD_B_RAW = 262144, 128
 local pad_td = sdk.find_type_definition("via.hid.GamePad")
 local function back_pressed()
@@ -358,8 +472,8 @@ local function back_pressed()
     local b = 0
     local gp = safe(sdk.get_native_singleton, "via.hid.GamePad")
     local dev = gp and pad_td and safe(sdk.call_native_func, gp, pad_td, "getMergedDevice", 0)
-    b = tonumber(dev and safe(dev.call, dev, "get_Button")) or 0
-    local down = k or (b & PAD_B) == PAD_B or (b & PAD_B_RAW) == PAD_B_RAW
+    b = math.floor(tonumber(dev and safe(dev.call, dev, "get_Button")) or 0)
+    local down = k or (b & PAD_B) == PAD_B or (b & PAD_B_RAW) == PAD_B_RAW or (mouse_buttons() & MOUSE_R) == MOUSE_R
     local was = S.back_down
     S.back_down = down
     return down and not was
@@ -371,10 +485,17 @@ re.on_frame(function()
     if not busy and now > (S.hot_until or 0) and now - (S.watch_t or -1) < 0.25 then return end
     if not busy and coop8_in_play and coop8_in_play() then S.watch_t = now return end     -- (no menu search in play)
     S.watch_t = now
+    S.act = nil                     -- (only ever set while a decision runs; never left over after an error)
     local ok, err = pcall(function()
         local m = main_menu()
         if not busy then
-            if m and S.coop_index and drawn(m) then label_line(m) end
+            if S.upgrade and m and drawn(m) then                -- (a reload over v0.4's line: the list set up again)
+                S.upgrade = false
+                log("moving the Co-op line under Continue")
+                game_list(m)
+                return
+            end
+            if m and S.coop_index and drawn(m) then unscroll(m) label_line(m) end
             return
         end
         if not m then
@@ -391,20 +512,29 @@ re.on_frame(function()
         local P = S.pending
         S.pending = nil
         if P and P.open then
+            S.act = { mouse = P.mouse, row = P.row }      -- (how the cursor lands: see cursor_for)
             local page = S.root and eval(S.root)
             if page then coop8_gamemenu_open("main", page) else log("Co-op chosen, no page registered") end
+            S.act = nil
         elseif P and P.back then
             coop8_gamemenu_back("main")
         elseif P and P.run then
             local line = page_lines(top())[P.run + 1]
             if line and line.run then
+                S.act = { mouse = P.mouse, row = P.run }
                 local okr, errr = pcall(line.run, now)
+                S.act = nil
                 if not okr then log("line error: " .. tostring(errr)) end
             end                   -- (a decision outside the page's rows - a click's release where a longer list was - does nothing)
         end
         if #S.pages > 0 then
-            if back_pressed() and drawn(m) then log("back key on a page") coop8_gamemenu_back("main") return end
+            if back_pressed() and drawn(m) then
+                log("back on a page (key, pad or right click)")
+                coop8_gamemenu_back("main")
+                return
+            end
             if S.texts_t and now - S.texts_t > 0.5 then S.texts_t = now coop8_gamemenu_refresh("main") end
+            unscroll(m)
             write_texts(m)
             keep_hint(m)
         else

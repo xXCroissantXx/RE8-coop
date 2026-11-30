@@ -1,6 +1,6 @@
 -- t_review_lobby.lua (bot test, final review 2026-11-29 fixes in coop8_lobby.lua / coop8_menu.lua). Any copy with
 -- CoopNet running. Stages (TRL_STAGE):
--- 1 = the Start lines follow the game's own list (I2); F9's Find a session sends a search (I1); an inviting friend in
+-- 1 = the Start lines follow the game's own list (I2); F9's Search sessions sends a search (I1); an inviting friend in
 --     Join a friend joins that session (M1); Find shows "Searching..." right after a search, not old results (M2);
 --     then a stuck command file (fs.read held) with a command queued;
 -- 2 (12 s later) = the queue gave up with a message instead of waiting for ever (M4). Commands queued by this test are
@@ -27,13 +27,13 @@ if stage == 1 then
     if #t ~= 3 then bad[#bad + 1] = "host with saves: " .. table.concat(t, ", ") end
     coop8_lobby_menu_types_fake = nil
     coop8_session_fake = { state = "none", type = "-", lobby = "-", owner = "-", owner_name = "-", peer = "-", peer_name = "-", members = 0, error = "-" }
-    -- F9: Session > Find a session searches
+    -- F9: Session > Search sessions searches
     L.queue = {}
     local M = coop8_menu_state
     M.stack = nil
     coop8_menu_open_page({ title = "Session", build = function() return coop8_lobby_session_lines("pause") end })
-    for _, l in ipairs(M.stack[1].build()) do if l.label == "Find a session" then l.run(os.clock()) end end
-    if not queued("session find") then bad[#bad + 1] = "F9 Find a session sent no search" end
+    for _, l in ipairs(M.stack[1].build()) do if l.label == "Search sessions" then l.run(os.clock()) end end
+    if not queued("session find") then bad[#bad + 1] = "F9 Search sessions sent no search" end
     -- right after a search: "Searching...", not the last results
     local st = coop8_sessions_found().state
     if st ~= "searching" then bad[#bad + 1] = "after a search the list says " .. tostring(st) end
