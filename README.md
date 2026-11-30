@@ -14,9 +14,8 @@ What is shared:
   on to it.
 - **The world**: doors and their locks, drawers, cabinets and story props, key items placed in puzzles (the crests
   in the village gate), breakable crates and barricades, hanging item cages (one shot down comes down in both games),
-  enemies (who's out,
-  their health, who's dead), and items lying around. Key items go to both of you. Supplies (ammo, herbs, scrap) are picked up
-  once for both by default; the co-op menu switches that to "each your own".
+  enemies (who's out, their health, who's dead), and items lying around. Key items go to both of you. Supplies (ammo,
+  herbs, scrap) are picked up once for both by default; the co-op menu switches that to "each your own".
 - **Going down and getting back up** instead of an instant game over.
 
 **Co-op in the game's main menu:** a **Co-op** line right under Continue opens the co-op page in the game's own menu

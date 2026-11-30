@@ -1,13 +1,20 @@
 -- t_cage_pending.lua (dev test): the friend's break of a cage that isn't live here waits, and lands once it is.
--- CP_ID = "<folder>/<spot>": a whole cage spot whose cage is NOT live here now (far from the bot); CP_NEAR = {x, y, z}:
--- a place near it. Runs the handlers with "cage CP_ID": 1 s later the cage must still be whole and waiting
--- (coop8_gimmicks.cage_pending); then the bot is moved to CP_NEAR and within 15 s the spot's PastSpawnItem must be true.
+-- CP_ID = "<chapter>/<folder>/<spot>": a whole cage spot whose cage is NOT live here now (far from the bot);
+-- CP_NEAR = {x, y, z}: a place near it. Runs the handlers with "cage CP_ID": 1 s later the cage must still be whole and
+-- waiting (coop8_gimmicks.cage_pending); then the bot is moved to CP_NEAR and within 15 s the spot's PastSpawnItem
+-- must be true.
 local function safe(f, ...) local ok, r = pcall(f, ...) if ok then return r end end
+local function cage_id(go)
+    local f = go:call("get_Folder")
+    local chap = ""
+    for seg in (f:call("get_Path") or ""):gmatch("[^/]+") do if seg:match("^Chapter%d") then chap = seg .. "/" end end
+    return chap .. f:call("get_Name") .. "/" .. go:call("get_Name")
+end
 if not (CP_ID and CP_NEAR) then return "SKIP setup: CP_ID / CP_NEAR not set" end
 local spot
 for _, s in ipairs(B.find_all("app.Spawn.PropsSpawnInfo") or {}) do
     local go = s:call("get_GameObject")
-    if go:call("get_Folder"):call("get_Name") .. "/" .. go:call("get_Name") == CP_ID then spot = s end
+    if go:call("get_Name"):find("HangingCage", 1, true) and cage_id(go) == CP_ID then spot = s end
 end
 if not spot then return "SKIP setup: no spot " .. CP_ID .. " in this scene" end
 if safe(spot.get_field, spot, "PastSpawnItem") ~= false then return "SKIP setup: " .. CP_ID .. " is already broken" end

@@ -3,8 +3,16 @@
 -- when it breaks, the game brings out the spot's supply and sets the spot's PastSpawnItem (bots A / B, 2026-11-30). The
 -- test hits the nearest live, whole cage the way a shot does (the game's own manual damage from the player:
 -- PropsDamageController.addManualDamage; the cage falls, breaks and drops its supply) and wants
--- "cage <folder>/<spot>" sent exactly once within 3 s.
+-- "cage <chapter>/<folder>/<spot>" sent exactly once within 3 s: the chapter folder in the spot's folder path
+-- ("Chapter2_1" in Chapter/Chapter2_1/... and in DLCRoot_GE/.../ChapterTPS/Chapter2_1/...), the folder's name, the spot's
+-- name (review 2026-11-30: a later chapter's copy of the village can reuse folder and spot names).
 local function safe(f, ...) local ok, r = pcall(f, ...) if ok then return r end end
+local function cage_id(go)
+    local f = go:call("get_Folder")
+    local chap = ""
+    for seg in (f:call("get_Path") or ""):gmatch("[^/]+") do if seg:match("^Chapter%d") then chap = seg .. "/" end end
+    return chap .. f:call("get_Name") .. "/" .. go:call("get_Name")
+end
 local me = B.player():call("get_Transform"):call("get_Position")
 local best, bd
 for _, s in ipairs(B.find_all("app.Spawn.PropsSpawnInfo") or {}) do
@@ -15,7 +23,7 @@ for _, s in ipairs(B.find_all("app.Spawn.PropsSpawnInfo") or {}) do
         if inst and safe(inst.call, inst, "get_UpdateSelf") then
             local p = go:call("get_Transform"):call("get_Position")
             local d = (p.x - me.x) ^ 2 + (p.z - me.z) ^ 2
-            if not bd or d < bd then best, bd = { s = s, inst = inst, id = go:call("get_Folder"):call("get_Name") .. "/" .. name }, d end
+            if not bd or d < bd then best, bd = { s = s, inst = inst, id = cage_id(go) }, d end
         end
     end
 end

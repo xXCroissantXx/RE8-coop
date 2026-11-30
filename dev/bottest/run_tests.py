@@ -56,13 +56,21 @@ SETUP = {
     # 2026-11-30, t_plank_break found no barricade with it on)
     "t_plank_break": 'if BOT_WALK then BOT_WALK.follow2 = false end',
     "t_cage_pending": 'if BOT_WALK then BOT_WALK.follow2 = false end '
-                      'CP_ID = "st10_ItemSet_ResourceItem_Separetor_03/PropsSpawnInfo_ItemBoxHangingCage_002" '
+                      'CP_ID = "Chapter2_1/st10_ItemSet_ResourceItem_Separetor_03/PropsSpawnInfo_ItemBoxHangingCage_002" '
                       'CP_NEAR = {23.6, -35.0, 90.8}',
     "t_cage_recv": 'if BOT_WALK then BOT_WALK.follow2 = false end CR_ID = nil',
 }
 
 
 def run(c, name, glob, wait, place):
+    try:
+        return run_one(c, name, glob, wait, place)
+    finally:
+        if "follow2 = false" in SETUP.get(name, ""):       # the bot follows its friend again for the next tests
+            v8bots.lua(c, "if BOT_WALK then BOT_WALK.follow2 = true end return 1", 10)
+
+
+def run_one(c, name, glob, wait, place):
     if name in SETUP:
         v8bots.lua(c, SETUP[name] + " return 1", 10)
     if place:
