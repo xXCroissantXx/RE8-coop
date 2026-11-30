@@ -8,7 +8,8 @@ in first person: the boot flag was reset). The main menu's own Continue reads th
 SceneTransitionManager.set_isBootTPSModeFlg(true) + GameRecordManager.setTPSMode(true), call GUIMainMenu.onContinue
 and onContinueDecide (the "Load most recent saved data?" Yes), answer "F to continue" (snip/nk_confirm.lua), close the
 dialog it leaves drawn. A slot loaded from inside a third-person game stays in third person (load_nokeys.lua,
-LOAD_TPS = true). No key is sent at any point.
+LOAD_TPS = true; since 2026-11-30 with the jump's argument false, as the menu's own Continue passes it: true had left
+bot A on a black screen). No key is sent at any point.
 """
 import os, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))

@@ -1,6 +1,6 @@
 -- load_nokeys.lua (bot harness, dev only): from the main menu, load the latest save and get into the game with NO
 -- key presses (safe while the owner plays). LOAD_TPS = true / false before running picks third / first person
--- (nil: as the save was). LOAD_SLOT = n loads save slot n instead of the latest.
+-- (through GameRecordManager's record; nil: as it is). LOAD_SLOT = n loads save slot n instead of the latest.
 --   1. SaveLoadHelper.StartLoadAuto + SceneTransitionManager.requestLoadGameJump (no "Load saved data?" dialog);
 --   2. the "press F to continue" screen: the game asks GUIManager.isInputRequested(<confirm hash>, GUISceneLoading)
 --      each frame; while that screen is up (loading screen drawn, transition at MainLoopNo 12) the answer is true
@@ -79,7 +79,13 @@ re.on_frame(function()
                 pcall(stm.call, stm, "set_isBootTPSModeFlg", LOAD_TPS)
                 if grm then pcall(grm.call, grm, "setTPSMode", LOAD_TPS) end
             end
-            say("requestLoadGameJump ok=" .. tostring(pcall(stm.call, stm, "requestLoadGameJump", LOAD_TPS == true)))   -- its argument is third person
+            -- The jump's argument is false, as the main menu's own Continue passes it: the view comes from the record set
+            -- above. (Before 2026-11-30 it was LOAD_TPS, "third person": true skipped the "press F" screen and left a
+            -- third-person load on a black screen, bot A slot 3; with false it came in third person, drawn.)
+            -- LOAD_JUMP_ARG = true / false overrides it.
+            local jarg = LOAD_JUMP_ARG
+            if jarg == nil then jarg = false end
+            say("requestLoadGameJump(" .. tostring(jarg) .. ") ok=" .. tostring(pcall(stm.call, stm, "requestLoadGameJump", jarg)))
             NK.phase, NK.t1 = "fscreen", now
             fs.write("coop8_load.txt", table.concat(NK.log, "\n") .. "\nphase=" .. NK.phase)
         end
