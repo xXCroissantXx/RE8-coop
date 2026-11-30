@@ -22,7 +22,7 @@ still opens the co-op menu as before.
 - Smaller sync fixes: an enemy that first came out during a cutscene no longer ignores the friend's "finished" for
   the rest of the session; the friend's weapon models are rebuilt cleanly after a load; one door request object per
   door instead of a new one each visit; the "hello" after the link restarts is sent again if it was held back; a knife
-  slash is only counted as a left one for the right animation names.
+  slash is only counted as a left one for the right animation names; a "blink error" line in the log at loads is gone.
 
 **Notes:** a test build. Both players should have the same version (v0.4.1 and v0.4.2 can still see each other's
 sessions: the network part is unchanged). Tested on two copies of the game on one PC: the pause menu with the real
@@ -30,7 +30,7 @@ mouse and keyboard in first and third person (8 checks each: keys, clicks, right
 100 rounds of opening and closing its pages, a script reload and a "Reset scripts" stand-in with a page open; the
 guest's start in first and third person, with Options open, from the Co-op page, and 25 s on "press F"; the in-game
 suite (39 pass, 4 skipped: two need a fight, two the main menu); the main menu checks (11); the installers (80 checks
-on stand-in game folders). Not tried: a controller in
+on stand-in game folders); a 45-minute soak with drops (no crash, memory flat). Not tried: a controller in
 the pause menu, the DLC's and The Mercenaries' pause menus (the Co-op line is only added to the story's pause menu).
 Send `re2_framework_log.txt` and `reframework\data\coopnet_status.txt` with any report (they show your Steam name and
 SteamID, nothing else).
