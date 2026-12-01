@@ -14,12 +14,19 @@
 --   ekill <id>            it died
 -- Snapshot lines (coop8_ghost.lua's unreliable stream, 15 a second), from the game that runs the enemy:
 --   e <id> <x> <y> <z> <qx> <qy> <qz> <qw> <bank> <motion> <frame> <speed> <distance to that game's player>
+--     [L<layer>:<bank>:<clip>:<frame>:<blend>:<joint mask>:<blend mode> for each extra layer] [J:<qx>:<qy>:<qz>:<qw>]
+--     (its jaw) [D] (it is dead: also sent for DEATH_LINES_S after it died, its death plays on the copy); the nearest
+--     first, E_LINES_BUDGET bytes at most
+--   ep <id> <offset x y z> <hip x y z> <qx qy qz qw for each EP_JOINTS joint>     (an enemy an event holds: a grab)
+-- The following game plays them back on its copy at the moment the friend's body is drawn (coop8_enemies_line_at).
 --
 -- SAFETY RULE (2026-11-27, three frozen games): never call anything on an enemy the game may have destroyed. The
 -- story destroys enemies between two frames (a "KillOperation" on a story step); a call on a destroyed GameObject
 -- throws inside the game (System.InvalidOperationException in the log) and the game locked up seconds later. So
 -- every frame, before anything else, the list of spawn points is read from the scene again and every enemy we know
 -- is checked against it by address (validate); nothing below touches an enemy that was not confirmed this frame.
+-- Our copies are moved and their held poses put on just before drawing, after the frame's update (where the story
+-- destroys enemies): that callback scans again itself, never on the end-of-frame scan, and not while loading.
 
 local GEN = (coop8_enemies_gen or 0) + 1
 if coop8_enemies_release_all then pcall(coop8_enemies_release_all) end     -- a reload: puppets get their AI back first
@@ -33,14 +40,17 @@ local HP_SEND_EVERY = 0.2   -- s: at most this often per enemy
 local APPLY_GUARD = 2.0     -- s: a change we made on the friend's word isn't sent back
 local OWN_MARGIN = 1.5      -- m: the friend must be this much nearer before an enemy changes hands
 local PUPPET_TIMEOUT = 2.0  -- s without a line from the friend: the puppet gets its AI back
-local POS_TAU, ROT_TAU = 0.08, 0.10       -- s: how fast a puppet closes on the newest line
+local POS_TAU, ROT_TAU = 0.08, 0.10       -- s: how fast a puppet closes on the newest line (no friend's clock yet)
 local SNAP_DIST = 4.0       -- m: further off than this, it is put there at once
 -- Handovers (2026-11-29, playtest: control of each lycan flipped every few s between two players at similar
 -- distances, and every flip snapped it to the other game's spot - rubberbanding):
 --   a following game takes an enemy back only when its player is RELEASE_MARGIN m nearer for RELEASE_HOLD s;
 --   for HANDOVER_S s after a game starts following, the enemy glides (HANDOVER_TAU) instead of snapping, unless it
 --   is further off than HANDOVER_SNAP.
-local RELEASE_MARGIN, RELEASE_HOLD = 6.0, 1.5
+-- A lycan attacks the player whose game runs it, so who runs it is who it goes for. Since 2026-12-01 (owner's choice:
+-- the nearest player, switching sooner, and "a lycan you shoot turns on you for a few seconds, so you can pull one off
+-- your friend"): 3 m nearer for 1 s (was 6 m for 1.5 s; a handover glides now), and a hit hands it over (aggro below).
+local RELEASE_MARGIN, RELEASE_HOLD = 3.0, 1.0
 local HANDOVER_S, HANDOVER_TAU, HANDOVER_SNAP = 0.8, 0.30, 12.0
 function coop8_enemies_take_back(d_me, d_friend, nearer_since, now)
     if d_me + RELEASE_MARGIN >= d_friend then return false, nil end
@@ -48,11 +58,128 @@ function coop8_enemies_take_back(d_me, d_friend, nearer_since, now)
     if now - nearer_since >= RELEASE_HOLD then return true, nil end
     return false, nearer_since
 end
+-- Aggro (2026-12-01): an enemy our player hurts is run by our game - it turns on our player - and the friend's game
+-- follows it ("eaggro <id>"). Each enemy has at most one claim, E.aggro[id] = { mine = bool, t = when }; it holds AGGRO_S,
+-- renewed by each hit; while it holds, the game it isn't for never runs the enemy, nearer player or not. A fresh claim of
+-- the other player's (under AGGRO_MIN) can't be taken over, so two players shooting one lycan don't flip it on every
+-- shot; two claims at once: the host's holds. Pure:
+--   coop8_enemies_aggro_active(a, now, mine)   a claim of ours (mine true) / the friend's (false) holding now
+--   coop8_enemies_aggro_may_claim(a, now)      may our player's hit claim it
+--   coop8_enemies_aggro_accept(a, now, host)   does the friend's claim take it from us
+local AGGRO_S, AGGRO_MIN = 6.0, 2.0
+function coop8_enemies_aggro_active(a, now, mine)
+    return a ~= nil and a.mine == mine and now - a.t < AGGRO_S
+end
+function coop8_enemies_aggro_may_claim(a, now)
+    return not (a and not a.mine and now - a.t < AGGRO_MIN)
+end
+function coop8_enemies_aggro_accept(a, now, host)
+    return not (a and a.mine and now - a.t < AGGRO_MIN and host)
+end
+-- our player's hit: the claim renewed; "eaggro" sent again once the last one sent is a second old (review 2026-12-01:
+-- keyed on the claim's own time, renewed by every hit, hits under a second apart sent only the first, and the friend's
+-- view of the claim ran out after 6 s while ours went on)
+--   coop8_enemies_aggro_claim(a, now) -> the new claim, whether to send "eaggro"
+function coop8_enemies_aggro_claim(a, now)
+    local sent = a and a.mine and a.sent
+    local send = not sent or now - sent >= 1.0
+    return { mine = true, t = now, sent = send and now or sent }, send
+end
+-- Our player attacked just now (coop8_weapons' shot hook calls this; the bots' B.hurt too, standing in for a shot): a
+-- lycan's health going down then is our player's doing. The friend's damage, applied here with addManualDamage, lands
+-- scaled by the game (bot B 2026-12-01: 31 more than sent), so a drop with no attack of ours isn't taken as ours
+-- (it handed lycans over and sent the excess on); it is set back to the friend's value once landed.
+local our_attack_t = -100
+function coop8_enemies_our_attack(now) our_attack_t = now or os.clock() end
+-- Stuck copies (2026-12-01, bot B in the barn fight; owner 2026-11-30: "the lychan grab animations are not syncs
+-- between games"): a lycan that jumped off a roof in the friend's game stayed on the roof in ours, 7-10 m from its
+-- lines for minutes, so the one grabbing the friend wasn't there. Our transform moves are taken by app.MoveController
+-- as a move of the character controller, which the roof stopped (DesireDeltaPosition (0.80 -4.82 5.24),
+-- ActualDeltaPosition 0); its own MoveController.warp puts it there at once (the copies were on their lines a moment
+-- later and followed after). So a copy more than snap m off (SNAP_DIST; HANDOVER_SNAP while it glides after a
+-- handover), or more than UNSTICK_DIST off for UNSTICK_S, is warped - at most every WARP_EVERY s. Pure.
+local UNSTICK_DIST, UNSTICK_S, WARP_EVERY = 1.5, 0.4, 0.5
+function coop8_enemies_unstick(d, off_since, last_warp, now, snap, gliding)
+    if last_warp and now - last_warp < WARP_EVERY then return false, off_since end
+    if d > snap then return true, nil end
+    if gliding or d <= UNSTICK_DIST then return false, nil end
+    if not off_since then return false, now end
+    if now - off_since >= UNSTICK_S then return true, nil end
+    return false, off_since
+end
+-- Played back, not chased (2026-12-01; owner, watching bot B: "the lycans seem to have a little bit of
+-- rubberbanding"). A copy that closed on the newest line (POS_TAU) sped up as each line came in, 15 a second, and
+-- slowed until the next (0.2 to 2.5 times the real one's speed, frame to frame); and its clip's own root motion moved
+-- it on while we pulled it back to the line. Now each line is kept with its time on the friend's clock, and the copy is
+-- put where the lines say the enemy was at the moment the friend's body is drawn (coop8_ghost_render_time, DELAY
+-- behind): its place and turn blended between the two lines around that moment, its clip and layers those of the
+-- line at or before it, so a lycan and the friend it goes for move together, and its legs with its body. Its own
+-- clip doesn't move it while it is a copy (MoveController.RootPositionScale / RootRotationScale 0, given back as they
+-- were). Past the newest line (a late packet) it goes on at its last speed for EXTRAP s at most, then waits; not
+-- after a jump faster than EXTRAP_MAX_V (a warp in the friend's game). Pure:
+--   coop8_enemies_line_push(buf, t, v, f, xl)  { t, v = { x y z qx qy qz qw }, f = the line's numbers, xl = its
+--                                               extra layers } kept newest last, LINE_KEEP at most; an older time is
+--                                               dropped (false), one more than 1 s back starts the list over
+--   coop8_enemies_line_at(buf, rt)             v at rt, and the newest line at or before rt (the first if none is)
+local LINE_KEEP, EXTRAP, EXTRAP_MAX_V = 8, 0.1, 12.0
+function coop8_enemies_line_push(buf, t, v, f, xl)
+    local last = buf[#buf]
+    if last and t <= last.t then
+        if t >= last.t - 1 then return false end
+        for i = #buf, 1, -1 do buf[i] = nil end
+    end
+    buf[#buf + 1] = { t = t, v = v, f = f, xl = xl }
+    while #buf > LINE_KEEP do table.remove(buf, 1) end
+    return true
+end
+function coop8_enemies_line_at(buf, rt)
+    local n = #buf
+    if n == 0 then return nil, nil end
+    local cur = buf[1]
+    for i = n, 1, -1 do
+        if buf[i].t <= rt then cur = buf[i] break end
+    end
+    local last, prev = buf[n], buf[n - 1]
+    if rt > last.t then
+        local span = prev and last.t - prev.t or 0
+        if span > 1e-3 then
+            local dx, dy, dz = last.v[1] - prev.v[1], last.v[2] - prev.v[2], last.v[3] - prev.v[3]
+            if math.sqrt(dx * dx + dy * dy + dz * dz) / span <= EXTRAP_MAX_V then
+                local k = math.min(rt - last.t, EXTRAP) / span
+                local lv = last.v
+                local out = { lv[1] + dx * k, lv[2] + dy * k, lv[3] + dz * k }
+                for i = 4, #lv do out[i] = lv[i] end                  -- (its turn, its jaw)
+                return out, cur
+            end
+        end
+        return last.v, cur
+    end
+    if n == 1 or rt <= buf[1].t then return buf[1].v, cur end
+    return (coop8_pose_at and coop8_pose_at(buf, rt, 3)) or last.v, cur
+end
+-- The jaw goes with each line (2026-12-01; owner: "sometimes their jaw gets stretched back"): a lycan's jaw isn't its
+-- clips' alone - bot B, the same clip on both, a copy's jaw 17 degrees off the real one's for 15 s - so the runner adds
+-- the jaw joint's local turn as " J:x:y:z:w" (after the layers; older versions read only the first 12 numbers), it is
+-- blended between the lines with the rest (v[8..11]; 0 0 0 0 when a line has none) and put on the copy just before
+-- drawing, as a held enemy's pose is. Pure:
+--   coop8_enemies_jaw_token(q) -> " J:x:y:z:w";  coop8_enemies_jaw_parse(word) -> { x, y, z, w } or nil
+function coop8_enemies_jaw_token(q)
+    return string.format(" J:%.3f:%.3f:%.3f:%.3f", q.x, q.y, q.z, q.w)
+end
+function coop8_enemies_jaw_parse(w)
+    local x, y, z, ww = w:match("^J:(-?[%d%.]+):(-?[%d%.]+):(-?[%d%.]+):(-?[%d%.]+)$")
+    if not x then return nil end
+    return { tonumber(x), tonumber(y), tonumber(z), tonumber(ww) }
+end
 local POOL_Y = -90          -- enemies waiting in the pool sit at y = -100
 
-coop8_enemies = { tracked = {}, puppets = {}, pending_kill = {}, sent = 0, applied = 0,
+local prev_E = coop8_enemies
+coop8_enemies = { tracked = {}, puppets = {}, pending_kill = {}, aggro = {}, sent = 0, applied = 0,
     move = { sent = 0, recv = 0, taken = 0, released = 0 } }
 local E = coop8_enemies
+-- (the friend's tie-break rank kept over a reload of this script: the friend sends it once - review 2026-12-01: after a
+-- reload both games could think themselves the host, and turn down each other's claims)
+E.friend_rank = prev_E and prev_E.friend_rank
 
 -- Never run from the friend's game (2026-11-30, the owner's castle save: bot A's game took its Duke over from B's, his
 -- AI off and moved by the other game): the Duke (em4070: him and his carriage). His shop is each player's own, so his
@@ -111,18 +238,33 @@ end
 local info_ids = {}         -- spawn point address -> id (ids are read once per spawn point, re-read every 5 s)
 local ids_t = -100
 local valid_t = -1          -- os.clock() of the last validation; E.ok is false when the scene couldn't be read
+-- The pre-draw scan (see PrepareRendering below) holds for the rest of that frame (P_REUSE s at most): the end-of-frame
+-- jobs, snapshot provider and handlers come after the draw and before the next frame's update (review 2026-12-01: each
+-- scanned again, 0.45 ms in the village, about 40 times a second more than before). A scan made anywhere else holds
+-- 2 ms, as before. The pre-draw callback forgets its scan at the start of every frame.
+local P_REUSE = 0.006
+local p_scan_t = -2
 E.ok = false
 local kill_here
 
+local give_root_back
+local release                  -- (assigned in the movement section: poll hands a copy back when our player hurts it)
 local function drop(id, why)
     local pp = E.puppets[id]
-    if pp then E.puppets[id] = nil E.move.released = E.move.released + 1 end   -- its objects are gone: nothing to hand back
+    if pp then
+        E.puppets[id] = nil
+        E.move.released = E.move.released + 1                  -- its objects are gone: nothing to hand back but
+        if give_root_back then give_root_back(pp) end            -- its MoveController's root scales (pooled lycans)
+    end
     E.tracked[id] = nil
+    E.aggro[id] = nil
 end
 
 local not_ready = {}        -- enemy address -> when we last found it not set up
 local function validate(now)
     if now - valid_t < 0.002 then return E.ok end      -- already done this frame
+    if valid_t == p_scan_t and now - valid_t < P_REUSE then return E.ok end     -- this frame's pre-draw scan
+    E.scans = (E.scans or 0) + 1
     valid_t = now
     E.ok = false
     local list = find_all("app.Spawn.EnemySpawnInfo")
@@ -334,6 +476,7 @@ end
 kill_here = function(e, why)
     if safe(e.dc.call, e.dc, "get_isDead") then return false end
     e.applying = os.clock()
+    e.friend_kill_t = e.applying            -- (a death in the next APPLY_GUARD s is the friend's word: not sent back, see poll)
     local hp = safe(e.dc.call, e.dc, "get_health") or 0
     -- the game's own damage path, from our player, for more than it has left: it dies with its normal reaction
     local ok = pcall(e.dc.call, e.dc, "addManualDamage(via.GameObject, System.Single)", player(), hp + 100000.0)
@@ -349,24 +492,68 @@ local function poll(now)
     for id, e in pairs(E.tracked) do
         local hp = safe(e.dc.call, e.dc, "get_health")
         local dead = safe(e.dc.call, e.dc, "get_isDead") == true
-        local ours = not (e.applying and now - e.applying < APPLY_GUARD)
+        -- The friend's damage being applied (e.target, its value) lands on the enemy's next update; half a second on it
+        -- is raised to that value if it landed weaker here, never lowered back: below it is our own player's damage
+        -- meanwhile (or the friend's landing stronger here) and goes to the friend as ours, below (review 2026-12-01:
+        -- healed back to the friend's value, a hit of ours in that time was lost, and for APPLY_GUARD s our player's
+        -- damage wasn't sent - with both shooting one lycan, hits went missing and the second shooter never counted).
+        -- (our player attacked since the friend's damage began landing; with none landing, in the last 0.5 s)
+        local attacked = our_attack_t >= (e.target and e.target_t - 0.1 or now - 0.5)
         if e.target and now - e.target_t > 0.5 then
-            if hp and not dead and math.abs(hp - e.target) > 0.5 then
+            if hp and not dead and (hp > e.target + 0.5 or (hp < e.target - 0.5 and not attacked)) then
                 local mx = safe(e.dc.call, e.dc, "get_maxHealth")
                 if mx then pcall(e.dc.call, e.dc, "setHealth(System.Single, System.Single)", e.target + 0.0, mx + 0.0) hp = e.target end
             end
-            e.hp, e.target = hp, nil
+            e.hp, e.target = math.min(e.hp or e.target, e.target), nil
+        end
+        local known = e.target or e.hp              -- the friend's game's value (or the one it is getting)
+        -- (see the aggro hit below: its own AI back, it is hit again, by 1, from our player)
+        if e.provoke_t and now >= e.provoke_t then
+            e.provoke_t = nil
+            if not dead and not E.puppets[id] then
+                pcall(e.dc.call, e.dc, "addManualDamage(via.GameObject, System.Single)", player(), 1.0)
+                E.move.provoked = (E.move.provoked or 0) + 1
+            end
+        end
+        -- a kill the friend sent while this game couldn't look (E.pending_kill), for an enemy already known here
+        if E.pending_kill[id] and not dead and not e.dead then
+            E.pending_kill[id] = nil
+            kill_here(e, "the friend killed it (remembered)")
         end
         if dead and not e.dead then
-            e.dead = true
-            if ours and coop8_send_event then coop8_send_event("ekill " .. id) E.sent = E.sent + 1 end
-        elseif hp and e.hp and hp < e.hp - 0.5 and not dead then
-            if ours and now - e.sent_t >= HP_SEND_EVERY then
+            e.dead, e.dead_t = true, now
+            -- every death here but one the friend's own "ekill" made is sent (review 2026-12-01: one within APPLY_GUARD
+            -- of the friend's damage wasn't - our player could still land the kill there, and the friend's enemy lived
+            -- on while ours lay dead); a kill the friend already has comes back to kill_here, which stops at a dead one
+            local by_friend = e.friend_kill_t and now - e.friend_kill_t < APPLY_GUARD
+            if not by_friend and coop8_send_event then coop8_send_event("ekill " .. id) E.sent = E.sent + 1 end
+        elseif hp and known and hp < known - 0.5 and not dead and (attacked or not e.target) then
+            -- our player hurt it: it goes for our player (aggro, see AGGRO_S) - our game runs it, the friend's follows.
+            -- Not a copy held by an event (a grab of the friend's: its pose comes from the friend's game, which can't
+            -- give it up mid-grab - review 2026-12-01, bots: the grab torn apart under A), and not while this game may
+            -- not send it (joining: the friend would never hear)
+            local a = E.aggro[id]
+            local pp = E.puppets[id]
+            local held = pp and pp.e == e and pp.ep_buf ~= nil
+            local can_send = not coop8_join_allows or coop8_join_allows("eaggro ")
+            if attacked and can_send and not held and coop8_enemies_aggro_may_claim(a, now) then
+                local na, send = coop8_enemies_aggro_claim(a, now)
+                E.aggro[id] = na
+                if send and coop8_send_event then coop8_send_event("eaggro " .. id) E.sent = E.sent + 1 end
+                if pp and pp.e == e then
+                    release(id, "our player hurt it: it goes for us")
+                    -- the hit landed while its AI was off here, so the AI never took it as one: a 1-point one from our
+                    -- player once its AI is back (a moment later) turns it on our player (bot B 2026-12-01: given back,
+                    -- it stood where it was, 17 m off)
+                    e.provoke_t = now + 0.15
+                end
+            end
+            if now - e.sent_t >= HP_SEND_EVERY then           -- (else the next look sends it: still below)
                 e.sent_t = now
                 e.hp = hp
                 if coop8_send_event then coop8_send_event(string.format("ehp %s %.1f", id, hp)) E.sent = E.sent + 1 end
-            elseif not ours then e.hp = hp end
-        elseif hp and e.hp and hp > e.hp then e.hp = hp       -- healed / reset
+            end
+        elseif hp and e.hp and hp > e.hp and not e.target then e.hp = hp       -- healed / reset (not while the friend's lands)
         end
     end
 end
@@ -384,6 +571,8 @@ coop8_resync_providers[#coop8_resync_providers + 1] = function()
         local hp = not e.dead and e.dc and safe(e.dc.call, e.dc, "get_health")
         local mx = hp and safe(e.dc.call, e.dc, "get_maxHealth")
         if hp and mx and hp < mx - 0.5 and hp > 0 then out[#out + 1] = string.format("ehp %s %.1f", id, hp) end
+        -- and the ones we saw die (an "ekill" lost or not applied there; review 2026-12-01)
+        if e.dead and e.dead_t then out[#out + 1] = "ekill " .. id end
     end
     for id, l in pairs(E.live or {}) do
         if safe(l.info.call, l.info, "get_isCompleted") == true then
@@ -427,6 +616,19 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
         end
         return
     end
+    local aid = text:match("^eaggro (%S+)$")
+    if aid then                                    -- the friend's player hurt it: the friend's game runs it now
+        local now = os.clock()
+        local a = E.aggro[aid]
+        if coop8_enemies_aggro_accept(a, now, is_host()) then E.aggro[aid] = { mine = false, t = now }
+        elseif coop8_send_event then
+            -- ours holds (two claims at once, we host): the friend gave its copy back on its claim, so it hears ours
+            -- and follows (review 2026-12-01: turned down without a word, both games ran it)
+            a.sent = now
+            coop8_send_event("eaggro " .. aid)
+        end
+        return
+    end
     local id = text:match("^ekill (%S+)$")
     local hid, hp = text:match("^ehp (%S+) (-?[%d%.]+)$")
     if not id and not hid then return end
@@ -461,6 +663,13 @@ end
 -- playing the same clip. Who runs it: the game whose player is nearer (by OWN_MARGIN or more, so it doesn't flip
 -- back and forth). Only an enemy that our own game has out in the world is followed, and never while a scene runs
 -- here (the scene moves its own actors). A puppet that gets no line for PUPPET_TIMEOUT gets its AI back.
+-- Deaths (2026-12-01): a copy dies with its AI off, and the game's death (Em1240Core.onDie -> its dead action) never
+-- starts on it - bot B: a copy our player killed stood on its last clip (hip 1.02 m above its feet) while the real one
+-- lay down in the friend's game (0.27 m). A lycan's death is clips on layer 0 (bank 1200: 1200/5200, 1200/2050...),
+-- whose own events lay the body down. So the runner keeps sending a dead enemy's lines for DEATH_LINES_S (until its
+-- game takes the body away: a lycan's after about 2 s), and a copy that dies - by our hand or the friend's ("ekill") -
+-- stays a copy while they come, playing them; its AI is given back once they stop.
+local DEATH_LINES_S = 8.0
 local change_motion
 for _, m in ipairs(sdk.find_type_definition("via.motion.TreeLayer"):get_methods()) do
     if m:get_name() == "changeMotion" and #(m:get_param_types() or {}) == 6 then change_motion = m end
@@ -472,9 +681,16 @@ end
 
 -- Extra layers (2026-11-29, "enemy animations need mapping"): an enemy plays more than layer 0 - a lycan: roars and
 -- head on layer 3 (bank 1500), face on layer 5 (bank 1300), bot B. The runner adds each active one to its line as
--- "L<layer>:<bank>:<clip>:<frame>" (older versions read only the first 12 numbers and ignore these); the follower
--- plays them on the same layers, like layer 0.
+-- "L<layer>:<bank>:<clip>:<frame>:<blend>:<joint mask>:<blend mode>" (older versions read only the first 12 numbers
+-- and ignore these; v0.5.4 and before send none of the last three); the follower plays them on the same layers, like
+-- layer 0, on the runner's frame, at its blend, with its joint mask and blend mode (a roar is additive).
+-- A layer the runner's lines leave out for XL_RELEASE s is over there (its blend went under 0.05) and is let go here
+-- (2026-12-01; owner: after a grab the lycan "would slide some times tposing in the ground": bot B's copies held
+-- layer 3 on a roar's last frame (1500/50, 260/260) at full blend for good - the roar ends crouched, the hip at the
+-- root, 0.9 m low - long after the runner's roar; blend 0 put them back up, and a copy taken over kept the layer
+-- under its own AI and sent it back to the other game).
 local XL_MAX = 6
+local XL_RELEASE = 0.2
 local function extra_layers(go)
     local m = safe(go.call, go, "getComponent(System.Type)", sdk.typeof("via.motion.Motion"))
     local n = m and safe(m.call, m, "getLayerCount") or 0
@@ -485,37 +701,126 @@ local function extra_layers(go)
         local br = l and safe(l.call, l, "get_BlendRate") or 0
         if id and id < 4294967295 and br > 0.05 and k < XL_MAX then
             k = k + 1
-            out[#out + 1] = string.format(" L%d:%d:%d:%.1f", i, safe(l.call, l, "get_MotionBankID") or 0, id, safe(l.call, l, "get_Frame") or 0)
+            out[#out + 1] = string.format(" L%d:%d:%d:%.1f:%.2f:%d:%d", i, safe(l.call, l, "get_MotionBankID") or 0, id, safe(l.call, l, "get_Frame") or 0, br,
+                safe(l.call, l, "get_JointMaskID") or 0, safe(l.call, l, "get_BlendMode") or 0)
         end
     end
     return table.concat(out)
 end
+-- the extra layers a line of the runner's names: kept as the newest of each, and when it was last named
+local function note_layers(pp, xl, now)
+    if not xl then return end
+    pp.xl_last, pp.xl_seen = pp.xl_last or {}, pp.xl_seen or {}
+    for li, x in pairs(xl) do pp.xl_last[li], pp.xl_seen[li] = x, now end
+end
+-- (an enemy confirmed this frame) the runner's extra layers on our copy, at its blend; one its lines left out for
+-- XL_RELEASE s is let go. And nothing else: a layer of our copy playing a clip the runner's lines don't name goes to
+-- blend 0 (looked for every XL_SCAN s) - this game plays some on a copy by itself, its AI off (bot B 2026-12-01: a
+-- copy roared on layer 3, 1500/50 over and over, while the runner's lycan was quiet), and they ended the same way.
+local XL_SCAN = 0.1
 local function play_extra_layers(pp, go, now)
     local m = safe(go.call, go, "getComponent(System.Type)", sdk.typeof("via.motion.Motion"))
     if not m then return end
     pp.xl_t = pp.xl_t or {}
-    for li, x in pairs(pp.xl) do
-        local l = safe(m.call, m, "getLayer", li)
-        if l then
-            local bank, mid = safe(l.call, l, "get_MotionBankID"), safe(l.call, l, "get_MotionID")
-            if bank ~= x[1] or mid ~= x[2] then
-                local key = x[1] * 100000 + x[2]
-                local last = pp.xl_t[li]
-                if not last or last.key ~= key or now - last.t > 1.0 then
-                    pp.xl_t[li] = { key = key, t = now }
-                    pcall(change_motion.call, change_motion, l, math.floor(x[1]), math.floor(x[2]), x[3] + 0.0, 6.0, 2, 0)
+    if now - (pp.xl_scan_t or -100) >= XL_SCAN then
+        pp.xl_scan_t = now
+        for li = 1, math.min(safe(m.call, m, "getLayerCount") or 0, 8) - 1 do
+            if not (pp.xl_last and pp.xl_last[li]) then
+                local l = safe(m.call, m, "getLayer", li)
+                local mid = l and safe(l.call, l, "get_MotionID")
+                if mid and mid < 4294967295 and (safe(l.call, l, "get_BlendRate") or 0) > 0.05 then
+                    pcall(l.call, l, "set_BlendRate", 0.0)
+                    pp.xl_foreign = pp.xl_foreign or {}
+                    pp.xl_foreign[li] = true
                 end
             end
         end
     end
+    -- (a layer found playing on its own is kept at 0 every frame: this game ramps its blend up again)
+    for li in pairs(pp.xl_foreign or {}) do
+        if pp.xl_last and pp.xl_last[li] then pp.xl_foreign[li] = nil
+        else
+            local l = safe(m.call, m, "getLayer", li)
+            if l and (safe(l.call, l, "get_BlendRate") or 0) > 0.05 then pcall(l.call, l, "set_BlendRate", 0.0) end
+        end
+    end
+    for li, x in pairs(pp.xl_last or {}) do
+        local l = safe(m.call, m, "getLayer", li)
+        if l then
+            if now - (pp.xl_seen[li] or -100) > XL_RELEASE then
+                pcall(l.call, l, "set_BlendRate", 0.0)
+                pp.xl_last[li], pp.xl_seen[li], pp.xl_t[li] = nil, nil, nil
+            else
+                local bank, mid = safe(l.call, l, "get_MotionBankID"), safe(l.call, l, "get_MotionID")
+                if bank ~= x[1] or mid ~= x[2] then
+                    local key = x[1] * 100000 + x[2]
+                    local last = pp.xl_t[li]
+                    if not last or last.key ~= key or now - last.t > 1.0 then
+                        pp.xl_t[li] = { key = key, t = now }
+                        pcall(change_motion.call, change_motion, l, math.floor(x[1]), math.floor(x[2]), x[3] + 0.0, 6.0, 2, 0)
+                    end
+                else
+                    -- the same clip: on the runner's frame (it starts a roar again on the same clip; ours stayed on
+                    -- the last frame)
+                    local fr = safe(l.call, l, "get_Frame")
+                    if fr and math.abs(fr - x[3]) > 20 then pcall(l.call, l, "set_Frame", x[3] + 0.0) end
+                end
+                pcall(l.call, l, "set_BlendRate", x[4] or 1.0)
+                -- the runner's joint mask: a lycan's roar is upper body only (mask 7); left at 0 on our copy it took
+                -- the hips with it (ToThirdHouse at -0.02 m against 0.82, bot B 2026-12-01)
+                if x[5] and safe(l.call, l, "get_JointMaskID") ~= x[5] then pcall(l.call, l, "set_JointMaskID", x[5]) end
+                -- and its blend mode: a lycan's roar is additive (1) over the body's clip; played as an override (0)
+                -- on our copy the jaw and the hips took the roar's own values ("their jaw gets stretched back")
+                if x[6] and safe(l.call, l, "get_BlendMode") ~= x[6] then pcall(l.call, l, "set_BlendMode", x[6]) end
+            end
+        end
+    end
+end
+-- (an enemy confirmed this frame) every extra layer we played on our copy let go, before its own AI has it back
+local function let_go_layers(pp, go)
+    local m = pp.xl_last and safe(go.call, go, "getComponent(System.Type)", sdk.typeof("via.motion.Motion"))
+    if m then
+        for li in pairs(pp.xl_last) do
+            local l = safe(m.call, m, "getLayer", li)
+            if l then pcall(l.call, l, "set_BlendRate", 0.0) end
+        end
+    end
+    pp.xl_last, pp.xl_seen = nil, nil
+end
+-- A copy's MoveController, while it is one (see coop8_enemies_line_at): its clip doesn't move it (root motion scales
+-- 0), and it isn't pushed out of what it overlaps (_IsAdjust / _IsSubAdjust off: bot B 2026-12-01, copies drawn up
+-- to 1.9 m from where we put them, a frame or two at a time - WallBreak out of the barn wall it had broken in the
+-- friend's game, 72 times in 30 s, the others out of the friend's body as they lunged at it; with adjust off, 0.03 m
+-- at worst). The friend's game already kept the real ones apart; our own player is still pushed off a copy by its own
+-- adjust. Fields only, read and written as fields.
+local COPY_MC = { { "RootPositionScale", 0.0, 1.0 }, { "RootRotationScale", 0.0, 1.0 }, { "_IsAdjust", false, true }, { "_IsSubAdjust", false, nil } }
+-- ... and as they were, when it is handed back. Only fields written back on the MoveController we set them on (no
+-- call into the game): also for a copy whose enemy went (drop) - a pooled lycan comes out again on the same objects,
+-- and left like a copy it would walk on the spot under its own AI. A saved value that is a copy's own (a copy before
+-- it never given back: a reload whose scene couldn't be read) is put back as the game's usual one instead (the third
+-- field: real lycans run with root motion 1.0 and adjust on; their sub-adjust changes with what they do, so it stays).
+give_root_back = function(pp)                -- (declared above drop)
+    if pp and pp.root and pp.mc then
+        for i, c in ipairs(COPY_MC) do
+            local v = pp.root[i]
+            if v == nil or v == c[2] then v = c[3] end
+            if v ~= nil then
+                if type(v) == "number" then v = v + 0.0 end
+                pcall(pp.mc.set_field, pp.mc, c[1], v)
+            end
+        end
+        pp.root = nil
+    end
 end
 -- Only for an enemy confirmed this frame (validate): its AI back on.
-local function release(id, why)
+release = function(id, why)                 -- (declared above drop)
     local pp = E.puppets[id]
     if not pp then return end
     E.puppets[id] = nil
     local e = E.tracked[id]
+    give_root_back(pp)
     if e and e == pp.e then
+        let_go_layers(pp, e.go)
         local th = safe(e.up.call, e.up, "get_think")
         if th then pcall(th.call, th, "requestThinkOn(System.Object)", e.up) end
     end
@@ -527,6 +832,111 @@ coop8_enemies_release_all = function()
     for id in pairs(E.puppets) do release(id, "script reload") end
 end
 
+-- Held enemies (2026-12-01; owner 2026-11-30: "the lychan grab animations are not syncs between games"). While an
+-- event drives an enemy's layer 0 - a lycan's grab: layer 0 Jacked, playing the grab's own bank 0 clip 0 in step with
+-- the grabbed player's (bot A in the barn: g46 244 frames, g52 550) - the other game can't play that clip: the grab's
+-- list is loaded only where the grab runs, and its own bank 0 clip 0 is another clip (131 frames; B's copy played
+-- that). So, like the player's body (coop8_ghost's "pose" lines), the game that runs it sends the pose itself with each
+-- snapshot (15 a second):
+--   ep <id> <offset x y z> <hip x y z> <qx qy qz qw for each EP_JOINTS joint>
+-- and the follower puts it on its copy just before drawing (each joint's local rotation, the offset's and the hip's
+-- local positions; a lycan has 174 joints, these are the ones that carry the pose), blended between the poses around
+-- the moment the friend's body is drawn at (coop8_pose_at: blended, not stepped 15 times a second; owner 2026-12-01:
+-- "the animations for the other person being grabbed appear jittery"), and leaves the copy's own clips as they are
+-- while it is held. A joint the runner's enemy doesn't have goes as 0 0 0 0 and is skipped; one ours doesn't have too.
+-- At most EP_MAX lines go in a snapshot, for the held enemies nearest our player: with the body's "pose" line and a
+-- fight's "e" lines, four "ep" lines would pass CoopNet's 6000 bytes, and it drops the whole snapshot (review
+-- 2026-12-01: 8 lycans with 2 extra layers each, the pose line and 4 "ep" lines: 6324 bytes).
+local EP_JOINTS = { "Null_Offset", "Hip", "Spine_0", "Spine_1", "Spine_2", "Neck_0", "Neck_1", "Head", "FACIAL_C_Jaw",
+    "L_Shoulder", "L_UpperArm", "L_Forearm", "L_Hand", "R_Shoulder", "R_UpperArm", "R_Forearm", "R_Hand",
+    "L_Thigh", "L_Shin", "L_Foot", "L_Toe", "R_Thigh", "R_Shin", "R_Foot", "R_Toe" }
+coop8_enemies_ep_joints = EP_JOINTS
+local JAW_I = nil                       -- (FACIAL_C_Jaw's place in EP_JOINTS: the jaw sent with every line)
+for i, n in ipairs(EP_JOINTS) do if n == "FACIAL_C_Jaw" then JAW_I = i end end
+local EP_N = 6 + 4 * #EP_JOINTS
+local EP_MAX = 2
+local EP_HOLD = 0.1         -- s past the newest pose that it is still put on (then the copy's own clips again)
+local EP_FRESH = 0.4        -- s: without the friend's clock (no sample yet), a pose older than this isn't put on
+function coop8_enemies_ep_line(id, v)
+    local parts = { "ep", id }
+    for i = 1, EP_N do parts[#parts + 1] = string.format("%.3f", v[i] or 0) end
+    return table.concat(parts, " ")
+end
+-- Whether a puppet is held now, and (want_values) the pose to put on: blended at the friend body's moment when this
+-- game knows the friend's clock, else the newest while fresh.
+local function ep_now(pp, now, want_values)
+    local b = pp.ep_buf
+    if not b or #b == 0 or now - (pp.ep_t or -100) > 1.0 then return false, nil end
+    local rt = coop8_ghost_render_time and coop8_ghost_render_time(now)
+    if not rt then
+        if now - pp.ep_t >= EP_FRESH then return false, nil end
+        return true, want_values and b[#b].v or nil
+    end
+    if rt > b[#b].t + EP_HOLD then return false, nil end
+    -- held (its own clip left alone) from the first line, posed once the drawn moment reaches the first pose: before,
+    -- it jumped into the grab up to DELAY early (t_grab_view 2026-12-01: 77 degrees off on a grab's first sample)
+    if not want_values or rt < b[1].t then return true, nil end
+    return true, (coop8_pose_at and coop8_pose_at(b, rt, 6)) or b[#b].v
+end
+function coop8_enemies_ep_parse(line)
+    local id, rest = line:match("^ep (%S+) (.+)$")
+    if not id then return nil end
+    local v = {}
+    for w in rest:gmatch("%S+") do
+        local n = tonumber(w)
+        if not n then return nil end
+        v[#v + 1] = n
+    end
+    if #v ~= EP_N then return nil end
+    return id, v
+end
+-- the enemy's EP_JOINTS joints (false where it has none), looked up once per tracked enemy; a lookup that missed some is
+-- made again a second later (a body not set up yet finds none: kept for good, a lycan would send no jaw all its life)
+local function ep_joints_of(e)
+    if not e.ep_j or (e.ep_j_retry and os.clock() >= e.ep_j_retry) then
+        local tr = safe(e.go.call, e.go, "get_Transform")
+        if not tr then return nil end
+        e.ep_j = {}
+        local found = 0
+        for i, n in ipairs(EP_JOINTS) do
+            e.ep_j[i] = safe(tr.call, tr, "getJointByName", n) or false
+            if e.ep_j[i] then found = found + 1 end
+        end
+        e.ep_j_retry = found < #EP_JOINTS and os.clock() + 1.0 or nil
+    end
+    return e.ep_j
+end
+local function ep_values(e)
+    local js = ep_joints_of(e)
+    if not js then return nil end
+    local v = {}
+    for i = 1, 2 do
+        local p = js[i] and safe(js[i].call, js[i], "get_LocalPosition")
+        v[#v + 1], v[#v + 2], v[#v + 3] = p and p.x or 0, p and p.y or 0, p and p.z or 0
+    end
+    for _, j in ipairs(js) do
+        local q = j and safe(j.call, j, "get_LocalRotation")         -- (none: 0 0 0 0, skipped by the follower)
+        v[#v + 1], v[#v + 2], v[#v + 3], v[#v + 4] = q and q.x or 0, q and q.y or 0, q and q.z or 0, q and q.w or 0
+    end
+    return v
+end
+
+-- A snapshot over CoopNet's 6000 bytes is dropped whole - the friend's body's pose and every enemy line with it (review
+-- 2026-12-01: the jaw, longer layer words and dead enemies' lines made the lines longer, in the village a score of
+-- enemies, villagers among them, are out). So the "e" lines go nearest our player first, E_LINES_BUDGET bytes at most
+-- (about 15 lycans); a farther one left out is run by both games for a moment, and the nearer player's keeps it. Pure:
+--   coop8_enemies_fit_lines(items, budget) -> lines     items = { { d = distance, line = "e ..." } }
+local E_LINES_BUDGET = 3000
+function coop8_enemies_fit_lines(items, budget)
+    table.sort(items, function(a, b) return a.d < b.d end)
+    local out, n = {}, 0
+    for _, it in ipairs(items) do
+        n = n + #it.line + 1
+        if n > budget then break end
+        out[#out + 1] = it.line
+    end
+    return out
+end
 coop8_snapshot_providers = coop8_snapshot_providers or {}
 coop8_snapshot_providers[#coop8_snapshot_providers + 1] = function(now)
     if coop8_enemies_gen ~= GEN then return nil end
@@ -535,9 +945,10 @@ coop8_snapshot_providers[#coop8_snapshot_providers + 1] = function(now)
     local me = player()
     local mp = me and pos_of(me)
     if not mp then return nil end
-    local lines = {}
+    local items, held = {}, {}
     for id, e in pairs(E.tracked) do
-        if not e.dead and not E.puppets[id] and puppetable(id) then
+        -- (and a dead one for DEATH_LINES_S: its death, played on the friend's copy - see DEATH_LINES_S)
+        if (not e.dead or (e.dead_t and now - e.dead_t < DEATH_LINES_S)) and not E.puppets[id] and puppetable(id) then
             local tr = safe(e.go.call, e.go, "get_Transform")
             local p = tr and safe(tr.call, tr, "get_Position")
             if p and p.y > POOL_Y then
@@ -545,14 +956,33 @@ coop8_snapshot_providers[#coop8_snapshot_providers + 1] = function(now)
                 local l0 = layer0(e.go)
                 local bank, mid = l0 and safe(l0.call, l0, "get_MotionBankID") or 0, l0 and safe(l0.call, l0, "get_MotionID") or 0
                 if q then
-                    lines[#lines + 1] = string.format("e %s %.3f %.3f %.3f %.4f %.4f %.4f %.4f %d %d %.1f %.2f %.1f", id, p.x, p.y, p.z, q.x, q.y, q.z, q.w,
-                        bank, mid, l0 and safe(l0.call, l0, "get_Frame") or 0, l0 and safe(l0.call, l0, "get_Speed") or 1, dist(p, mp))
-                        .. extra_layers(e.go)
+                    -- (its jaw too, see coop8_enemies_jaw_token)
+                    local js = JAW_I and ep_joints_of(e)
+                    local jaw = js and js[JAW_I] and safe(js[JAW_I].call, js[JAW_I], "get_LocalRotation")
+                    -- (a dead one's lines end in " D": the friend's copy dies too if it hasn't, see the handler)
+                    -- (one our player has claimed goes first: cut, the friend's game would never follow it)
+                    local claimed = coop8_enemies_aggro_active(E.aggro[id], now, true)
+                    items[#items + 1] = { d = claimed and -1 or dist(p, mp), line = string.format("e %s %.3f %.3f %.3f %.4f %.4f %.4f %.4f %d %d %.1f %.2f %.1f", id, p.x, p.y, p.z,
+                        q.x, q.y, q.z, q.w, bank, mid, l0 and safe(l0.call, l0, "get_Frame") or 0, l0 and safe(l0.call, l0, "get_Speed") or 1, dist(p, mp))
+                        .. extra_layers(e.go) .. (jaw and coop8_enemies_jaw_token(jaw) or "") .. (e.dead and " D" or "") }
+                    -- held by an event (a grab): its pose too, below (see EP_JOINTS)
+                    if l0 and safe(l0.call, l0, "get_Jacked") == true then held[#held + 1] = { id = id, e = e, d = dist(p, mp) } end
                 end
             end
         end
     end
+    local lines = coop8_enemies_fit_lines(items, E_LINES_BUDGET)
     E.move.sent = E.move.sent + #lines
+    E.move.cut = (E.move.cut or 0) + (#items - #lines)
+    -- the held ones' poses, the EP_MAX nearest our player (whom a grab holds)
+    table.sort(held, function(a, b) return a.d < b.d end)
+    for i = 1, math.min(EP_MAX, #held) do
+        local v = ep_values(held[i].e)
+        if v then
+            lines[#lines + 1] = coop8_enemies_ep_line(held[i].id, v)
+            E.move.ep_sent = (E.move.ep_sent or 0) + 1
+        end
+    end
     return lines
 end
 
@@ -565,15 +995,34 @@ coop8_snapshot_handlers[#coop8_snapshot_handlers + 1] = function(lines, t_friend
     local mp = me and pos_of(me)
     if not mp then return end
     for _, line in ipairs(lines) do
+        if line:sub(1, 3) == "ep " then                         -- a held enemy's pose (after the "e" lines)
+            local pid, v = coop8_enemies_ep_parse(line)
+            local pp = pid and E.puppets[pid]
+            if pp and pp.e == E.tracked[pid] then
+                pp.ep_buf = pp.ep_buf or {}
+                if coop8_pose_push then coop8_pose_push(pp.ep_buf, t_friend or now, v, 6)
+                else pp.ep_buf = { { t = t_friend or now, v = v } } end
+                pp.ep_t = now
+                E.move.ep_recv = (E.move.ep_recv or 0) + 1
+            end
+        end
         local id, rest = line:match("^e (%S+) (.+)$")
         local e = id and E.tracked[id]
-        if e and not e.dead and puppetable(id) then                -- (a friend before v0.5 still sends its Duke)
-            local f, xl = {}, nil
+        -- (a dead one only while it is our copy: its death is played from the lines, see DEATH_LINES_S)
+        local pp0 = e and E.puppets[id]
+        if e and (not e.dead or (pp0 and pp0.e == e)) and puppetable(id) then    -- (a friend before v0.5 still sends its Duke)
+            local f, xl, jaw, dead_there = {}, nil, nil, false
             for w in rest:gmatch("%S+") do
-                local li, lb, lm, lf = w:match("^L(%d+):(%d+):(%d+):(-?[%d%.]+)$")
-                if li then xl = xl or {} xl[tonumber(li)] = { tonumber(lb), tonumber(lm), tonumber(lf) }
-                elseif #f < 12 then f[#f + 1] = tonumber(w) end
+                local li, lb, lm, lf, lbl, lmk, lmd = w:match("^L(%d+):(%d+):(%d+):(-?[%d%.]+):?([%d%.]*):?(%d*):?(%d*)$")
+                if li then xl = xl or {} xl[tonumber(li)] = { tonumber(lb), tonumber(lm), tonumber(lf), tonumber(lbl), tonumber(lmk), tonumber(lmd) }
+                elseif w == "D" then dead_there = true
+                else
+                    local jq = coop8_enemies_jaw_parse(w)
+                    if jq then jaw = jq
+                    elseif #f < 12 then f[#f + 1] = tonumber(w) end
+                end
             end
+            jaw = jaw or { 0, 0, 0, 0 }
             if #f >= 12 then
                 E.move.recv = E.move.recv + 1
                 local p = pos_of(e.go)
@@ -584,20 +1033,48 @@ coop8_snapshot_handlers[#coop8_snapshot_handlers + 1] = function(lines, t_friend
                 if pp and pp.e == e then
                     local take
                     take, pp.nearer_since = coop8_enemies_take_back(d_me, d_friend, pp.nearer_since, now)
+                    if e.dead then take = false end                      -- (its death stays the runner's)
+                    if coop8_enemies_aggro_active(E.aggro[id], now, false) then take = false end     -- (it goes for the friend)
                     if take then release(id, "we are clearly nearer")      -- the friend then follows ours
-                    else pp.s, pp.recv, pp.xl = f, now, xl end
+                    else
+                        -- dead there and not here (its "ekill" lost or not applied): it dies here too, its death played
+                        -- from these lines; dead here and still alive there a second on: our "ekill" is sent again
+                        -- (review 2026-12-01)
+                        if dead_there and not e.dead then kill_here(e, "dead in the friend's game")
+                        elseif e.dead and not dead_there and e.dead_t and now - e.dead_t > 1.0 and now - (pp.kill_sent_t or -100) > 1.0 then
+                            pp.kill_sent_t = now
+                            if coop8_send_event then coop8_send_event("ekill " .. id) E.sent = E.sent + 1 end
+                        end
+                        pp.s, pp.recv, pp.xl = f, now, xl
+                        -- kept to be played back at the friend body's moment (see coop8_enemies_line_at); a friend
+                        -- that sends no clock is followed on its newest line, as before
+                        if t_friend then
+                            pp.lines = pp.lines or {}
+                            coop8_enemies_line_push(pp.lines, t_friend, { f[1], f[2], f[3], f[4], f[5], f[6], f[7], jaw[1], jaw[2], jaw[3], jaw[4] }, f, xl)
+                        end
+                    end
                 -- Only an enemy our own game has brought out: pulling one out of the pool ourselves (v0 did, for
                 -- the church-yard scene's lycans) fights the game's own spawning; bot B froze there (2026-11-27).
                 -- The friend's game runs it when its player is nearer by OWN_MARGIN, or in a tie when the friend's
                 -- game is the host (see is_host). Only a game that receives lines takes a puppet, and a puppet sends
                 -- none, so the two games settle on one runner.
-                elseif out_here and (d_friend + OWN_MARGIN < d_me or (math.abs(d_me - d_friend) <= OWN_MARGIN and not is_host())) then
+                -- (the friend's player hurt it: followed whoever is nearer; ours did: never followed while that holds)
+                -- (nor one an event drives here - it holds our player in a grab: this game must play that grab out)
+                elseif out_here and not e.dead and not coop8_enemies_aggro_active(E.aggro[id], now, true)
+                    and not (layer0(e.go) and safe(layer0(e.go).call, layer0(e.go), "get_Jacked") == true)
+                    and (coop8_enemies_aggro_active(E.aggro[id], now, false) or d_friend + OWN_MARGIN < d_me
+                        or (math.abs(d_me - d_friend) <= OWN_MARGIN and not is_host())) then
                     -- The game's own switch (ThinkBase.requestThinkOff / requestThinkOn, keyed by the asker; RE7 has
                     -- the same). Disabling the Think component instead froze the game when the story then removed
                     -- the enemy (scripted lycans at c02_1_Main 1400 and 1500, 2026-11-27).
                     local th = safe(e.up.call, e.up, "get_think")
                     if th then pcall(th.call, th, "requestThinkOff(System.Object)", e.up) end
-                    E.puppets[id] = { id = id, e = e, s = f, recv = now, taken = now, xl = xl }
+                    local pp2 = { id = id, e = e, s = f, recv = now, taken = now, xl = xl }
+                    if t_friend then
+                        pp2.lines = {}
+                        coop8_enemies_line_push(pp2.lines, t_friend, { f[1], f[2], f[3], f[4], f[5], f[6], f[7], jaw[1], jaw[2], jaw[3], jaw[4] }, f, xl)
+                    end
+                    E.puppets[id] = pp2
                     E.move.taken = E.move.taken + 1
                     log("follows the friend's: " .. id)
                 end
@@ -607,39 +1084,119 @@ coop8_snapshot_handlers[#coop8_snapshot_handlers + 1] = function(lines, t_friend
 end
 
 local last_frame_t = nil
-local function move_puppets(now)
+-- only_due: no player out (a scene parks ours at the origin; a load's last moments) - the copies aren't moved, but those
+-- due are still given back (review 2026-12-01: a scene starting then left them AI-less, without root motion).
+local function move_puppets(now, only_due)
     local dt = last_frame_t and math.min(now - last_frame_t, 0.1) or 0.016
     last_frame_t = now
     if next(E.puppets) ~= nil and coop8_event_running and coop8_event_running(now) then
         for id in pairs(E.puppets) do release(id, "a scene started here") end
         return
     end
+    local rt = coop8_ghost_render_time and coop8_ghost_render_time(now)
     for id, pp in pairs(E.puppets) do
         local e = E.tracked[id]
-        if e ~= pp.e or not e then E.puppets[id] = nil E.move.released = E.move.released + 1
-        elseif e.dead then release(id, "dead")
-        elseif now - pp.recv > PUPPET_TIMEOUT then release(id, "no word from the friend for " .. PUPPET_TIMEOUT .. " s")
-        else
-            local s = pp.s
-            local tr = safe(e.go.call, e.go, "get_Transform")
-            local p = tr and safe(tr.call, tr, "get_Position")
-            if p then
-                local gliding = pp.taken and now - pp.taken < HANDOVER_S
-                local a = 1 - math.exp(-dt / (gliding and HANDOVER_TAU or POS_TAU))
-                local far = dist(p, { x = s[1], y = s[2], z = s[3] }) > (gliding and HANDOVER_SNAP or SNAP_DIST)
-                if far then a = 1 end
-                pcall(tr.call, tr, "set_Position", Vector3f.new(p.x + (s[1] - p.x) * a, p.y + (s[2] - p.y) * a, p.z + (s[3] - p.z) * a))
-                local q = safe(tr.call, tr, "get_Rotation")
-                if q then
-                    local target = Quaternion.new(s[7], s[4], s[5], s[6])          -- (w, x, y, z)
-                    local b = far and 1 or (1 - math.exp(-dt / ROT_TAU))
-                    local okq, nq = pcall(function() return q:slerp(target, b) end)
-                    pcall(tr.call, tr, "set_Rotation", okq and nq or target)
+        if e ~= pp.e or not e then E.puppets[id] = nil E.move.released = E.move.released + 1 give_root_back(pp)
+        -- (a dead copy stays one while the runner's lines come: they play its death, see DEATH_LINES_S)
+        elseif now - pp.recv > PUPPET_TIMEOUT then release(id, (e.dead and "dead, its death played" or "no word from the friend") .. ", no line for " .. PUPPET_TIMEOUT .. " s")
+        -- (and not for ever: dead here while the friend's lines still show it alive - review 2026-12-01)
+        elseif e.dead and e.dead_t and now - e.dead_t > DEATH_LINES_S + PUPPET_TIMEOUT then release(id, "dead here, still alive in the friend's game")
+        elseif not only_due then
+            -- the line at the moment the friend's body is drawn: played back (see coop8_enemies_line_at); without the
+            -- friend's clock (no sample of theirs yet) the newest, closed on as before
+            local v, cur = nil, nil
+            if rt and pp.lines and #pp.lines > 0 then v, cur = coop8_enemies_line_at(pp.lines, rt) end
+            local s = cur and cur.f or pp.s
+            if cur then note_layers(pp, cur.xl, now) else note_layers(pp, pp.xl, now) end
+            local tx, ty, tz = s[1], s[2], s[3]
+            local target = Quaternion.new(s[7], s[4], s[5], s[6])          -- (w, x, y, z)
+            if v then tx, ty, tz, target = v[1], v[2], v[3], Quaternion.new(v[7], v[4], v[5], v[6]) end
+            e.mc = e.mc or safe(e.go.call, e.go, "getComponent(System.Type)", sdk.typeof("app.MoveController"))
+            -- its clip doesn't move it and nothing pushes it while it is a copy (COPY_MC; kept so every frame: this game
+            -- may set them again)
+            if e.mc then
+                if not pp.root then
+                    pp.mc, pp.root = e.mc, {}
+                    for i, c in ipairs(COPY_MC) do pp.root[i] = safe(e.mc.get_field, e.mc, c[1]) end
+                end
+                for _, c in ipairs(COPY_MC) do
+                    if safe(e.mc.get_field, e.mc, c[1]) ~= c[2] then
+                        pcall(e.mc.set_field, e.mc, c[1], c[2])
+                        E.move.copy_mc = (E.move.copy_mc or 0) + 1
+                    end
                 end
             end
-            if pp.xl and change_motion then play_extra_layers(pp, e.go, now) end
+            local tr = safe(e.go.call, e.go, "get_Transform")
+            local p = tr and safe(tr.call, tr, "get_Position")
+            -- (a copy the game has parked in the pool stays there: never lifted out onto its line - review 2026-12-01)
+            if p and p.y > POOL_Y then
+                local gliding = pp.taken and now - pp.taken < HANDOVER_S
+                local snap = gliding and HANDOVER_SNAP or SNAP_DIST
+                -- played back: put on the lines' place, plus what is left of where it was when this game started
+                -- following it (that offset fades with HANDOVER_TAU; none past HANDOVER_SNAP: warped there)
+                local o = nil
+                if v then
+                    if not pp.off then
+                        pp.off = { p.x - tx, p.y - ty, p.z - tz }
+                        if dist(p, { x = tx, y = ty, z = tz }) > HANDOVER_SNAP then pp.off = { 0, 0, 0 } end
+                    end
+                    o = pp.off
+                    local k = math.exp(-dt / HANDOVER_TAU)
+                    o[1], o[2], o[3] = o[1] * k, o[2] * k, o[3] * k
+                end
+                local wx, wy, wz = tx + (o and o[1] or 0), ty + (o and o[2] or 0), tz + (o and o[3] or 0)
+                local d = dist(p, { x = wx, y = wy, z = wz })
+                local far = d > snap
+                local warp, warped = false, false
+                warp, pp.off_since = coop8_enemies_unstick(d, pp.off_since, pp.warp_t, now, snap, gliding)
+                -- (never out of the pool: a copy parked there isn't lifted out by a warp, review 2026-12-01)
+                if warp and p.y > POOL_Y then
+                    -- far off, or stuck (see coop8_enemies_unstick): the game's own warp, past a roof's edge or a wall
+                    pp.warp_t = now
+                    warped = e.mc ~= nil and pcall(e.mc.call, e.mc, "warp(via.vec3, via.Quaternion)", Vector3f.new(tx, ty, tz), target)
+                    if warped then
+                        if o then o[1], o[2], o[3] = 0, 0, 0 end
+                        E.move.warps = (E.move.warps or 0) + 1
+                        pp.warps = (pp.warps or 0) + 1
+                        if not pp.warp_log_t or now - pp.warp_log_t > 10 then
+                            pp.warp_log_t = now
+                            log(string.format("put on its line (%.1f m off): %s", d, id))
+                        end
+                    end
+                end
+                if not warped and v then
+                    -- exactly there (just before drawing, see PrepareRendering below), turned as the lines say (turned
+                    -- towards it while a handover glides)
+                    pcall(tr.call, tr, "set_Position", Vector3f.new(wx, wy, wz))
+                    pp.wx, pp.wy, pp.wz = wx, wy, wz                 -- (where we put it: the tests compare the drawn place)
+                    local q = gliding and safe(tr.call, tr, "get_Rotation")
+                    local okq, nq = false, nil
+                    if q then okq, nq = pcall(function() return q:slerp(target, 1 - math.exp(-dt / ROT_TAU)) end) end
+                    pcall(tr.call, tr, "set_Rotation", okq and nq or target)
+                elseif not warped then
+                    local a = far and 1 or (1 - math.exp(-dt / (gliding and HANDOVER_TAU or POS_TAU)))
+                    pcall(tr.call, tr, "set_Position", Vector3f.new(p.x + (tx - p.x) * a, p.y + (ty - p.y) * a, p.z + (tz - p.z) * a))
+                    local q = safe(tr.call, tr, "get_Rotation")
+                    if q then
+                        local b = far and 1 or (1 - math.exp(-dt / ROT_TAU))
+                        local okq, nq = pcall(function() return q:slerp(target, b) end)
+                        pcall(tr.call, tr, "set_Rotation", okq and nq or target)
+                    end
+                end
+            end
+            -- held by an event in the friend's game (its pose comes in "ep" lines and is put on before drawing): its own
+            -- clips are left as they are - the clip the friend's game names isn't the one it plays here
+            local held = ep_now(pp, now, false)
+            if not held and pp.ep_buf then pp.ep_buf = nil end         -- (the hold is over: a later one starts afresh)
+            -- the runner's jaw, blended (see coop8_enemies_jaw_token); a held one's comes with its pose
+            if v and not held and JAW_I and v[11] and not (v[8] == 0 and v[9] == 0 and v[10] == 0 and v[11] == 0) then
+                local js = ep_joints_of(e)
+                local j = js and js[JAW_I]
+                if j then pcall(j.call, j, "set_LocalRotation", Quaternion.new(v[11], v[8], v[9], v[10])) end
+            end
+            if change_motion and not held then play_extra_layers(pp, e.go, now) end
             local l0 = layer0(e.go)
-            if l0 and change_motion then
+            if l0 and change_motion and not held then
                 local bank, mid = safe(l0.call, l0, "get_MotionBankID"), safe(l0.call, l0, "get_MotionID")
                 if (bank ~= s[8] or mid ~= s[9]) and (pp.clip ~= s[8] * 100000 + s[9] or now - (pp.clip_t or 0) > 1.0) then
                     pp.clip, pp.clip_t = s[8] * 100000 + s[9], now
@@ -711,13 +1268,66 @@ local function free_pool_slots(now)
     end
 end
 
+-- Held poses on our copies (see EP_JOINTS), just before drawing, after move_puppets (an enemy validate confirmed).
+local function put_held_poses(now)
+    for id, pp in pairs(E.puppets) do
+        local e = E.tracked[id]
+        if e and e == pp.e then
+            local held, v = ep_now(pp, now, true)
+            local js = held and v and ep_joints_of(e)
+            if js then
+                for i, j in ipairs(js) do
+                    local k = 6 + (i - 1) * 4
+                    local x, y, z, w = v[k + 1], v[k + 2], v[k + 3], v[k + 4]
+                    if j and x and not (x == 0 and y == 0 and z == 0 and w == 0) then    -- (0 0 0 0: none on the runner's)
+                        if i <= 2 then pcall(j.call, j, "set_LocalPosition", Vector3f.new(v[i * 3 - 2], v[i * 3 - 1], v[i * 3])) end
+                        pcall(j.call, j, "set_LocalRotation", Quaternion.new(w, x, y, z))
+                    end
+                end
+            end
+        end
+    end
+end
+-- Our copies are moved just before drawing (2026-12-01): after this frame's clips, MoveControllers and physics, so a
+-- copy is drawn exactly where its lines put it. Moved at the end of the frame instead, the next frame's MoveController
+-- took the move as one of its character controller, swept it, and drew the copy where the capsule stopped - at a roof's
+-- edge it was leaping off, at a wall the friend's lycan had broken there - or pushed it out of what it overlapped:
+-- 0.3-1.9 m off its lines for a frame or more (bot B, barn fight; its own warp each frame fired the lycan's warp
+-- handlers - foot and hand IK restarted - and still left 1.3% of frames 0.2 m+ off). The capsule follows by its own
+-- sweeps; one stuck is warped (coop8_enemies_unstick). Then the held poses (see EP_JOINTS).
+-- The SAFETY RULE holds here too: validate scans again - this frame's update (where the story destroys enemies) ran
+-- after the end-of-frame scan, and validate's 2 ms reuse window can reach over that update on a fast frame (review
+-- 2026-12-01) - and only enemies it confirmed are touched; not in a scene transition (the enemies go with a load). With
+-- no player out (coop8_in_play false: a scene parks ours at the origin, a load's last moments) the copies aren't moved
+-- or posed, but those due are given back (move_puppets' only_due). Its scan holds for the rest of the frame (P_REUSE).
+re.on_pre_application_entry("PrepareRendering", function()
+    if coop8_enemies_gen ~= GEN then return end
+    p_scan_t = -2                                       -- (last frame's scan: not this frame's)
+    if next(E.puppets) == nil then return end
+    local stm = sdk.get_managed_singleton("app.SceneTransitionManager")
+    if stm and safe(stm.call, stm, "get_isRunningTransition") == true then return end
+    local now = os.clock()
+    valid_t = -1
+    local okv, v = pcall(validate, now)
+    if not okv then log("validate error: " .. tostring(v)) return end
+    if not v then return end
+    p_scan_t = valid_t
+    local playing = not coop8_in_play or coop8_in_play()
+    local ok, err = pcall(move_puppets, now, not playing)
+    if not ok then log("puppet error: " .. tostring(err)) end
+    if playing then
+        ok, err = pcall(put_held_poses, now)
+        if not ok and not E.ep_err then E.ep_err = true log("held pose error: " .. tostring(err)) end
+    end
+end)
+
 re.on_frame(function()
     if coop8_enemies_gen ~= GEN then return end
     local now = os.clock()
     -- (2026-11-28, profile) The scene scan in validate costs ~0.45 ms in the village (138 spawn points), so it runs
-    -- only on a frame where something below will touch an enemy: puppets move every frame, the rest is timed.
-    -- The event handlers and the snapshot provider validate for themselves.
-    local due = next(E.puppets) ~= nil or now - poll_t >= POLL_EVERY or now - presence_t >= 0.25
+    -- only on a frame where something below will touch an enemy, timed. The puppets are moved before drawing (above),
+    -- the event handlers and the snapshot provider validate for themselves.
+    local due = now - poll_t >= POLL_EVERY or now - presence_t >= 0.25
         or (now - free_t >= FREE_EVERY and next(E.spawn_retry) ~= nil)
     if not due then return end
     local okv, v = pcall(validate, now)
@@ -727,8 +1337,6 @@ re.on_frame(function()
     if not ok then log("poll error: " .. tostring(err)) end
     ok, err = pcall(poll_presence, now)
     if not ok then log("presence error: " .. tostring(err)) end
-    ok, err = pcall(move_puppets, now)
-    if not ok then log("puppet error: " .. tostring(err)) end
     ok, err = pcall(free_pool_slots, now)
     if not ok then log("pool error: " .. tostring(err)) end
 end)

@@ -189,6 +189,8 @@ end
 function B.hurt(id, amount)
     local e = coop8_enemies.tracked[id]
     if not e then return "not tracked: " .. tostring(id) end
+    -- (an attack of our player's, as a shot would tell coop8_enemies - see coop8_enemies_our_attack)
+    if coop8_enemies_our_attack then coop8_enemies_our_attack(os.clock()) end
     e.dc:call("addManualDamage(via.GameObject, System.Single)", B.player(), amount + 0.0)
     return "hp now " .. tostring(e.dc:call("get_health")) .. " dead=" .. tostring(e.dc:call("get_isDead"))
 end

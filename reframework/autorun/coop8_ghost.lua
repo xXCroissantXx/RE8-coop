@@ -1784,7 +1784,57 @@ coop8_snapshot_providers[#coop8_snapshot_providers + 1] = function(now)
     end
     return { "pose " .. table.concat(parts, " ") }
 end
-local pose_in = { t = -100, vals = nil, joints = nil, root = nil }
+-- Blending (2026-12-01; owner: "the animations for the other person being grabbed appear jittery"): put on as they
+-- came, the poses stepped 15 times a second. Each pose is kept with its snapshot's time on the friend's clock, and the
+-- body is posed as it was DELAY s ago - the moment its place is drawn from (sample_at) - blended between the two poses
+-- around that moment. coop8_enemies does the same for a held enemy's "ep" pose, on the same moment, so a grabbed body
+-- and the lycan holding it stay together. The two helpers are pure:
+--   coop8_pose_push(buf, t, v, max)  { t, v } kept newest last, at most max; an older time is dropped, one more than
+--                                     1 s back (the friend's game restarted) starts the list over
+--   coop8_pose_at(buf, rt, npos)     the values at rt: npos positions blended, then each quaternion the short way round,
+--                                     normalised; the ends held; a joint sent as 0 0 0 0 (missing there) stays 0 0 0 0
+function coop8_pose_push(buf, t, v, max)
+    local last = buf[#buf]
+    if last and t <= last.t then
+        if t >= last.t - 1 then return end
+        for i = #buf, 1, -1 do buf[i] = nil end
+    end
+    buf[#buf + 1] = { t = t, v = v }
+    while #buf > (max or 6) do table.remove(buf, 1) end
+end
+function coop8_pose_at(buf, rt, npos)
+    local n = #buf
+    if n == 0 then return nil end
+    if n == 1 or rt <= buf[1].t then return buf[1].v end
+    if rt >= buf[n].t then return buf[n].v end
+    local a, b = buf[n - 1], buf[n]
+    for i = n, 2, -1 do
+        if buf[i - 1].t <= rt then a, b = buf[i - 1], buf[i] break end
+    end
+    local k = (rt - a.t) / (b.t - a.t)
+    local va, vb, out = a.v, b.v, {}
+    for i = 1, npos do out[i] = va[i] + (vb[i] - va[i]) * k end
+    for i = npos + 1, #va - 3, 4 do
+        local ax, ay, az, aw = va[i], va[i + 1], va[i + 2], va[i + 3]
+        local bx, by, bz, bw = vb[i], vb[i + 1], vb[i + 2], vb[i + 3]
+        if (ax == 0 and ay == 0 and az == 0 and aw == 0) or (bx == 0 and by == 0 and bz == 0 and bw == 0) then
+            out[i], out[i + 1], out[i + 2], out[i + 3] = bx, by, bz, bw
+        else
+            if ax * bx + ay * by + az * bz + aw * bw < 0 then bx, by, bz, bw = -bx, -by, -bz, -bw end
+            local x, y, z, w = ax + (bx - ax) * k, ay + (by - ay) * k, az + (bz - az) * k, aw + (bw - aw) * k
+            local m = math.sqrt(x * x + y * y + z * z + w * w)
+            if m < 1e-6 then m = 1 end
+            out[i], out[i + 1], out[i + 2], out[i + 3] = x / m, y / m, z / m, w / m
+        end
+    end
+    return out
+end
+-- The friend's clock now, and the moment the friend's body is drawn at (nil until a sample of theirs came).
+function coop8_ghost_friend_clock(now) if offset then return now - offset end return nil end
+function coop8_ghost_render_time(now) if offset then return now - offset - DELAY end return nil end
+coop8_ghost_pose_joints = POSE_JOINTS
+local POSE_HOLD = 0.1          -- s past the newest pose that it is still put on (then the body's own clips again)
+local pose_in = { buf = {}, t = -100, vals = nil, joints = nil, root = nil }
 coop8_snapshot_handlers = coop8_snapshot_handlers or {}
 coop8_snapshot_handlers[#coop8_snapshot_handlers + 1] = function(lines, t, now)
     if coop8_ghost_gen ~= GEN then return end
@@ -1792,20 +1842,37 @@ coop8_snapshot_handlers[#coop8_snapshot_handlers + 1] = function(lines, t, now)
         if l:sub(1, 5) == "pose " then
             local v = {}
             for w in l:sub(6):gmatch("%S+") do v[#v + 1] = tonumber(w) end
-            if #v == 3 + 4 * #POSE_JOINTS then pose_in.vals, pose_in.t = v, now end
+            if #v == 3 + 4 * #POSE_JOINTS then
+                coop8_pose_push(pose_in.buf, t or now, v, 6)
+                pose_in.vals, pose_in.t = v, now
+            end
             return
         end
     end
 end
-function coop8_ghost_pose_active() return pose_in.vals ~= nil and os.clock() - pose_in.t < 0.4 end
+function coop8_ghost_pose_active()
+    local now = os.clock()
+    local b = pose_in.buf
+    if #b == 0 or now - pose_in.t > 1.0 then return false end
+    local rt = coop8_ghost_render_time(now)
+    if not rt then return now - pose_in.t < 0.4 end
+    return rt <= b[#b].t + POSE_HOLD
+end
 local function apply_pose()
     if coop8_ghost_gen ~= GEN or G.state ~= "ready" or not G.shown or not G.rtr then return end
-    if not coop8_ghost_pose_active() then return end
+    if not coop8_ghost_pose_active() then
+        if #pose_in.buf > 0 then pose_in.buf = {} end
+        return
+    end
     if pose_in.root ~= G.root then
         pose_in.root, pose_in.joints = G.root, {}
         for i, n in ipairs(POSE_JOINTS) do pose_in.joints[i] = G.rtr:call("getJointByName", n) end
     end
-    local v = pose_in.vals
+    local rt = coop8_ghost_render_time(os.clock())
+    -- the body's own clips until the drawn moment reaches the first pose (else it jumps in up to DELAY early)
+    if rt and #pose_in.buf > 0 and rt < pose_in.buf[1].t then return end
+    local v = (rt and coop8_pose_at(pose_in.buf, rt, 3)) or pose_in.vals
+    if not v then return end
     local hip = pose_in.joints[1]
     if hip then hip:call("set_LocalPosition", Vector3f.new(v[1], v[2], v[3])) end
     for i, j in ipairs(pose_in.joints) do
@@ -1815,6 +1882,11 @@ local function apply_pose()
 end
 re.on_pre_application_entry("PrepareRendering", function()
     if coop8_ghost_gen ~= GEN then return end
+    -- not while loading: the body goes with a load, and posing it then threw (via.Joint.set_LocalPosition, bot B at a
+    -- reload, 2026-12-01), as its eyelids' joints did for the blink (see the bend's callback above)
+    if coop8_in_play and not coop8_in_play() then return end
+    local stm = sdk.get_managed_singleton("app.SceneTransitionManager")
+    if stm and safe(stm.call, stm, "get_isRunningTransition") == true then return end
     local ok, err = pcall(apply_pose)
     if not ok and not pose_in.err then pose_in.err = true log("pose error: " .. tostring(err)) end
 end)

@@ -9,9 +9,14 @@ TPL = ME
 re.on_frame(function()
     if TPL ~= ME or ME.result then return end
     local pp = coop8_enemies.puppets[id]
-    if pp and pp.xl then
+    -- (the runner's layers at the moment our copy plays: its lines are played back 0.15 s behind, 2026-12-01)
+    local xl = pp and pp.xl
+    local rt = coop8_ghost_render_time and coop8_ghost_render_time(os.clock())
+    if pp and rt and pp.lines and #pp.lines > 0 then local _, cur = coop8_enemies_line_at(pp.lines, rt) if cur then xl = cur.xl end end
+    if pp then ME.followed = true end
+    if pp and xl then
         local mo = pp.e.go:call("getComponent(System.Type)", sdk.typeof("via.motion.Motion"))
-        for li, x in pairs(pp.xl) do
+        for li, x in pairs(xl) do
             local l = mo:call("getLayer", li)
             ME.frames = ME.frames + 1
             if safe(l.call, l, "get_MotionBankID") == x[1] and safe(l.call, l, "get_MotionID") == x[2] then ME.match = ME.match + 1 end
@@ -20,6 +25,8 @@ re.on_frame(function()
     end
     if os.clock() - ME.t0 > (PL_SECS or 20) then
         local r = ME.frames > 0 and ME.match / ME.frames or 0
+        -- (an id that isn't a copy here at all - a leftover PL_ID from another place - says so)
+        if not ME.followed then ME.result = "SKIP " .. id .. " wasn't followed here (no copy of it): set PL_ID to an enemy the friend runs" return end
         ME.result = ((ME.frames >= 60 and r >= 0.85) and "PASS" or "FAIL") ..
             string.format(" extra-layer frames %d, same as the runner %.0f%% (want 60+ frames, >= 85%%)", ME.frames, r * 100)
     end

@@ -20,7 +20,7 @@ TESTS = [
     ("t_fp_guard", None, 0, None), ("t_crouch", None, 0, None), ("t_edone_event", None, 0, None),
     ("t_pending_done", None, 0, None), ("t_jack_match", None, 0, None), ("t_scene_hide", None, 0, None),
     ("t_scene_rule", None, 0, None), ("t_chapter_wait", None, 0, None), ("t_chapter_back", None, 0, None),
-    ("t_enemy_handover", None, 0, None), ("t_ghost_parts_fmt", None, 0, None), ("t_join_allows", None, 0, None),
+    ("t_enemy_handover", None, 0, None), ("t_enemy_aggro", None, 0, None), ("t_ghost_parts_fmt", None, 0, None), ("t_join_allows", None, 0, None),
     ("t_puppet_anim", "TPA", 10, None), ("t_puppet_layers", "TPL", 10, None), ("t_gun_cache", "TGC", 12, None),
     ("t_fp_live", None, 0, SPAWN), ("t_crouch_live", None, 0, None), ("t_ghost_parts", None, 0, None),
     ("t_long_action", "TLA2", 14, None), ("t_blink", "TBL", 14, None),
@@ -63,6 +63,16 @@ TESTS = [
     # a friend's "down" with no "up" after it doesn't hold them down for good; a downed game that loads says "up"
     # (2026-12-01 suite: bot A loaded while down, bot B kept it down 10 min)
     ("t_revive_lost_up", "TRLU", 4, None),
+    # lycan grabs on the other screen (owner 2026-11-30: "the lychan grab animations are not syncs between games"): a
+    # copy stuck off its line (a roof) is warped there; a held enemy's pose ("ep" lines) is put on our copy; streamed
+    # poses (the friend's body, a held enemy) are blended, not stepped ("the animations for the other person being
+    # grabbed appear jittery"). t_puppet_pose needs an enemy the friend's game runs and SKIPs without one; the barn
+    # fight's live checks are t_barn_unstick.py, t_grab_view.py and t_barn_follow.py (two bots, the latest save).
+    ("t_enemy_unstick", None, 0, None), ("t_enemy_pose_fmt", None, 0, None), ("t_pose_interp", None, 0, None), ("t_enemy_lines", None, 0, None), ("t_puppet_root_restore", None, 0, None), ("t_puppet_offplay", "TPO", 3, None), ("t_enemy_jaw_retry", "TJR", 3, None),
+    ("t_ghost_pose_smooth", "TGS", 6, None), ("t_puppet_pose", "TPP", 6, None),
+    # an extra layer the runner stops (a lycan's roar, layer 3) is let go on our copy, its blend the runner's ("the
+    # lycan would slide some times tposing in the ground": layer 3 held on a roar's crouched last frame)
+    ("t_puppet_layers_release", "TLR", 5, None),
     # discarded items go to the friend (2026-11-30): on their ground when their area can drop it, else in their bag
     ("t_drop_rules", None, 0, None), ("t_drop_recv", "TDR", 32, None), ("t_drop_send", "TDS", 6, None),
     ("t_drop_back", "TDB", 10, None), ("t_drop_cancel", "TDC", 10, None),

@@ -417,7 +417,10 @@ if not coop8_weapons_shot_hooked then
     if sm then sdk.hook(sm, function(args) local h = coop8_weapons_on_shoot if h then pcall(h, args) end end, function(r) return r end) end
 end
 coop8_weapons_on_shoot = function(args)
-    if coop8_weapons_gen ~= GEN or not my.name then return end
+    if coop8_weapons_gen ~= GEN then return end
+    -- (an attack of our player's: a lycan it hurts now turns on us - coop8_enemies' aggro)
+    if coop8_enemies_our_attack then pcall(coop8_enemies_our_attack, os.clock()) end
+    if not my.name then return end
     local now = os.clock()
     if now - shot_t < 0.08 then return end           -- one shot calls shoot() several times
     shot_t = now
