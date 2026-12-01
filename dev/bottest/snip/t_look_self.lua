@@ -34,6 +34,34 @@ local function self_parts()
     end
     return n, joints, drawn
 end
+-- the BaseColor of every Hair material on our part named name ({} when none, nil before it has loaded)
+local function hair_colours(name)
+    for _, tr in ipairs(scene:call("findComponents(System.Type)", sdk.typeof("via.Transform")):get_elements()) do
+        local go = safe(tr.call, tr, "get_GameObject")
+        if go and safe(go.call, go, "get_Name") == name then
+            local m = safe(go.call, go, "getComponent(System.Type)", sdk.typeof("via.render.Mesh"))
+            if not (m and safe(m.call, m, "get_MaterialReady")) then return nil end
+            local out = {}
+            for i = 0, (safe(m.call, m, "get_MaterialNum") or 0) - 1 do
+                if (safe(m.call, m, "getMaterialName", i) or ""):find("Hair") then
+                    for k = 0, (safe(m.call, m, "getMaterialVariableNum", i) or 0) - 1 do
+                        if safe(m.call, m, "getMaterialVariableName", i, k) == "BaseColor" then out[#out + 1] = safe(m.call, m, "getMaterialFloat4", i, k) end
+                    end
+                end
+            end
+            return out
+        end
+    end
+end
+-- Rose's hair coloured on our own body too (dirty blonde: her hair material has no colour of its own, owner 2026-11-30)
+local function rose_hair_ok()
+    local cols = hair_colours("coop8_self_ch01_6040_hair")
+    if not cols or #cols == 0 then return false end
+    for _, v in ipairs(cols) do
+        if not (v and math.abs(v.x - 0.70) < 0.01 and math.abs(v.y - 0.53) < 0.01 and math.abs(v.z - 0.36) < 0.01) then return false end
+    end
+    return true
+end
 local ME = { t = os.clock(), phase = 1, before = coop8_my_look or "ethan", notes = {}, ok = true }
 TLSF = ME
 coop8_set_look("rose")
@@ -47,10 +75,11 @@ re.on_frame(function()
     local done, note
     if ME.phase == 1 then
         local want = #coop8_look_by_key("rose").parts
-        if st.key == "rose" and n == want and joints == want and drawn == want and off > 0 then
-            done, note = true, string.format("rose: %d parts, %d with joints, %d drawn, %d Ethan meshes off", n, joints, drawn, off)
+        local hair = rose_hair_ok()
+        if st.key == "rose" and n == want and joints == want and drawn == want and off > 0 and hair then
+            done, note = true, string.format("rose: %d parts, %d with joints, %d drawn, %d Ethan meshes off, her hair coloured", n, joints, drawn, off)
         elseif now - ME.t > 12 then
-            done, note = false, string.format("rose: not in 12 s (key %s, %d parts, %d with joints, %d drawn, %d off)", tostring(st.key), n, joints, drawn, off)
+            done, note = false, string.format("rose: not in 12 s (key %s, %d parts, %d with joints, %d drawn, %d off, hair coloured %s)", tostring(st.key), n, joints, drawn, off, tostring(hair))
         end
     else
         if st.key == nil and n == 0 and off == 0 then

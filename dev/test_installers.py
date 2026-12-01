@@ -44,6 +44,8 @@ PEER = "76561198000000002"                       # a made-up SteamID64 for the t
 OTHER_DINPUT = b"another mod's dinput8.dll"
 VERSION_FILE = "reframework/data/village-coop-version.txt"
 CONFIG = "reframework/data/coopnet_config.json"
+NET_SETTINGS = "reframework/plugins/REFramework.NET.settings.json"    # REFramework.NET's own (its console window)
+HIDDEN, SHOWN = b'{"ShowConsole":false}', b'{"ShowConsole":true}'
 
 
 class Report:
@@ -213,6 +215,7 @@ def make_older(game, pkg, version_line):
     put(game, "reframework/autorun/other_mod.lua", b"-- someone else's script\n")
     put(game, CONFIG, json.dumps({"mode": "steam", "peerSteamId": PEER, "sendHz": 30}).encode())
     put(game, "reframework/data/coop8_menu.json", b'{"open_key": 120}')
+    put(game, NET_SETTINGS, SHOWN)                      # the player switched REFramework.NET's console on
 
 
 def group_win(r):
@@ -250,6 +253,8 @@ def group_win(r):
                 (cfg, get(g1, VERSION_FILE)))
         r.check("fresh install: no SteamID question; the .NET step ran (acted out)",
                 "Friend's SteamID64" not in out and ".NET 10 runtime installed." in out, tail(out))
+        r.check("fresh install: REFramework.NET's console window set to stay hidden", get(g1, NET_SETTINGS) == HIDDEN,
+                get(g1, NET_SETTINGS))
 
         code, out = ps(pkg, g1, *zd, *net)
         r.check(f"the same version again: 'Reinstalling village-coop v{VERSION}', REFramework left as it is",
@@ -270,6 +275,8 @@ def group_win(r):
         r.check("update: the friend's SteamID and the menu settings kept",
                 config(g2).get("peerSteamId") == PEER and get(g2, "reframework/data/coop8_menu.json") == b'{"open_key": 120}',
                 config(g2))
+        r.check("update: the player's own REFramework.NET console setting kept", get(g2, NET_SETTINGS) == SHOWN,
+                get(g2, NET_SETTINGS))
         r.check(f"update: the mod's files are the package's, version file {VERSION}",
                 not mod_differs(pkg, g2) and get(g2, VERSION_FILE) == VERSION.encode(), mod_differs(pkg, g2))
 
@@ -468,6 +475,8 @@ def group_lin(r):
         r.check("fresh install: Steam mode, no friend, no SteamID question; the launch option shown",
                 cfg.get("mode") == "steam" and not cfg.get("peerSteamId") and "Friend's SteamID64" not in out
                 and 'WINEDLLOVERRIDES="dinput8=n,b" %command%' in out, tail(out))
+        r.check("fresh install: REFramework.NET's console window set to stay hidden", get(g1, NET_SETTINGS) == HIDDEN,
+                get(g1, NET_SETTINGS))
 
         code, out = sh(pkg, "--game-dir", fwd(g1), *zd)
         r.check(f"the same version again: 'Reinstalling village-coop v{VERSION}', .NET already in the prefix",
@@ -485,6 +494,8 @@ def group_lin(r):
         r.check(f"update: the friend's SteamID and the menu settings kept, the mod's files new, version file {VERSION}",
                 config(g2).get("peerSteamId") == PEER and get(g2, "reframework/data/coop8_menu.json") == b'{"open_key": 120}'
                 and not mod_differs(pkg, g2) and get(g2, VERSION_FILE) == VERSION.encode(), config(g2))
+        r.check("update: the player's own REFramework.NET console setting kept", get(g2, NET_SETTINGS) == SHOWN,
+                get(g2, NET_SETTINGS))
 
         lib3, g3, pfx3 = fake_library(base, "lib3", prefix=False)
         code, out = sh(pkg, "--game-dir", fwd(g3), *zd)

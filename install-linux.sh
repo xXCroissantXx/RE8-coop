@@ -286,6 +286,14 @@ fi
 if [ "$REPLACE" = 1 ]; then helper extract-one "$TMP/REFramework.zip" dinput8.dll "$D"; say "REFramework installed (dinput8.dll)."; fi
 helper extract-all "$TMP/csharp-api.zip" "$GAME_DIR"
 say "REFramework C# add-on installed."
+# The add-on's console window stays hidden unless the player has switched it on (REFramework menu (Insert) >
+# REFramework.NET > Show Console Window saves this file): it isn't needed to play, and closing it closes the game.
+NET_SETTINGS="$GAME_DIR/reframework/plugins/REFramework.NET.settings.json"
+if [ ! -f "$NET_SETTINGS" ]; then
+    mkdir -p "$(dirname "$NET_SETTINGS")"
+    printf '%s' '{"ShowConsole":false}' > "$NET_SETTINGS"
+    say "Its console window is set to stay hidden (Insert > REFramework.NET > Show Console Window shows it)."
+fi
 
 # 3. The mod's files; older versions' leftovers and development tools go
 for f in "${OUR_FILES[@]}"; do

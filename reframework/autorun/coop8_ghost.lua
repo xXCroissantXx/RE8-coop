@@ -102,10 +102,13 @@ local PARTS = {   -- root first; the others follow its joints (SameJointsConstra
 --   flare    { bone, degrees }: a coat on a chain doesn't drape over what is under it as the game's cloth does (Chris's
 --            holster showed through his coat, owner 2026-11-30): each strand's coat_N_<bone> is turned outward from the
 --            hip by that much before drawing (8 degrees covered it on bot B; 14 flared the coat too wide)
---   guns     the character's own weapon models, drawn in place of the friend's own of the same kind (coop8_weapons.lua
---            gun_kind: handgun, shotgun, machinegun, sniper, magnum, grenadelauncher, knife, bomb; owner 2026-11-30:
---            "match the weapon type", so a kind the character has no gun of shows the friend's own); false = not
---            drawn (Heisenberg fights with his hammer and his powers: his guns' shots come from his empty hand)
+--   hair     { part, { r, g, b } }: that part's hair materials get this colour (tint_hair). Rose's and Heisenberg's
+--            hair materials have no colour of their own (BaseColor 1, 1, 1; Ethan's and Chris's carry theirs): the
+--            game colours them where it builds them, and built from the files they drew pale, white-blond strands
+--            (owner 2026-11-30: "roses hair is messed up for her model"). Rose's is blonde, Heisenberg's dark brown
+--   (guns)   none: a character holds its player's real guns, in hand and stowed on the back (coop8_weapons.lua;
+--            owner 2026-11-30: "he is using his weapon kits not the guns I actually have"; v0.4.5 to v0.5.1 drew the
+--            character's own weapons of the same kind instead)
 --   bank     the character's own third-person motion bank (owner 2026-11-30, Ethan's aiming and knife clipped through
 --            Chris's body: "use their own animations"): the same clip ids as Ethan's (stand 10, walk 20-23, jog 25-28,
 --            crouch 12 and 40-43 by name in all three, bots 2026-11-30) and the same weapon bank types (knife 30,
@@ -113,42 +116,37 @@ local PARTS = {   -- root first; the others follow its joints (SameJointsConstra
 --            plays Ethan's bank (use_bank_for). Heisenberg's (Mercenaries) bank is first-person arms: he keeps Ethan's
 --   group / short   the menu page the character is on (Chris's outfits) and its name there
 local GALLERY_COAT = "character/ch/prefab/gallery/ch04_0000/ch04_0001.chain"
-local CHRIS_GUNS = { handgun = "character/it/it02/005/it02_005_handgun_chris", machinegun = "character/it/it02/065/it02_065_machinegun_houndwolf01",
-    sniper = "character/it/it02/075/it02_075_sniperrifle_houndwolf", knife = "character/it/it01/025/it01_025_blade_chrisknife",
-    bomb = "character/it/it01/305/it01_305_bomb_chris01" }
 local CHRIS_BANK = "_ge/character/ch/animation/ch01_1000/motbank/ch01_2100bank.motbank"
 local CHRIS_BANK_TYPES = { [0] = true, [1] = true, [30] = true, [100] = true, [101] = true, [102] = true, [115] = true, [120] = true,
     [150] = true, [200] = true, [220] = true, [230] = true, [260] = true, [300] = true, [400] = true }
-local NO_GUNS = { handgun = false, shotgun = false, machinegun = false, sniper = false, magnum = false, grenadelauncher = false }
 COOP8_LOOKS = {
     { key = "ethan", name = "Ethan" },
     { key = "chris_coat", name = "Chris (coat)", group = "Chris", short = "Coat", dir = "character/ch/ch09/3000/",
       parts = { "3000/ch09_3000_body", "3001/ch09_3001_gpucloth", "3020/ch09_3020_face", "3030/ch09_3030_eyes", "3040/ch09_3040_hair" },
       chain = "character/ch/ch09/3000/3000/ch09_3000.chain", part_chain = { [2] = GALLERY_COAT }, flare = { 1, 8 },
-      facial = { 3, "character/ch/animation/ch09_3000/motbank/ch09_3000_facial.motbank" }, lift = 0.053, guns = CHRIS_GUNS,
+      facial = { 3, "character/ch/animation/ch09_3000/motbank/ch09_3000_facial.motbank" }, lift = 0.053,
       bank = CHRIS_BANK, bank_types = CHRIS_BANK_TYPES },
     { key = "chris_gear", name = "Chris (tactical gear)", group = "Chris", short = "Tactical gear", dir = "character/ch/ch09/3200/",
       parts = { "3200/ch09_3200_body", "3220/ch09_3220_face", "3240/ch09_3240_hair" },
-      facial = { 2, "character/ch/animation/ch09_3000/motbank/ch09_3000_facial.motbank" }, lift = 0.053, guns = CHRIS_GUNS,
+      facial = { 2, "character/ch/animation/ch09_3000/motbank/ch09_3000_facial.motbank" }, lift = 0.053,
       bank = CHRIS_BANK, bank_types = CHRIS_BANK_TYPES },
     { key = "chris_nv", name = "Chris (night vision)", group = "Chris", short = "Night vision", dir = "_ge/character/ch/ch01/2100/",
       parts = { "2101/ch01_2101_upperbody", "2102/ch01_2102_lowerbody", "2120/ch01_2120_head", "2140/ch01_2140_hair",
           "2150/ch01_2150_rhand", "2160/ch01_2160_lhand", "2180/ch01_2180_nightvision" },
       chain = "_ge/character/ch/ch01/2100/2100/ch01_2100.chain", jcns = { "character/ch/ch01/0000/ch01_0000.jcns" },
-      facial = { 3, "_ge/character/ch/animation/ch01_2100/motbank/ch01_2000_facial.motbank" }, lift = 0, guns = CHRIS_GUNS,
+      facial = { 3, "_ge/character/ch/animation/ch01_2100/motbank/ch01_2000_facial.motbank" }, lift = 0,
       bank = CHRIS_BANK, bank_types = CHRIS_BANK_TYPES },
     { key = "rose", name = "Rose", dir = "_ge/character/ch/ch01/6000/",
       parts = { "6000/ch01_6000_body", "6001/ch01_6001_jacket", "6004/ch01_6004_slingbelt", "6020/ch01_6020_rose_face",
           "6030/ch01_6030_rose_eyes", "6040/ch01_6040_hair", "6050/ch01_6050_hand_r", "6060/ch01_6060_hand_l" },
       chain = "_ge/character/ch/ch01/6000/6000/ch01_6000_player.chain", jcns = { "_ge/character/ch/ch01/6000/6000/ch01_6000.jcns" },
-      facial = { 4, "_ge/character/ch/animation/ch01_6000/motbank/ch01_6000_facial.motbank" }, lift = -0.028,
-      guns = { handgun = "_ge/character/it/it02/004/it02_004_handgun_01", shotgun = "_ge/character/it/it02/023/it02_023_shotgun_04" },
+      facial = { 4, "_ge/character/ch/animation/ch01_6000/motbank/ch01_6000_facial.motbank" }, lift = -0.028, hair = { 6, { 0.70, 0.53, 0.36 } },
       bank = "_ge/character/ch/animation/ch01_6000/motbank/ch01_6000bank.motbank", bank_types = { [0] = true, [100] = true, [115] = true, [200] = true } },
     { key = "heisenberg", name = "Heisenberg", dir = "character/ch/ch03/5000/",
       parts = { "5000/ch03_5000_body", "5001/ch03_5001_gpucloth", "5020/ch03_5020_face", "5030/ch03_5030_eyes",
           "5040/ch03_5040_hair", "5050/ch03_5050_glasses" },
       chain = "character/ch/ch03/5000/5040/ch03_5040.chain", part_chain = { [2] = GALLERY_COAT }, lift = 0.067,
-      guns = setmetatable({ knife = "character/it/it01/021/it01_021_blunt_heisenberghammer" }, { __index = NO_GUNS }) },
+      hair = { 5, { 0.30, 0.22, 0.16 } } },
 }
 -- the character with this key; Ethan for nil or a key this version doesn't know (a newer version's character)
 function coop8_look_by_key(key)
@@ -213,7 +211,7 @@ local LOOK = { key = "ethan", res = {} }
 local function destroy_ghost()
     for _, go in ipairs(G.objs) do pcall(go.call, go, "destroy", go) end
     G.objs, G.root, G.rtr, G.motion, G.layer, G.cur_clip = {}, nil, nil, nil, nil, nil
-    G.state, G.shown, G.look_key, G.lift, G.face, G.flare = "none", false, nil, 0, nil, nil
+    G.state, G.shown, G.look_key, G.lift, G.face, G.flare, G.hair = "none", false, nil, 0, nil, nil, nil
     G.banks, G.bank_types, G.bank_kind = nil, nil, nil
 end
 coop8_ghost_destroy = destroy_ghost
@@ -419,11 +417,17 @@ local function ask_look_files(c)
     if c.bank then ask("via.motion.MotionBankResource", c.bank) end
     LOOK.res_key = c.key
 end
-local go_create = nil
+-- (nil when the engine refuses, said once per error: unprotected, a refusal here threw out of the pick's probe every
+-- frame, and the friend's body never changed again for any pick, bot B 2026-11-30)
+local go_create, new_err = nil, nil
 local function new_object(name, folder)
     go_create = go_create or sdk.find_type_definition("via.GameObject"):get_method("create(System.String, via.Folder)")
-    local go = go_create:call(nil, name, folder)
-    return go and go:add_ref()
+    local ok, go = pcall(go_create.call, go_create, nil, name, folder)
+    if not ok then
+        if new_err ~= tostring(go) then new_err = tostring(go) log("couldn't make " .. name .. ": " .. new_err) end
+        return nil
+    end
+    return go and safe(go.add_ref, go)
 end
 -- a mesh's file is loaded: a fresh, undrawn object given it has joints
 local function mesh_loaded(path, folder)
@@ -462,6 +466,32 @@ local function add_face(go, bank_path)
     safe(fmo.call, fmo, "set_MotionBankAsset", fb)
     safe(fmo.call, fmo, "setupMotionBank")
     return { layer = ftl }
+end
+-- A character's hair colour (COOP8_LOOKS hair): its hair part's "...Hair..." materials (not Rose's cap) get it once
+-- the part's material has loaded (tint_hair, looked at twice a second, 10 s at most).
+local function hair_of(objs, c)
+    local go = c and c.hair and objs[c.hair[1]]
+    return go and { go = go, rgb = c.hair[2] } or nil
+end
+local function tint_hair(h, now)
+    if not h or h.done or now < (h.next_t or 0) then return end
+    h.next_t, h.tries = now + 0.5, (h.tries or 0) + 1
+    local m = safe(h.go.call, h.go, "getComponent(System.Type)", sdk.typeof("via.render.Mesh"))
+    local n = 0
+    if m and safe(m.call, m, "get_MaterialReady") == true then
+        local col = Vector4f.new(h.rgb[1], h.rgb[2], h.rgb[3], 1.0)
+        for i = 0, (safe(m.call, m, "get_MaterialNum") or 0) - 1 do
+            if (safe(m.call, m, "getMaterialName", i) or ""):find("Hair") then
+                for k = 0, (safe(m.call, m, "getMaterialVariableNum", i) or 0) - 1 do
+                    if safe(m.call, m, "getMaterialVariableName", i, k) == "BaseColor" and pcall(m.call, m, "setMaterialFloat4", i, k, col) then
+                        n = n + 1
+                    end
+                end
+            end
+        end
+    end
+    if n > 0 then h.done = true
+    elseif h.tries > 20 then h.done = true log("hair: the character's hair material never loaded: it keeps its own colour") end
 end
 
 -- The friend's body: Ethan's third-person meshes, or the friend's character's (its first mesh the animated root).
@@ -550,6 +580,7 @@ local function build_ghost(player)
     -- A character's face plays its own facial idle clip (start_face, once its bank is in): blinks and small moves.
     -- (Ethan's face keeps the drawn blink, apply_blink.)
     if c and c.facial then G.face = add_face(G.objs[c.facial[1]], c.facial[2]) end
+    G.hair = hair_of(G.objs, c)
     G.look_key, G.lift, G.flare = c and c.key or "ethan", c and c.lift or 0, c and c.flare or nil
     if not c then sync_parts(player) end
     for _, m in ipairs(sdk.find_type_definition("via.motion.TreeLayer"):get_methods()) do
@@ -637,7 +668,7 @@ local function self_show_ethan()
 end
 local function self_off()
     for _, go in ipairs(SELF.objs) do pcall(go.call, go, "destroy", go) end
-    SELF.objs, SELF.key, SELF.player, SELF.face, SELF.rtr, SELF.show_t, SELF.in_scene = {}, nil, nil, nil, nil, nil, nil
+    SELF.objs, SELF.key, SELF.player, SELF.face, SELF.rtr, SELF.show_t, SELF.in_scene, SELF.hair = {}, nil, nil, nil, nil, nil, nil, nil
     self_show_ethan()
 end
 coop8_ghost_self_off = self_off
@@ -705,6 +736,7 @@ local function self_build(c, player, folder)
         end
     end
     SELF.face = c.facial and add_face(SELF.objs[c.facial[1]], c.facial[2]) or nil
+    SELF.hair = hair_of(SELF.objs, c)
     return true
 end
 local function update_self(player, now)
@@ -716,7 +748,7 @@ local function update_self(player, now)
     if SELF.player and SELF.player ~= addr then
         -- a new player object (a load): our parts went with the old one, and so did the meshes we had switched off;
         -- forgotten without calling them (each call on a gone object is an engine exception line, t_load_quiet.py)
-        SELF.objs, SELF.off, SELF.key, SELF.player, SELF.face, SELF.rtr, SELF.show_t, SELF.in_scene = {}, {}, nil, nil, nil, nil, nil, nil
+        SELF.objs, SELF.off, SELF.key, SELF.player, SELF.face, SELF.rtr, SELF.show_t, SELF.in_scene, SELF.hair = {}, {}, nil, nil, nil, nil, nil, nil, nil
         SELF.wait_t0, SELF.failed = now, nil          -- (its own wait, as the friend's body gets: review 2026-11-30)
     end
     local c = coop8_my_look and coop8_look_by_key(coop8_my_look) or nil
@@ -741,6 +773,7 @@ local function update_self(player, now)
         end
         if not SELF.show_t then self_hide_ethan(player) end
         start_face_of(SELF.face, now)
+        tint_hair(SELF.hair, now)
         return
     end
     if SELF.key or #SELF.objs > 0 then self_off() end     -- another pick, or a new player object (a load)
@@ -1320,11 +1353,18 @@ re.on_frame(function()
         end
 
         -- the friend's character: their files asked for, and the body built again as them once loaded
-        local okl, errl = pcall(update_look, now)
-        if not okl and not LOOK.err then LOOK.err = true log("look error: " .. tostring(errl)) end
+        -- (a failure is logged with where it happened, and again when it changes or every 30 s: logged once, then
+        -- failing quietly every frame, it left every later pick unbuilt, 2026-11-30)
+        local okl, errl = xpcall(update_look, debug and debug.traceback or tostring, now)
+        if not okl and (errl ~= LOOK.err or now - (LOOK.err_t or -100) > 30) then
+            LOOK.err, LOOK.err_t = errl, now
+            log("look error: " .. tostring(errl))
+        end
         if G.state ~= "ready" then return end           -- (being built again)
         local okf, errf = pcall(start_face, now)
         if not okf and not G.face_err then G.face_err = true log("face error: " .. tostring(errf)) end
+        local okh, errh = pcall(tint_hair, G.hair, now)
+        if not okh and not G.hair_err then G.hair_err = true log("hair error: " .. tostring(errh)) end
 
         -- ready: place and animate
         if offset == nil or now - last_arrival > HIDE_AFTER then

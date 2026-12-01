@@ -45,8 +45,12 @@ TESTS = [
     ("t_cage_resync", None, 0, None),
     # characters (2026-11-30): each player picks who the other sees them as; the friend's pick dresses their body here
     ("t_look_list", None, 0, None), ("t_look_menu", None, 0, None), ("t_look_send", "TLS", 6, None),
-    ("t_look_recv", "TLR", 34, None), ("t_look_rebuild", "TLB", 32, None), ("t_look_guns", "TLG", 39, None),
+    ("t_look_recv", "TLR", 34, None), ("t_look_rebuild", "TLB", 32, None), ("t_look_guns", "TLG", 160, None),
     ("t_look_self", "TLSF", 18, None),
+    # each player's real guns on their character (2026-11-30, owner: "not the guns I actually have"; third person)
+    ("t_self_guns", "TSG", 38, None),
+    # Rose's and Heisenberg's hair coloured (their hair materials have none of their own; owner 2026-11-30)
+    ("t_look_hair", "TLH", 66, None),
     # discarded items go to the friend (2026-11-30): on their ground when their area can drop it, else in their bag
     ("t_drop_rules", None, 0, None), ("t_drop_recv", "TDR", 32, None), ("t_drop_send", "TDS", 6, None),
     ("t_drop_back", "TDB", 10, None), ("t_drop_cancel", "TDC", 10, None),

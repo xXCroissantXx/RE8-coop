@@ -15,16 +15,21 @@ import v8bots
 
 SETUP = r"""
 PROF = PROF or {}
-PROF.t, PROF.n = {}, {}
-if not PROF.orig then
+PROF.t, PROF.n, PROF.mx, PROF.sp = {}, {}, {}, {}
+-- (a second run in the same game wraps REFramework's own functions again, not the first run's wrappers)
+if PROF.orig then re.on_frame, re.on_pre_application_entry, re.on_application_entry, sdk.hook = PROF.orig.frame, PROF.orig.pre, PROF.orig.post, PROF.orig.hook end
+do
     PROF.orig = { frame = re.on_frame, pre = re.on_pre_application_entry, post = re.on_application_entry, hook = sdk.hook }
     local function timed(key, f)
         if type(f) ~= "function" then return f end
         return function(...)
             local t0 = os.clock()
             local a, b, c = f(...)
-            PROF.t[key] = (PROF.t[key] or 0) + (os.clock() - t0)
+            local dt = os.clock() - t0
+            PROF.t[key] = (PROF.t[key] or 0) + dt
             PROF.n[key] = (PROF.n[key] or 0) + 1
+            if dt > (PROF.mx[key] or 0) then PROF.mx[key] = dt end
+            if dt > 0.004 then PROF.sp[key] = (PROF.sp[key] or 0) + 1 end     -- (a call over 4 ms: a hitch)
             return a, b, c
         end
     end
@@ -48,7 +53,7 @@ end
 PROF.cur = "?"
 return table.concat(out, ", ")
 """
-START = "PROF.t, PROF.n, PROF.frames = {}, {}, 0 PROF.t0 = os.clock() return 'counting'"
+START = "PROF.t, PROF.n, PROF.mx, PROF.sp, PROF.frames = {}, {}, {}, {}, 0 PROF.t0 = os.clock() return 'counting'"
 READ = r"""
 local rows = {}
 for k, v in pairs(PROF.t) do rows[#rows + 1] = { k, v } end
@@ -59,7 +64,8 @@ local per = {}
 for _, r in ipairs(rows) do
     local script = r[1]:match("^(%S+)")
     per[script] = (per[script] or 0) + r[2]
-    out[#out + 1] = string.format("  %-60s %7.3f ms per frame  (%d calls)", r[1], r[2] * 1000 / f, PROF.n[r[1]])
+    out[#out + 1] = string.format("  %-52s %7.3f ms per frame  (%d calls, worst %.1f ms, %d over 4 ms)", r[1], r[2] * 1000 / f,
+        PROF.n[r[1]], (PROF.mx[r[1]] or 0) * 1000, PROF.sp[r[1]] or 0)
 end
 local tot = 0
 local ps = {}

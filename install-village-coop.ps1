@@ -256,6 +256,13 @@ try {
     }
     Expand-Archive -LiteralPath $csZip -DestinationPath $GameDir -Force
     Say "REFramework C# add-on installed."
+    # The add-on's console window stays hidden unless the player has switched it on (REFramework menu (Insert) >
+    # REFramework.NET > Show Console Window saves this file): it isn't needed to play, and closing it closes the game.
+    $netSettings = Join-Path $Rf "plugins\REFramework.NET.settings.json"
+    if (-not (Test-Path -LiteralPath $netSettings)) {
+        [IO.File]::WriteAllText($netSettings, '{"ShowConsole":false}')
+        Say "Its console window is set to stay hidden (Insert > REFramework.NET > Show Console Window shows it)."
+    }
 
     # The mod's files; older versions' leftovers and development tools go
     foreach ($f in $OurFiles) {

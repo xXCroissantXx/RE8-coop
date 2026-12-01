@@ -1,4 +1,4 @@
-# village-coop v0.5.1 (test build): play Resident Evil Village together
+# village-coop v0.5.2 (test build): play Resident Evil Village together
 
 An online co-op prototype for **Resident Evil Village on Steam**, over Steam (no port forwarding). You and one
 friend each run your own game; the mod keeps the two games one world.
@@ -13,9 +13,8 @@ What is shared:
   gear or with night vision), Rose (Shadows of Rose) or Heisenberg. Your friend sees you as them, and in third person
   you see yourself as them too. Each keeps their own build; Chris and Rose move with their own animations from the
   game (walking, aiming, Chris's knife), Heisenberg with Ethan's. Their own physics (Chris's and Heisenberg's coats and
-  hair, Rose's jacket, hood and hair swing), their own face (blinking), and their own weapons of the kind you hold
-  (Chris's handgun, rifle, sniper rifle and knife, Rose's handgun and shotgun, Heisenberg's sledgehammer for the knife;
-  his guns don't show: his shots come from his hand). Your stowed long gun is slung on your back, with its upgrades.
+  hair, Rose's jacket, hood and hair swing) and their own face (blinking). Whoever you are, you hold the guns you really
+  have, and your stowed long gun is slung on your back, with its upgrades.
 - **The story**: story steps, cutscenes (shown to both; a skip skips for both), the on-screen goal. A chapter
   change isn't forced on the other game (that loaded the story without the map): whoever is behind is told and plays
   on to it.
@@ -106,9 +105,9 @@ can play together: the connection goes through Steam either way.
 ## Install or update on Windows
 
 1. Close the game.
-2. Download **village-coop-v0.5.1.zip** from the release page, right-click it > **Extract All...** > Extract.
+2. Download **village-coop-v0.5.2.zip** from the release page, right-click it > **Extract All...** > Extract.
    (Install.cmd doesn't work from inside the zip: it says so if you try.)
-3. In the window that opens, open the **village-coop-v0.5.1** folder and double-click **Install.cmd**. It:
+3. In the window that opens, open the **village-coop-v0.5.2** folder and double-click **Install.cmd**. It:
    - finds Resident Evil Village in your Steam libraries;
    - installs **REFramework** (the tested nightly-01433 build, in the zip's `bundled` folder; each file's SHA-256 is
      checked before use);
@@ -124,7 +123,7 @@ can play together: the connection goes through Steam either way.
 4. Start the game from Steam. **The first start takes a few minutes longer** while REFramework sets itself up.
 
 **Updating:** download the new version's zip and do the same (Extract All, then Install.cmd). It shows
-"Updating village-coop v0.5.0 -> v0.5.1", replaces the old files and keeps your settings. You both need the same
+"Updating village-coop v0.5.1 -> v0.5.2", replaces the old files and keeps your settings. You both need the same
 version.
 
 ## Install or update on Linux / SteamOS (Steam Deck)
@@ -132,7 +131,7 @@ version.
 1. Close the game. On a Steam Deck, switch to **Desktop Mode** (Steam button > Power > Switch to Desktop).
 2. Start the game once from Steam and quit at the title screen if you never played it on this machine (this makes
    the game's Proton folder).
-3. Download **village-coop-v0.5.1-linux.tar.gz** from the release page, extract it anywhere (on the Deck:
+3. Download **village-coop-v0.5.2-linux.tar.gz** from the release page, extract it anywhere (on the Deck:
    right-click > Extract > Extract archive here), open a terminal in the extracted folder (Konsole: right-click in
    the folder > Open Terminal Here) and run:
 
@@ -193,6 +192,9 @@ Things to check:
   `-FriendId` / `--friend-id`, check that each of you set the *other's*.
 - **"couldn't load _GE/..."** in the log: the Winters' Expansion files are missing (the Gold Edition or the DLC
   isn't installed), so your friend's character can't be built.
+- **A console window:** REFramework's C# add-on has one; the installer sets it to stay hidden. It isn't needed to
+  play. To see it, press Insert > **REFramework.NET** > **Show Console Window**; don't close it while the game runs
+  (that closes the game too), untick the box instead.
 
 ## Turn it off
 

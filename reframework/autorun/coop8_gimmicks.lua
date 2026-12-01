@@ -46,33 +46,56 @@ G.muted = G.muted or {}
 -- state by the game's own word, so all of them are shared. Cutscene actors (names with c<nn>e<nnn>) are left out:
 -- their trees run only while their scene plays.
 G.saved = G.saved or {}
-local inter_t = -100
+-- Each component is looked at once (2026-11-30, owner: "make the game more optimized"; profile: these walks and
+-- read_props' cost up to 40 ms at a time, a hitch twice a second). A component in the list read now at an address
+-- seen before is the same one; a gone one's address drops out as the lists are read fresh. Every 30 s all are looked
+-- at again, in case the game put a new one where an old one was. Nothing is kept while a load runs (half-built props).
+-- The kinds take turns, one a look (a search of the whole scene costs up to 1 ms each): each is looked at every 4 s.
+local INTER_KINDS = { "app.PropsBreakItemBoxParam", "app.PropsBehaviorTreeSave", "app.InteractNormal", "app.InteractHold" }
+local inter_t, inter_i, inter_seen, inter_seen_t = -100, 0, {}, {}
+G.crates = G.crates or {}
+local function steady_now()
+    return not coop8_in_play or coop8_in_play()
+end
 local function find_interactables(now)
-    if now - inter_t < 3 then return end
+    if now - inter_t < 0.75 then return end
     inter_t = now
-    -- Breakable item boxes (crates, app.PropsBreakItemBoxParam) are left out of the state sharing here: they have
-    -- their own below ("crate"), which breaks them the way the game does.
-    G.crates = G.crates or {}
-    for _, c in ipairs(find_all("app.PropsBreakItemBoxParam") or {}) do
-        pcall(function()
-            local go = c:call("get_GameObject")
-            local p = go:call("get_Transform"):call("get_Position")
-            G.crates[string.format("%s@%.1f,%.1f,%.1f", go:call("get_Name"):gsub("%s", "_"), p.x, p.y, p.z)] = true
-        end)
+    inter_i = inter_i % #INTER_KINDS + 1
+    local kind = INTER_KINDS[inter_i]
+    local keep = steady_now()
+    local fresh = not keep or now - (inter_seen_t[kind] or -100) > 30
+    if fresh then inter_seen_t[kind] = now end
+    local was, seen = inter_seen[kind] or {}, {}
+    local function look(c, f)              -- f once per component; again next time if it failed (half-built)
+        local a = c:get_address()
+        if was[a] and not fresh then seen[a] = true return end
+        if pcall(f) then seen[a] = true end
     end
-    for _, c in ipairs(find_all("app.PropsBehaviorTreeSave") or {}) do
-        pcall(function()
-            local go = c:call("get_GameObject")
-            local name = go:call("get_Name")
-            if not name:match("^sm%d+_") or name:match("c%d+e%d+") then return end
-            if not go:call("getComponent(System.Type)", sdk.typeof("via.behaviortree.BehaviorTree")) then return end
-            local p = go:call("get_Transform"):call("get_Position")
-            G.saved[string.format("%s@%.1f,%.1f,%.1f", name:gsub("%s", "_"), p.x, p.y, p.z)] = true
-        end)
-    end
-    for _, tn in ipairs({ "app.InteractNormal", "app.InteractHold" }) do
-        for _, c in ipairs(find_all(tn) or {}) do
-            pcall(function()
+    local list = find_all(kind) or {}
+    if kind == "app.PropsBreakItemBoxParam" then
+        -- Breakable item boxes (crates) are left out of the state sharing here: they have their own below ("crate"),
+        -- which breaks them the way the game does.
+        for _, c in ipairs(list) do
+            look(c, function()
+                local go = c:call("get_GameObject")
+                local p = go:call("get_Transform"):call("get_Position")
+                G.crates[string.format("%s@%.1f,%.1f,%.1f", go:call("get_Name"):gsub("%s", "_"), p.x, p.y, p.z)] = true
+            end)
+        end
+    elseif kind == "app.PropsBehaviorTreeSave" then
+        for _, c in ipairs(list) do
+            look(c, function()
+                local go = c:call("get_GameObject")
+                local name = go:call("get_Name")
+                if not name:match("^sm%d+_") or name:match("c%d+e%d+") then return end
+                if not go:call("getComponent(System.Type)", sdk.typeof("via.behaviortree.BehaviorTree")) then return end
+                local p = go:call("get_Transform"):call("get_Position")
+                G.saved[string.format("%s@%.1f,%.1f,%.1f", name:gsub("%s", "_"), p.x, p.y, p.z)] = true
+            end)
+        end
+    else
+        for _, c in ipairs(list) do
+            look(c, function()
                 local tr = c:call("get_GameObject"):call("get_Transform")
                 for _ = 1, 4 do
                     tr = tr and tr:call("get_Parent")
@@ -90,59 +113,110 @@ local function find_interactables(now)
             end)
         end
     end
+    inter_seen[kind] = keep and seen or {}
 end
 
--- Every prop the story sets or checks right now: id -> { bt, state }. nil when the scene can't be read.
-local function read_props()
+-- Every prop the story sets or checks right now: id -> { bt, state }. nil when the scene can't be read. Read in two
+-- parts (the trees, then the registers: read_trees / read_regs), which poll takes on two frames.
+-- The trees' ids by address (2026-11-30, profile: naming every tree each look cost 7-9 ms, 1,173 trees in the village,
+-- 204 of them set models): a tree is named once (id, or false for one that isn't a set model), the same address in
+-- the list read later is the same tree, and only the props asked about are read. As find_interactables: gone
+-- addresses drop out, all are named again every 30 s, and nothing is kept while a load runs.
+local bt_ids, bt_ids_t = {}, -100
+local reg_ids, reg_params, reg_t = {}, {}, -100
+local function read_trees()
     local out, n = {}, 0
     -- the interactable and saved ones first (any set model with a tree whose id is in G.inter or G.saved)
     if next(G.inter) or next(G.saved) then
+        local now, keep = os.clock(), steady_now()
+        if not keep or now - bt_ids_t > 30 then bt_ids, bt_ids_t = {}, now end
+        local seen = {}
         for _, bt in ipairs(find_all("via.behaviortree.BehaviorTree") or {}) do
-            pcall(function()
-                local go = bt:call("get_GameObject")
-                local name = go:call("get_Name")
-                if not name:match("^sm%d+_") then return end
-                local p = go:call("get_Transform"):call("get_Position")
-                local id = string.format("%s@%.1f,%.1f,%.1f", name:gsub("%s", "_"), p.x, p.y, p.z)
-                if (G.inter[id] or G.saved[id]) and not G.crates[id] and not out[id] and (bt:call("getTreeCount") or 0) > 0 then
-                    local st = bt:call("getCurrentNodeName", 0)
-                    if st and st ~= "" then out[id] = { bt = bt, state = tostring(st), go = go } n = n + 1 end
-                end
-            end)
+            local a = bt:get_address()
+            local id = bt_ids[a]
+            if id == nil then
+                local ok, v = pcall(function()
+                    local name = bt:call("get_GameObject"):call("get_Name")
+                    if not name:match("^sm%d+_") then return false end
+                    local p = bt:call("get_GameObject"):call("get_Transform"):call("get_Position")
+                    return string.format("%s@%.1f,%.1f,%.1f", name:gsub("%s", "_"), p.x, p.y, p.z)
+                end)
+                if ok then id = v end                      -- (false: not a set model; a failed look is tried again)
+            end
+            if id ~= nil then seen[a] = id end
+            if id and (G.inter[id] or G.saved[id]) and not G.crates[id] and not out[id] then
+                pcall(function()
+                    if (bt:call("getTreeCount") or 0) > 0 then
+                        local st = bt:call("getCurrentNodeName", 0)
+                        if st and st ~= "" then out[id] = { bt = bt, state = tostring(st), go = bt:call("get_GameObject") } n = n + 1 end
+                    end
+                end)
+            end
         end
+        bt_ids = keep and seen or {}
     end
+    return out, n
+end
+local function read_regs(out, n)
+    -- The story's set / check registers (2026-11-30, profile: 260 of them with 311 entries in the village; naming every
+    -- target each look cost 8-12 ms). Per entry (its register's address and its index) the target's id is kept once
+    -- known, false for a target that is no prop of ours (not a set model with a tree: not looked at again), nothing
+    -- for an entry without a live target (looked at again each time). A kept prop's target is still read each look:
+    -- TargetObj is a GameObjectRef, read here it gives the live object, or nil once the prop is gone. (The data's cached
+    -- "Target" field can still point at a destroyed object: get_Name on it threw 15,000 game exceptions in ten
+    -- minutes, 2026-11-27.) The same refresh rules as the trees above.
+    local now, keep = os.clock(), steady_now()
+    if not keep or now - reg_t > 30 then reg_ids, reg_params, reg_t = {}, {}, now end
+    local ids_seen, params_seen = {}, {}
     for _, tn in ipairs({ "app.RegisterFsmStateSet", "app.RegisterFsmStateCheck" }) do
         local list = find_all(tn)
         if not list then return nil end
         for _, c in ipairs(list) do
-            local params = safe(c.get_field, c, "parameter")
-            local cnt = params and safe(params.call, params, "get_Count") or 0
-            for i = 0, cnt - 1 do
-                local d = safe(params.call, params, "get_Item", i)
-                -- TargetObj is a GameObjectRef: read here it gives the live object, or nil once the prop is gone.
-                -- (The data's cached "Target" field can still point at a destroyed object: get_Name on it threw
-                -- 15,000 game exceptions in ten minutes, 2026-11-27.)
-                local tgt = d and safe(d.get_field, d, "TargetObj")
-                local name = tgt and safe(tgt.call, tgt, "get_Name")
-                if name and name:match("^sm%d+_") then
-                    local p = safe(function() return tgt:call("get_Transform"):call("get_Position") end)
-                    local bt = safe(tgt.call, tgt, "getComponent(System.Type)", sdk.typeof("via.behaviortree.BehaviorTree"))
-                    if p and bt then
-                        local id = string.format("%s@%.1f,%.1f,%.1f", name:gsub("%s", "_"), p.x, p.y, p.z)
-                        if not out[id] then
-                            -- a prop whose tree isn't loaded yet throws on getCurrentNodeName (450 game exceptions
-                            -- in one house walk): ask how many trees it has first
-                            local nt = safe(bt.call, bt, "getTreeCount") or 0
-                            local st = nt > 0 and safe(bt.call, bt, "getCurrentNodeName", 0) or nil
-                            if st and st ~= "" then out[id] = { bt = bt, state = tostring(st) } n = n + 1 end
+            local ca = c:get_address()
+            local pc = reg_params[ca]
+            if not pc then
+                local params = safe(c.get_field, c, "parameter")
+                pc = { params = params, cnt = params and safe(params.call, params, "get_Count") or 0 }
+            end
+            params_seen[ca] = pc
+            for i = 0, pc.cnt - 1 do
+                local key = ca .. "." .. i
+                local id = reg_ids[key]
+                if id == false then ids_seen[key] = false
+                else
+                    local d = safe(pc.params.call, pc.params, "get_Item", i)
+                    local tgt = d and safe(d.get_field, d, "TargetObj")
+                    local bt = nil
+                    if tgt and id == nil then
+                        local name = safe(tgt.call, tgt, "get_Name")
+                        if name and not name:match("^sm%d+_") then id = false
+                        elseif name then
+                            local p = safe(function() return tgt:call("get_Transform"):call("get_Position") end)
+                            bt = safe(tgt.call, tgt, "getComponent(System.Type)", sdk.typeof("via.behaviortree.BehaviorTree"))
+                            if not bt then id = false
+                            elseif p then id = string.format("%s@%.1f,%.1f,%.1f", name:gsub("%s", "_"), p.x, p.y, p.z) end
                         end
+                    end
+                    if id ~= nil then ids_seen[key] = id end
+                    if tgt and id and not out[id] then
+                        bt = bt or safe(tgt.call, tgt, "getComponent(System.Type)", sdk.typeof("via.behaviortree.BehaviorTree"))
+                        -- a prop whose tree isn't loaded yet throws on getCurrentNodeName (450 game exceptions in one
+                        -- house walk): ask how many trees it has first
+                        local nt = bt and safe(bt.call, bt, "getTreeCount") or 0
+                        local st = nt > 0 and safe(bt.call, bt, "getCurrentNodeName", 0) or nil
+                        if st and st ~= "" then out[id] = { bt = bt, state = tostring(st) } n = n + 1 end
                     end
                 end
             end
         end
     end
+    if keep then reg_ids, reg_params = ids_seen, params_seen else reg_ids, reg_params = {}, {} end
     G.props = n
     return out
+end
+local function read_props()
+    local out, n = read_trees()
+    return read_regs(out, n)
 end
 coop8_gimmick_states = function()
     local t, out = read_props() or {}, {}
@@ -202,7 +276,7 @@ end
 G.pick_counts = G.pick_counts or {}
 local pick_t = 0
 function poll_pickups(now)
-    if now - pick_t < 0.25 then return end
+    if now - pick_t < 0.5 then return end     -- (as often as when it ran inside poll, before it got its own turn)
     pick_t = now
     local seen = {}
     for _, c in ipairs(find_all("app.InteractItemGet") or {}) do
@@ -225,12 +299,17 @@ local function friend_near(x, y, z, r)
 end
 
 local poll_t = 0
-local function poll(now)
+local tree_cur, tree_n = nil, 0
+local function poll(now)                  -- one turn: the interactables (one kind) and the trees
     if now - poll_t < POLL_EVERY then return end
     poll_t = now
     pcall(find_interactables, now)
-    pcall(poll_pickups, now)
-    local cur = read_props()
+    tree_cur, tree_n = read_trees()
+end
+local function poll_regs(now)             -- the next turn: the registers, then what changed
+    if not tree_cur then return end
+    local cur = read_regs(tree_cur, tree_n)
+    tree_cur = nil
     if not cur then return end
     for id, p in pairs(cur) do
         local was = G.known[id]
@@ -696,16 +775,32 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
     end
 end
 
+-- The looks take turns, one turn a frame (2026-11-30, profile: all came due on the same frame twice a second, one
+-- hitch of up to 40 ms): the slots with the props' trees, the props' registers and what changed (the frame after:
+-- the slots still come first, a gate's own opening follows them, so "useslot" goes out before its motion state's
+-- "fsm"), then the crates, the cages, the pickups.
+local turn = 0
 re.on_frame(function()
     if coop8_gimmicks_gen ~= GEN then return end
-    -- the slots first: a gate's own opening follows them, so "useslot" goes out before its motion state's "fsm"
-    local ok, err = pcall(poll_slots, os.clock())
-    if not ok then log("slot poll error: " .. tostring(err)) end
-    ok, err = pcall(poll, os.clock())
-    if not ok then log("poll error: " .. tostring(err)) end
-    ok, err = pcall(poll_crates, os.clock())
-    if not ok then log("crate poll error: " .. tostring(err)) end
-    ok, err = pcall(poll_cages, os.clock())
-    if not ok then log("cage poll error: " .. tostring(err)) end
+    turn = turn % 5 + 1
+    local ok, err = true, nil
+    if turn == 1 then
+        ok, err = pcall(poll_slots, os.clock())
+        if not ok then log("slot poll error: " .. tostring(err)) end
+        ok, err = pcall(poll, os.clock())
+        if not ok then log("poll error: " .. tostring(err)) end
+    elseif turn == 2 then
+        ok, err = pcall(poll_regs, os.clock())
+        if not ok then log("poll error: " .. tostring(err)) end
+    elseif turn == 3 then
+        ok, err = pcall(poll_crates, os.clock())
+        if not ok then log("crate poll error: " .. tostring(err)) end
+    elseif turn == 4 then
+        ok, err = pcall(poll_cages, os.clock())
+        if not ok then log("cage poll error: " .. tostring(err)) end
+    else
+        ok, err = pcall(poll_pickups, os.clock())
+        if not ok then log("pickup poll error: " .. tostring(err)) end
+    end
 end)
 log("loaded (generation " .. GEN .. ")")

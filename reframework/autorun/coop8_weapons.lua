@@ -482,11 +482,9 @@ if W.F and W.F.go then pcall(W.F.go.call, W.F.go, "destroy", W.F.go) end     -- 
 -- sound container) and built a new one; the friend's game crashed (c0000005, a worker thread in via.dti.finalize)
 -- 14 ms after one of those rebuilds while the owner switched knife <-> handgun every few s. Models are only
 -- destroyed when this script reloads; a load that took them away just empties the cache.
--- The friend's character's own weapons (COOP8_LOOKS guns, coop8_ghost.lua; 2026-11-30, owner: "can we make it so the
--- guns are right and the correct guns also show on the players back when stored"). The friend's real gun is still
--- built (its sounds, muzzle flash and smoke come from it), and drawn as their character's own model of the same kind
--- (Chris's handgun, knife and rifle; Rose's handgun and shotgun); false: not drawn (Heisenberg's guns: his shots come
--- from his empty hand). A character's model has no clips of its own here: it is drawn at rest.
+-- Whoever the friend's character is, it holds the friend's real gun and carries their real stowed long gun (owner
+-- 2026-11-30: "he is using his weapon kits not the guns I actually have"; v0.4.5 to v0.5.1 drew the character's own
+-- weapons of the same kind instead).
 local LONG = { shotgun = true, machinegun = true, sniper = true, grenadelauncher = true, bow = true, long = true }
 local function gun_kind(path)
     local p = path and path:lower() or ""
@@ -501,9 +499,9 @@ local function gun_kind(path)
     return nil
 end
 -- A model's file must be loaded before the model is made: a mesh set before its file has loaded never gets its
--- joints and never draws (bot B 2026-11-30: the stowed shotgun as Rose's, joints nil). So the character's gun files
--- are asked for as soon as the friend's body is that character, and a model is made once its file has loaded (a
--- throwaway object given the mesh has joints; looked at 4 times a second); until then the friend's own gun shows.
+-- joints and never draws (bot B 2026-11-30, a stowed shotgun: joints nil). So a stowed gun's file is asked for first,
+-- and its model made once the file has loaded (a throwaway object given the mesh has joints; looked at 4 times a
+-- second).
 W.files = W.files or {}
 local function want_file(path)
     if W.files[path] then return end
@@ -519,7 +517,7 @@ local function file_ready(path)
     if f.ready then return true end
     if f.failed then return false end
     local now = os.clock()
-    if now - (f.t0 or now) > 15 then f.failed = true log("couldn't load " .. path .. ": the friend's own gun shows") return false end
+    if now - (f.t0 or now) > 15 then f.failed = true log("couldn't load " .. path) return false end
     if now - f.t < 0.25 and now >= f.t then return false end
     f.t = now
     local me = player()
@@ -537,24 +535,6 @@ local function file_ready(path)
     end)
     pcall(go.call, go, "destroy", go)
     return f.ready
-end
-local look_cache = { t = -100, c = nil }
-local function friend_look(now)
-    if now - look_cache.t > 0.5 or now < look_cache.t then
-        look_cache.t = now
-        local s = coop8_ghost_look_state and coop8_ghost_look_state()
-        look_cache.c = s and s.built_as and coop8_look_by_key and coop8_look_by_key(s.built_as) or nil
-        for _, p in pairs(look_cache.c and look_cache.c.guns or {}) do if p then want_file(p) end end
-    end
-    return look_cache.c
-end
--- the model drawn for the friend's gun at path: the character's own (a path), false (none), or path itself
-local function shown_path(path, now)
-    local c = friend_look(now or os.clock())
-    local g = c and c.guns
-    local k = g and gun_kind(path)
-    if k and g[k] ~= nil then return g[k] end
-    return path
 end
 -- a model at rest: mesh, material, a Motion with nothing to play (its joints in their resting place) and skinning
 local function rest_model_(name, path, folder)
@@ -594,7 +574,7 @@ local F = { go = nil, sig = nil, info = nil, cache = {} }
 W.F = F
 local function park_gun()          -- hide the model in hand (it stays in the cache)
     if F.go then pcall(F.go.call, F.go, "set_DrawSelf", false) end
-    F.go, F.fx, F.snd, F.motion, F.posed, F.entry, F.hidden = nil, nil, nil, nil, false, nil, false
+    F.go, F.fx, F.snd, F.motion, F.posed, F.entry = nil, nil, nil, nil, false, nil
 end
 local function destroy_all(f)      -- script reload only
     if not f then return end
@@ -604,14 +584,11 @@ local function destroy_all(f)      -- script reload only
 end
 local function build_gun(info)
     park_gun()
-    local dpath = shown_path(info.path)                -- the friend's character's own model (or false: not drawn)
-    if dpath and dpath ~= info.path and not file_ready(dpath) then dpath = info.path end   -- (until it has loaded)
-    F.dpath = dpath
-    local key = info.name .. " " .. info.path .. " " .. tostring(dpath)
+    local key = info.name .. " " .. info.path
     local e = F.cache[key]
     if e and e.go and safe(e.go.call, e.go, "get_Transform") then
-        F.go, F.fx, F.snd, F.motion, F.posed, F.clip, F.entry, F.hidden = e.go, e.fx, e.snd, e.motion, e.posed, e.clip, e, e.hidden
-        if dpath == info.path then set_parts(F.go, (W.parts or {})[info.name]) end
+        F.go, F.fx, F.snd, F.motion, F.posed, F.clip, F.entry = e.go, e.fx, e.snd, e.motion, e.posed, e.clip, e
+        set_parts(F.go, (W.parts or {})[info.name])
         return
     end
     local me = player()
@@ -625,7 +602,7 @@ local function build_gun(info)
     local m = go:call("createComponent(System.Type)", sdk.typeof("via.render.Mesh"))
     if m then
         m = m:add_ref(); safe(m.call, m, ".ctor()")
-        local mpath = dpath or info.path
+        local mpath = info.path
         local r = sdk.create_resource("via.render.MeshResource", mpath .. ".mesh"); r:add_ref()
         local h = r:create_holder("via.render.MeshResourceHolder"); h:add_ref()
         local mr = sdk.create_resource("via.render.MeshMaterialResource", mpath .. ".mdf2"); mr:add_ref()
@@ -653,13 +630,7 @@ local function build_gun(info)
         jm_path = R.jmap
         src = nil
     end
-    if bank and dpath and dpath ~= info.path then
-        -- the character's own model: at rest (the friend's gun's clips are for the friend's gun)
-        local mo = go:call("createComponent(System.Type)", sdk.typeof("via.motion.Motion"))
-        if mo then mo = mo:add_ref(); safe(mo.call, mo, ".ctor()") end
-        F.motion, F.posed = nil, true
-    end
-    if bank and (dpath == info.path or dpath == false) then
+    if bank then
       do
         local mo = go:call("createComponent(System.Type)", sdk.typeof("via.motion.Motion"))
         if mo then
@@ -744,11 +715,11 @@ local function build_gun(info)
         F.motion, F.posed = nil, true
     end
     safe(go.call, go, "set_UpdateSelf", true)
-    F.go, F.hidden = go, dpath == false
-    if dpath == info.path then set_parts(go, (W.parts or {})[info.name]) end
-    F.entry = { go = go, fx = F.fx, snd = F.snd, motion = F.motion, posed = F.posed, clip = F.clip, hidden = F.hidden }
+    F.go = go
+    set_parts(go, (W.parts or {})[info.name])
+    F.entry = { go = go, fx = F.fx, snd = F.snd, motion = F.motion, posed = F.posed, clip = F.clip }
     F.cache[key] = F.entry
-    log("friend's weapon built: " .. info.path .. (dpath ~= info.path and (" drawn as " .. tostring(dpath)) or "")
+    log("friend's weapon built: " .. info.path
         .. (bank and (src and " (borrowed from our copy)" or " (from the friend's paths)") or " (no skeleton)")
         .. (F.fx and ", effects" or "") .. (F.snd and ", own sound container" or ""))
 end
@@ -833,16 +804,11 @@ local function move_gun()
         log("friend's weapon was taken away by a load: built again once in play")
         return
     end
-    local want = F.info and shown_path(F.info.path)
-    if F.info and want ~= F.dpath and (not want or want == F.info.path or file_ready(want)) then   -- the character changed
-        build_gun(F.info)
-        return
-    end
     pose_gun()
     local pos, rot, shown = friend_gun_pose()
     if not pos then safe(F.go.call, F.go, "set_DrawSelf", false) return end
     if tr then pcall(tr.call, tr, "set_Position", pos) pcall(tr.call, tr, "set_Rotation", rot) end
-    safe(F.go.call, F.go, "set_DrawSelf", shown == true and F.posed == true and not F.hidden)
+    safe(F.go.call, F.go, "set_DrawSelf", shown == true and F.posed == true)
 end
 
 -- Our stowed long gun, for the friend's view of our back: the first shotgun / rifle... we own that isn't in hand.
@@ -870,7 +836,8 @@ local function poll_back(now)
     end
     if not path then my.back_go = nil end
     my.back_path = path
-    local v = path and (path .. " " .. off_parts(my.back_go)) or "-"
+    my.back_parts = path and off_parts(my.back_go) or nil
+    local v = path and (path .. " " .. my.back_parts) or "-"
     if v ~= back_sent or now - back_sent_t > 10 then
         back_sent_t = now
         if v ~= back_sent then log("our stowed long gun: " .. v) end
@@ -879,12 +846,12 @@ local function poll_back(now)
     end
 end
 
--- The friend's stowed long gun on their back (as their character's own model), slung across it: the gun's grip end
+-- The friend's stowed long gun on their back, slung across it: the gun's grip end
 -- low on the right, its barrel (the model's +Z) up over the left shoulder, flat on the back (its side, +X, facing
 -- back), against it. Placed from Spine_2 in the body's frame (+X left, +Y up, +Z forward). Not at the B_Wep
 -- joint: that hung Ethan's shotgun barrel down at his left side, 6-10 cm behind his middle, inside his body (bot B
--- 2026-11-30), and Chris in his coat or gear and Heisenberg have none. Hidden while they hold it, while their body is
--- hidden, and for a character whose long gun isn't drawn.
+-- 2026-11-30), and Chris in his coat or gear and Heisenberg have none. Hidden while they hold it and while their body is
+-- hidden.
 local BACK_OFS = { -0.18, -0.22, -0.14, w = 0.6230, x = -0.3345, y = 0.6230, z = 0.3345 }   -- (14 cm behind: 19 stood off Chris's coat, owner)
 -- not while a load or scene change runs: the models we made go with it, and every call on one that has gone is an engine
 -- exception line (35 a load from hiding the back model each frame, t_load_quiet.py 2026-11-30)
@@ -903,7 +870,7 @@ local function move_back(now)
     -- our player object changed (a load): the models went with the old one; forgotten without calling them (each call
     -- on a gone object is an engine exception line: t_load_quiet.py)
     if BACK.pk ~= F.player_key then BACK.pk, BACK.go, BACK.built, BACK.cache, BACK.parts_on = F.player_key, nil, nil, {}, nil end
-    local want = BACK.path and shown_path(BACK.path, now) or nil
+    local want = BACK.path
     local in_hand = F.info ~= nil and BACK.path ~= nil and F.info.path == BACK.path
     if not root or not shown or not want or in_hand then
         if BACK.go then pcall(BACK.go.call, BACK.go, "set_DrawSelf", false) end
@@ -926,10 +893,10 @@ local function move_back(now)
         return
     end
     if not BACK.go then return end
-    local pk = want == BACK.path and (want .. " " .. (BACK.parts or "-")) or want     -- the friend's own model: their parts
+    local pk = want .. " " .. (BACK.parts or "-")            -- the gun's upgrade parts as the friend has them
     if BACK.parts_on ~= pk then
         BACK.parts_on = pk
-        set_parts(BACK.go, want == BACK.path and (BACK.parts or "-") or nil)
+        set_parts(BACK.go, BACK.parts or "-")
     end
     local tr = safe(root.call, root, "get_Transform")
     local s = tr and safe(tr.call, tr, "getJointByName", "Spine_2")
@@ -946,11 +913,12 @@ local function move_back(now)
     pcall(BACK.go.call, BACK.go, "set_DrawSelf", true)
 end
 
--- Our own guns in third person as our character's (owner 2026-11-30: "can we make it so the guns are right"): while
--- our character shows (coop8_ghost_self_state), the game's model of our gun in hand and of our stowed long gun are
--- switched off and our character's own drawn instead: in hand where the game's is, the stowed one slung on our back
--- as the friend sees it. Switched on again when our character goes (Ethan, first person, a cutscene).
-local MINE = { cache = {}, off = {} }
+-- Our stowed long gun in third person while our character shows (coop8_ghost_self_state): slung on our back as the
+-- friend sees it, our real gun with its upgrade parts (owner 2026-11-30: "the correct guns also show on the players
+-- back when stored"; "not the guns I actually have"); the game's model of it is switched off meanwhile. The gun in
+-- hand is the game's own: our character's body follows our player's joints, so it is in their hand. Switched back
+-- when our character goes (Ethan, first person, a cutscene).
+local MINE = { cache = {}, off = {}, parts_on = {} }
 W.MINE_OLD, W.MINE = W.MINE, MINE
 local function mine_restore()
     for m in pairs(MINE.off) do pcall(m.call, m, "set_Enabled", true) end
@@ -980,51 +948,29 @@ local function mine_off(go, used)
 end
 local function move_mine(now)
     if not steady() then return end
-    if MINE.pk ~= F.player_key then MINE.pk, MINE.cache, MINE.off, MINE.active = F.player_key, {}, {}, false end   -- (a load)
+    if MINE.pk ~= F.player_key then MINE.pk, MINE.cache, MINE.off, MINE.parts_on, MINE.active = F.player_key, {}, {}, {}, false end   -- (a load)
     local st = coop8_ghost_self_state and coop8_ghost_self_state()
     local c = st and st.key and st.shown and coop8_look_by_key and coop8_look_by_key(st.key) or nil   -- (not in a cutscene)
-    local g = c and c.guns
-    if not g then if MINE.active then MINE.active = false mine_restore() end return end
+    if not (c and c.parts) then if MINE.active then MINE.active = false mine_restore() end return end
     MINE.active = true
     local me = player()
     local folder = me and safe(me.call, me, "get_Folder")
     local mtr = me and safe(me.call, me, "get_Transform")
     if not (folder and mtr) then return end
-    for _, p in pairs(g) do if p then want_file(p) end end
     local used, drawn = {}, {}
-    local function mapped(path)
-        local k = gun_kind(path)
-        if k and g[k] ~= nil then return g[k] end
-        return path
-    end
-    -- in hand: at the game's model's place
-    local hgo = my.go and safe(my.go.call, my.go, "get_Transform") and my.go or nil
-    local hp = hgo and my.path and mapped(my.path)
-    if hp ~= nil and hp ~= my.path then
-        local model = hp and mine_model(hp, folder)
-        if not hp or model then mine_off(hgo, used) end
-        local tr = hgo:call("get_Transform")
-        if model then
-            local mt = safe(model.call, model, "get_Transform")
-            if mt then pcall(mt.call, mt, "set_Position", tr:call("get_Position")) pcall(mt.call, mt, "set_Rotation", tr:call("get_Rotation")) end
-            drawn[model] = true
-        end
-    end
-    -- stowed: slung on our back
     local bgo = my.back_go and my.back_go ~= my.go and safe(my.back_go.call, my.back_go, "get_Transform") and my.back_go or nil
-    local bp = bgo and my.back_path and mapped(my.back_path)
-    if bp ~= nil and bp ~= my.back_path then
-        local model = bp and mine_model(bp, folder)
-        if not bp or model then mine_off(bgo, used) end
+    local model = bgo and my.back_path and mine_model(my.back_path, folder)
+    if model then
+        mine_off(bgo, used)
+        local pk = my.back_parts or "-"
+        if MINE.parts_on[model] ~= pk then MINE.parts_on[model] = pk set_parts(model, pk) end
         local s = safe(mtr.call, mtr, "getJointByName", "Spine_2")
         local sp, rq = s and safe(s.call, s, "get_Position"), safe(mtr.call, mtr, "get_Rotation")
-        if model and sp and rq then
+        local mt = sp and rq and safe(model.call, model, "get_Transform")
+        if mt then
             local ox, oy, oz = qrot(rq, BACK_OFS[1], BACK_OFS[2], BACK_OFS[3])
-            local mt = safe(model.call, model, "get_Transform")
-            if mt then
-                pcall(mt.call, mt, "set_Position", Vector3f.new(sp.x + ox, sp.y + oy, sp.z + oz))
-                pcall(mt.call, mt, "set_Rotation", qmul(rq, Quaternion.new(BACK_OFS.w, BACK_OFS.x, BACK_OFS.y, BACK_OFS.z)))
-            end
+            pcall(mt.call, mt, "set_Position", Vector3f.new(sp.x + ox, sp.y + oy, sp.z + oz))
+            pcall(mt.call, mt, "set_Rotation", qmul(rq, Quaternion.new(BACK_OFS.w, BACK_OFS.x, BACK_OFS.y, BACK_OFS.z)))
             drawn[model] = true
         end
     end
@@ -1155,7 +1101,7 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
     if pn then
         W.parts = W.parts or {}
         W.parts[pn] = pcsv
-        if F.info and F.info.name == pn and F.go and F.dpath == F.info.path then set_parts(F.go, pcsv) end
+        if F.info and F.info.name == pn and F.go then set_parts(F.go, pcsv) end
         return
     end
     if text == "wequip -" then F.sig, F.info = nil, nil park_gun() return end
