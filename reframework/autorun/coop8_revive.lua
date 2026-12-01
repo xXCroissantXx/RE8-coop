@@ -71,7 +71,17 @@ local function clear_game_over_flag()
 end
 
 local function friend_sample(now) return coop8_friend_pos and coop8_friend_pos(now) or nil end
+-- A friend's "down" with nothing after it ("up" / "gameover") for DOWN_LIMIT + 10 s is a lost message: dropped.
+-- Checked every frame and before our own fatal hit (2026-12-01 suite: it was only checked when we went down, which a
+-- friend "down" stops from happening, so bot B kept a lost one 10 min: the friend's body sitting, our revive off).
+local function drop_stale_friend_down(now)
+    if R.friend_down and now - R.friend_down_t > DOWN_LIMIT + 10 then
+        R.friend_down = false
+        log(string.format("the friend's down is %.0f s old with nothing after it: dropped", now - R.friend_down_t))
+    end
+end
 local function friend_up(now)
+    drop_stale_friend_down(now)
     if R.friend_down then return false end
     if now - R.friend_dead_t < DEAD_HOLD then return false end
     return friend_sample(now) ~= nil
@@ -107,7 +117,6 @@ end
 coop8_revive_active_action = active_action    -- (for the tests)
 local function go_down(now)
     if R.downed then return end
-    if now - R.friend_down_t > DOWN_LIMIT + 10 then R.friend_down = false end   -- a lost "up" doesn't last forever
     R.downed, R.down_t, R.near_t = true, now, nil
     R.down_action = active_action()
     local go = player()
@@ -249,6 +258,15 @@ coop8_resync_providers[#coop8_resync_providers + 1] = function()
     return h and { string.format("hp %.2f", h) } or nil
 end
 
+-- Our player is gone while we're down (a load, a chapter change): not down any more, and the friend is told, or
+-- their game keeps us down for good (2026-12-01 suite: bot A loaded a save while down and said nothing).
+local function player_gone()
+    if not R.downed then return end
+    R.downed, R.near_t = false, nil
+    send("up")
+    log("our player is gone while down (a load): up again, the friend told")
+end
+coop8_revive_player_gone = player_gone        -- (for the tests)
 local function frame(now)
     if R.allow_death then
         -- the real death is under way; re-arm once the player is alive again (retry / load)
@@ -261,7 +279,7 @@ local function frame(now)
     -- its next chapter change). Put back to false while down and when getting up.
     clear_game_over_flag()
     local go, dc = player(), player_dc()
-    if not go or not dc then R.downed = false return end       -- the player is gone (a load): not down any more
+    if not go or not dc then player_gone() return end          -- the player is gone (a load): not down any more
     -- held in place on 1 health
     local mx = safe(dc.call, dc, "get_maxHealth") or 1000
     if (safe(dc.call, dc, "get_health") or 0) ~= 1 then pcall(dc.call, dc, "setHealth(System.Single, System.Single)", 1.0, mx + 0.0) end
@@ -361,6 +379,7 @@ end)
 re.on_frame(function()
     if coop8_revive_gen ~= GEN then return end
     local now = os.clock()
+    pcall(drop_stale_friend_down, now)
     local okp, errp = pcall(own_pose, now)
     if not okp then log("own pose error: " .. tostring(errp)) end
     local ok, err = pcall(frame, now)

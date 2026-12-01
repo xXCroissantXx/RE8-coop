@@ -55,6 +55,7 @@ OUR_FILES=(
     "reframework/autorun/coop8_pausemenu.lua"
     "reframework/autorun/coop8_kit.lua"
     "reframework/autorun/coop8_marker.lua"
+    "reframework/autorun/coop8_pace.lua"
     "reframework/plugins/source/CoopNet.cs"
 )
 # Research and test tools from development builds; never part of a release.

@@ -13,7 +13,7 @@ local function safe(f, ...) local ok, r = pcall(f, ...) if ok then return r end 
 local ref_log = log
 local function log(msg) if ref_log then pcall(ref_log.info, "[coop8_menu] " .. tostring(msg)) end end
 
-local VERSION = "0.5.3"
+local VERSION = "0.5.4"
 local OPEN_KEY = 0x78     -- F9
 local SETTINGS_FILE = "coop8_menu.json"
 

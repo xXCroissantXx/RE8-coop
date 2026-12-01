@@ -57,6 +57,12 @@ TESTS = [
     ("t_flow_step", None, 0, None), ("t_flow_back", "TFB", 6, None),
     # our character's head hidden when the camera is at it, Chris (tactical gear)'s eyes; the baby in both arms in first person
     ("t_self_head", "TSH", 20, None), ("t_fp_carry_pose", "TFC", 4, None),
+    # third person walks while aiming at first person's pace (owner 2026-12-01: "the third person walking speed should
+    # be matched to first person"); a first-person game is left as it is
+    ("t_tps_pace", "TTP", 7, None),
+    # a friend's "down" with no "up" after it doesn't hold them down for good; a downed game that loads says "up"
+    # (2026-12-01 suite: bot A loaded while down, bot B kept it down 10 min)
+    ("t_revive_lost_up", "TRLU", 4, None),
     # discarded items go to the friend (2026-11-30): on their ground when their area can drop it, else in their bag
     ("t_drop_rules", None, 0, None), ("t_drop_recv", "TDR", 32, None), ("t_drop_send", "TDS", 6, None),
     ("t_drop_back", "TDB", 10, None), ("t_drop_cancel", "TDC", 10, None),
