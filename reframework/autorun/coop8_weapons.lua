@@ -326,6 +326,11 @@ local function poll_pose(now)
     if go and first_person(now) then
         local mo = safe(go.call, go, "getComponent(System.Type)", sdk.typeof("via.motion.Motion"))
         if mo then want, fp_legs, fp_legs_bt = fp_pose(go, mo, now) end
+        -- Carrying the baby (coop8_carry.lua) in first person: the arm pose a third-person player sends for it, the
+        -- baby held in both arms (owner 2026-11-30: "my friend who is playing in first person was holding the baby in
+        -- one hand"; first person's own clips aren't the third-person body's). Third person sends 9001
+        -- (Baby_001_Idle_Loop) and 9003 (Baby_020_Walk_Loop) with bank type 0 (the owner's log).
+        if coop8_carry_mine and coop8_carry_mine() then want = fp.speed > AIM_MOVE_ABOVE and "9003 0" or "9001 0" end
     elseif go then          -- with or without a weapon (getting hit, recovering... play on layer 1 too)
         local mo = safe(go.call, go, "getComponent(System.Type)", sdk.typeof("via.motion.Motion"))
         local L = mo and safe(mo.call, mo, "getLayer", 1)
@@ -948,7 +953,10 @@ local function mine_off(go, used)
 end
 local function move_mine(now)
     if not steady() then return end
-    if MINE.pk ~= F.player_key then MINE.pk, MINE.cache, MINE.off, MINE.parts_on, MINE.active = F.player_key, {}, {}, {}, false end   -- (a load)
+    if MINE.pk ~= F.player_key then          -- (a load: the models and our stowed gun's object went with the old player)
+        MINE.pk, MINE.cache, MINE.off, MINE.parts_on, MINE.active = F.player_key, {}, {}, {}, false
+        my.back_go, my.back_path, my.back_parts = nil, nil, nil     -- (poll_back finds it again; review 2026-11-30)
+    end
     local st = coop8_ghost_self_state and coop8_ghost_self_state()
     local c = st and st.key and st.shown and coop8_look_by_key and coop8_look_by_key(st.key) or nil   -- (not in a cutscene)
     if not (c and c.parts) then if MINE.active then MINE.active = false mine_restore() end return end
@@ -959,6 +967,13 @@ local function move_mine(now)
     if not (folder and mtr) then return end
     local used, drawn = {}, {}
     local bgo = my.back_go and my.back_go ~= my.go and safe(my.back_go.call, my.back_go, "get_Transform") and my.back_go or nil
+    -- (drawn into a hand since poll_back last looked: not ours to hide or copy, review 2026-11-30: it was invisible
+    -- in hand for up to a second, our copy still on the back)
+    -- (Transform.get_ParentJoint gives the joint's name, a string: bots A and B 2026-11-30; review 2026-11-30, this
+    -- check never fired while it asked the string for a name)
+    local pj = bgo and safe(function() return bgo:call("get_Transform"):call("get_ParentJoint") end)
+    if type(pj) == "userdata" then pj = safe(pj.call, pj, "get_Name") end
+    if pj == "R_Wep" or pj == "L_Wep" then bgo = nil end
     local model = bgo and my.back_path and mine_model(my.back_path, folder)
     if model then
         mine_off(bgo, used)

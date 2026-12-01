@@ -51,6 +51,12 @@ TESTS = [
     ("t_self_guns", "TSG", 38, None),
     # Rose's and Heisenberg's hair coloured (their hair materials have none of their own; owner 2026-11-30)
     ("t_look_hair", "TLH", 66, None),
+    # v0.5.3 (playtest 2026-11-30): only key items handed over; our scenes shared only when they can be skipped;
+    # joining a host who plays starts our game; a friend's story step behind ours is dropped, never jumped back to
+    ("t_item_handover", None, 0, None), ("t_scene_share", None, 0, None), ("t_join_action", None, 0, None),
+    ("t_flow_step", None, 0, None), ("t_flow_back", "TFB", 6, None),
+    # our character's head hidden when the camera is at it, Chris (tactical gear)'s eyes; the baby in both arms in first person
+    ("t_self_head", "TSH", 20, None), ("t_fp_carry_pose", "TFC", 4, None),
     # discarded items go to the friend (2026-11-30): on their ground when their area can drop it, else in their bag
     ("t_drop_rules", None, 0, None), ("t_drop_recv", "TDR", 32, None), ("t_drop_send", "TDS", 6, None),
     ("t_drop_back", "TDB", 10, None), ("t_drop_cancel", "TDC", 10, None),

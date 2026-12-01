@@ -232,8 +232,16 @@ local function host(menu, kind)
     say("Opening the session (" .. TYPE_NAME[kind] .. ")...")
     back(menu)
 end
-local function join(menu, lobby, who)
+-- chapter: the host's chapter as the session list showed it ("-": the host is at the menu). Joining a host who is
+-- playing starts our game at once (owner 2026-11-30: "when someone joins a session in the co op menu the session is
+-- currently progressing they should join in automatically not have to press continue"; see join_started below).
+function coop8_lobby_note_join(lobby, chapter)          -- (also for the tests: a join asked, with no Steam call)
+    if coop8_lobby_gen ~= GEN then return end
+    L.join_ask = { lobby = lobby, chapter = chapter or "-", t = os.clock() }
+end
+local function join(menu, lobby, who, chapter)
     L.last = "join"
+    coop8_lobby_note_join(lobby, chapter)
     coop8_net_command("session join " .. lobby)
     say("Joining " .. (who or "the session") .. "...")
 end
@@ -291,7 +299,7 @@ local function find_page(menu, max)
                     hint = full and "This session is full." or ("Joins " .. f.host_name .. "'s session" .. view_text(f) .. "."),
                     run = function()
                         if full then return end
-                        join(menu, f.lobby, f.host_name)
+                        join(menu, f.lobby, f.host_name, f.chapter)
                         back(menu)
                     end }
             end
@@ -351,7 +359,7 @@ local function quick_step()
     for _, f in ipairs(found.list) do
         if not is_full(f) then
             log("quick join: " .. f.kind .. " session")
-            join(Q.menu, f.lobby, f.host_name)
+            join(Q.menu, f.lobby, f.host_name, f.chapter)
             back(Q.menu)
             return
         end
@@ -363,7 +371,7 @@ local function invites_page(menu, max)
         for _, v in ipairs(coop8_invites()) do
             if #lines >= max - 1 then break end
             lines[#lines + 1] = { label = v.name .. " - " .. v.chapter, hint = "Joins " .. v.name .. "'s session.",
-                run = function() join(menu, v.lobby, v.name) back(menu) end }
+                run = function() join(menu, v.lobby, v.name, v.chapter) back(menu) end }
         end
         if #lines == 0 then lines[1] = note("No invites", "A friend who hosts a session can invite you.") end
         lines[#lines + 1] = back_line(menu)
@@ -400,7 +408,7 @@ local function join_friend_page(menu, max)
                     hint = inv and ("Joins " .. f.name .. "'s session: they invited you.")
                         or (hosting and ("In a session: shows it in Search sessions.") or ("Joins " .. f.name .. ". You go to their chapter and side.")),
                     run = function()
-                        if inv then join(menu, inv.lobby, f.name) back(menu) return end
+                        if inv then join(menu, inv.lobby, f.name, inv.chapter) back(menu) return end
                         if hosting then back(menu) open(menu, find_page(menu, max)) return end
                         coop8_net_command("steam " .. f.id)
                         say("Joining " .. f.name .. "...")
@@ -633,7 +641,7 @@ local function loading_now()
     local stm = sdk.get_managed_singleton("app.SceneTransitionManager")
     return stm ~= nil and safe(stm.call, stm, "get_isRunningTransition") == true
 end
-local start_as_guest
+local start_as_guest, follow_start
 local DEFER_MAX = 60                   -- s a start waits for the screen over the main menu to close
 local UNREAD_MAX = 10                  -- reads in a row (2 s) the screens can't be read: then taken as none, as before
 local function on_lobbystart(kind, stamp, n)
@@ -645,27 +653,58 @@ local function on_lobbystart(kind, stamp, n)
     if L.prev_state ~= "joined" then log("lobbystart " .. stamp .. ": arrived as we joined, ignored") return end
     if n and n <= (L.joined_n or 0) then log("lobbystart " .. stamp .. ": from before we joined, ignored") return end
     if in_play() then say(host .. " started from the menu: you're already playing") return end
+    follow_start(kind, host, "lobbystart " .. kind .. " " .. stamp .. " from " .. host, "started")
+end
+-- Follow the host from the main menu: at once, or once the screen over it closes (L.deferred). what: for the log;
+-- doing: what the host did, for the words on screen ("started", "is playing").
+follow_start = function(kind, host, what, doing)
     local mm = main_menu()
     local mgo = mm and safe(mm.call, mm, "get_GameObject")
     if not (mgo and safe(mgo.call, mgo, "get_DrawSelf") == true) or L.guest then
-        log("lobbystart " .. stamp .. ": not at the main menu (loading?), ignored") return
+        log(what .. ": not at the main menu (loading?), ignored") return
     end
     local over = screen_over_menu()
     if over == false and loading_now() then
-        log("lobbystart " .. stamp .. ": a load is running here (the player's own start), ignored") return
+        log(what .. ": a load is running here (the player's own start), ignored") return
     end
     if over ~= false then
         L.deferred = { kind = kind, host = host, t = os.clock(), unread = 0 }
         if over then
-            log("lobbystart " .. kind .. " " .. stamp .. " from " .. host .. ": " .. over .. " open: waiting for it to close")
-            say(host .. " started: close this screen to follow")
+            log(what .. ": " .. over .. " open: waiting for it to close")
+            say(host .. " " .. (doing or "started") .. ": close this screen to follow")
         else
-            log("lobbystart " .. kind .. " " .. stamp .. " from " .. host .. ": the screens can't be read now: again in a moment")
+            log(what .. ": the screens can't be read now: again in a moment")
         end
         return
     end
-    log("lobbystart " .. kind .. " " .. stamp .. " from " .. host)
+    log(what)
     start_as_guest(kind, host)
+end
+-- A session joined from the main menu while its host plays (the session list's chapter wasn't "-"): our game starts
+-- from our latest save at once, as if we had picked Continue (owner 2026-11-30); with no save we're asked about a new
+-- game. A host at the menu is followed when they start (lobbystart, above). Pure part, for the tests:
+-- "start" / "no" (why).
+local JOIN_ASK_MAX = 60                -- s from picking the session to being in it
+function coop8_lobby_join_action(ask, now, playing)
+    if not ask then return "no", "not joined from a session list" end
+    if now - ask.t > JOIN_ASK_MAX or now < ask.t then return "no", "joined too long after it was picked" end
+    if playing then return "no", "already playing" end
+    local ch = tostring(ask.chapter or "-")
+    if ch == "-" or ch == "" then return "no", "the host is at the menu" end
+    return "start", "the host is playing (" .. ch .. ")"
+end
+local function join_started(now)
+    local ask = L.join_ask
+    L.join_ask = nil
+    local s = coop8_session()
+    if ask and s.lobby ~= "-" and tostring(ask.lobby) ~= tostring(s.lobby) then        -- (another session than the one picked)
+        log("joined: our game waits (not the session picked from the list)")
+        return
+    end
+    local act, why = coop8_lobby_join_action(ask, now, in_play())
+    if act ~= "start" then if ask then log("joined: our game waits (" .. why .. ")") end return end
+    local host = s.owner_name ~= "-" and s.owner_name or "the host"
+    follow_start("continue", host, "joined " .. host .. "'s session: " .. why .. ": starting our game", "is playing")
 end
 -- the start waiting for a screen over the main menu: done when it closes, dropped after DEFER_MAX s, on leaving the
 -- session or once playing
@@ -810,6 +849,8 @@ re.on_frame(function()
             local newest = parse_events(fs.read("coopnet_rx.txt") or "")
             L.joined_n = newest
             L.rx_n = math.max(L.rx_n or 0, newest)
+            local okj, errj = pcall(join_started, now)
+            if not okj then log("join start error: " .. tostring(errj)) end
         end
         L.prev_state = st
         apply_roles()

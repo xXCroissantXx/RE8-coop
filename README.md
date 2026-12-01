@@ -1,4 +1,4 @@
-# village-coop v0.5.2 (test build): play Resident Evil Village together
+# village-coop v0.5.3 (test build): play Resident Evil Village together
 
 An online co-op prototype for **Resident Evil Village on Steam**, over Steam (no port forwarding). You and one
 friend each run your own game; the mod keeps the two games one world.
@@ -15,14 +15,16 @@ What is shared:
   game (walking, aiming, Chris's knife), Heisenberg with Ethan's. Their own physics (Chris's and Heisenberg's coats and
   hair, Rose's jacket, hood and hair swing) and their own face (blinking). Whoever you are, you hold the guns you really
   have, and your stowed long gun is slung on your back, with its upgrades.
-- **The story**: story steps, cutscenes (shown to both; a skip skips for both), the on-screen goal. A chapter
-  change isn't forced on the other game (that loaded the story without the map): whoever is behind is told and plays
-  on to it.
+- **The story**: story steps, cutscenes (shown to both; a skip skips for both), the on-screen goal. Only cutscenes
+  (scenes you can skip) pull your friend in: a scene you play in or look at something in (a book, Rose's crib,
+  carrying her) stays yours. The story only ever moves forward: a step your game is already past is left alone. A
+  chapter change isn't forced on the other game (that loaded the story without the map): whoever is behind is told
+  and plays on to it.
 - **The world**: doors and their locks, drawers, cabinets and story props, key items placed in puzzles (the crests
   in the village gate), breakable crates and barricades, hanging item cages (one shot down comes down in both games),
   enemies (who's out, their health, who's dead), and items lying around. Key items go to both of you. Supplies (ammo,
-  herbs, scrap) are picked up once for both by default; the co-op menu switches that to "each your own". Lei and
-  treasures are always each your own: you both find every one, each in your own world.
+  herbs, scrap) are picked up once for both by default; the co-op menu switches that to "each your own". Weapons,
+  maps, upgrade parts, Lei and treasures are always each your own: you both find every one, each in your own world.
 - **Your Lei, weapons and upgrades stay yours**: each of you has your own Lei and buys your own upgrades. The mod keeps
   a record of your Lei, your weapons and each weapon's upgrades and attachments, and puts it back whenever you load a
   game (Continue or Load Game): joining your friend's chapter, going back to your own save, or an older one. A New
@@ -41,7 +43,8 @@ What is shared:
   way. It stays over them: nothing at the edges of your screen, and it hides on the game's own screens (menus, the
   typewriter, the shop). On the game's **map** your friend is a small dot with their name, pointing the way they face.
   Settings > **Friend marker**: When far, Always or Off.
-- **Going down and getting back up** instead of an instant game over.
+- **Going down and getting back up** instead of an instant game over (also after a lycan's kill grab: you're freed
+  from the grab when your friend gets you up).
 
 **Co-op in the game's main menu:** a **Co-op** line right under Continue opens the co-op page in the game's own menu
 (mouse, keyboard or controller; Esc, Backspace, the pad's B or a right click goes back). There you can:
@@ -56,6 +59,10 @@ What is shared:
   their own latest save (a new game asks them first if they have a save), each in their own first or third person.
   Then the usual join puts you together. You can also start alone: whoever joins later drops in.
 - **Invite a friend**, **Leave session**, **Join a friend** (as before, without a session).
+
+Joining a session from this page (Quick join, Search sessions, Invites) while its host is already playing starts your
+game from your latest save at once, with no Continue to press; with no save you're asked about a new game. (Joining
+from the F9 or pause menu while you play just puts you together.)
 
 No SteamID is needed for sessions. A Public session shows your Steam name and chapter to anyone with the mod; Leave
 session ends it. While you host (or are in) a session, only the two of you in it are linked: a friend you entered in
@@ -105,9 +112,9 @@ can play together: the connection goes through Steam either way.
 ## Install or update on Windows
 
 1. Close the game.
-2. Download **village-coop-v0.5.2.zip** from the release page, right-click it > **Extract All...** > Extract.
+2. Download **village-coop-v0.5.3.zip** from the release page, right-click it > **Extract All...** > Extract.
    (Install.cmd doesn't work from inside the zip: it says so if you try.)
-3. In the window that opens, open the **village-coop-v0.5.2** folder and double-click **Install.cmd**. It:
+3. In the window that opens, open the **village-coop-v0.5.3** folder and double-click **Install.cmd**. It:
    - finds Resident Evil Village in your Steam libraries;
    - installs **REFramework** (the tested nightly-01433 build, in the zip's `bundled` folder; each file's SHA-256 is
      checked before use);
@@ -123,7 +130,7 @@ can play together: the connection goes through Steam either way.
 4. Start the game from Steam. **The first start takes a few minutes longer** while REFramework sets itself up.
 
 **Updating:** download the new version's zip and do the same (Extract All, then Install.cmd). It shows
-"Updating village-coop v0.5.1 -> v0.5.2", replaces the old files and keeps your settings. You both need the same
+"Updating village-coop v0.5.2 -> v0.5.3", replaces the old files and keeps your settings. You both need the same
 version.
 
 ## Install or update on Linux / SteamOS (Steam Deck)
@@ -131,7 +138,7 @@ version.
 1. Close the game. On a Steam Deck, switch to **Desktop Mode** (Steam button > Power > Switch to Desktop).
 2. Start the game once from Steam and quit at the title screen if you never played it on this machine (this makes
    the game's Proton folder).
-3. Download **village-coop-v0.5.2-linux.tar.gz** from the release page, extract it anywhere (on the Deck:
+3. Download **village-coop-v0.5.3-linux.tar.gz** from the release page, extract it anywhere (on the Deck:
    right-click > Extract > Extract archive here), open a terminal in the extracted folder (Konsole: right-click in
    the folder > Open Terminal Here) and run:
 

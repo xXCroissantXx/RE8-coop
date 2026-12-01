@@ -83,10 +83,33 @@ local function should_go_down(now)
     return friend_up(now)                           -- nobody up: the game's own death
 end
 
+-- The kill's event action (2026-11-30, owner: "It didn't actually bring me up after my friend revived"). A lycan's
+-- kill grab is a paired event action on our player (app.EventActionController: owner "ch1300g54_00_EventPlayerWork",
+-- target pl1000) that ends in the game over we refuse; refused, the action never ends: bot A in third person, got up
+-- with 350 health, stood on clip 0 with its root motion off and didn't move with the game's Walk input. The game's own
+-- EventActionController.endForceActiveTask() ended it and A walked again. So the action active when we go down is
+-- noted, and ended (on the game's update) when we get up, if it is still the active one.
+local function event_actions()
+    local go = player()
+    local comps = go and safe(go.call, go, "get_Components")
+    for _, c in ipairs(comps and safe(comps.get_elements, comps) or {}) do
+        local td = safe(c.get_type_definition, c)
+        if td and td:get_full_name() == "app.EventActionController" then return c end
+    end
+    return nil
+end
+local function active_action()                -- the active event action's owner object's name, or nil
+    local eac = event_actions()
+    if not eac or safe(eac.call, eac, "isActive") ~= true then return nil end
+    local o = safe(eac.call, eac, "activeOwnerObj")
+    return (o and safe(o.call, o, "get_Name")) or "?"
+end
+coop8_revive_active_action = active_action    -- (for the tests)
 local function go_down(now)
     if R.downed then return end
     if now - R.friend_down_t > DOWN_LIMIT + 10 then R.friend_down = false end   -- a lost "up" doesn't last forever
     R.downed, R.down_t, R.near_t = true, now, nil
+    R.down_action = active_action()
     local go = player()
     local p = go and safe(function() return go:call("get_Transform"):call("get_Position") end)
     R.pos = p and Vector3f.new(p.x, p.y, p.z) or nil
@@ -96,6 +119,7 @@ local function go_down(now)
 end
 local function get_up(why)
     R.downed, R.near_t = false, nil
+    R.end_action, R.down_action = R.down_action, nil        -- ended on the game's update (below)
     local dc = player_dc()
     local mx = dc and safe(dc.call, dc, "get_maxHealth") or 1000
     if dc then pcall(dc.call, dc, "setHealth(System.Single, System.Single)", mx * REVIVE_HEALTH, mx + 0.0) end
@@ -318,6 +342,21 @@ local function own_pose(now)
         safe(l.call, l, "set_Speed", 1.0)
     end
 end
+
+-- the kill's event action ended once we're up (see event_actions above): only the one noted when we went down
+re.on_pre_application_entry("UpdateBehavior", function()
+    if coop8_revive_gen ~= GEN or not R.end_action then return end
+    local want = R.end_action
+    R.end_action = nil
+    pcall(function()
+        local now_active = active_action()
+        if now_active == nil then return end
+        if now_active ~= want then log("up: the event action now (" .. now_active .. ") isn't the kill's (" .. want .. "): left alone") return end
+        local eac = event_actions()
+        local ok = eac ~= nil and pcall(eac.call, eac, "endForceActiveTask")
+        log("up: the kill's event action ended (" .. want .. "), ok=" .. tostring(ok))
+    end)
+end)
 
 re.on_frame(function()
     if coop8_revive_gen ~= GEN then return end

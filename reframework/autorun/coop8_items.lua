@@ -7,9 +7,10 @@
 -- Some placements roll their item at random (ChooseRandomItem): the same placement can hold 25 bullets in one game
 -- and 10 in the other. So a placement is named by its folder and object name, never by the item in it.
 -- Rules (Molded Together's, with the owner's "one shared world"):
---   * key items (KeyItem folders, or anything outside the ResourceItem folders: weapons, files...) go to BOTH
---     players: the friend's pickup takes it out of my world and puts it in my inventory, unless I had it before
---     (InventoryManager histories);
+--   * key items (app.ItemCategory KeyItem: keys, crests, the chain cutter) go to BOTH players: the friend's pickup
+--     takes it out of my world and puts it in my inventory, unless I had it before (InventoryManager histories);
+--     weapons, maps, upgrade parts, recipes and hints outside the ResourceItem folders stay each your own (v0.5.3,
+--     see handover below);
 --   * supplies (ResourceItem folders): with "Supplies: One shared world" (F9, the default) the friend's pickup takes
 --     it out of my world; with "Each your own" both of us can pick it up.
 --   * Lei and treasures (worth Lei) are always each your own (owner 2026-11-30: "make the players lei balance not
@@ -111,11 +112,37 @@ local function each_own(item)
     return v ~= nil and OWN_CATS[v] == true
 end
 coop8_items_each_own = each_own      -- (for the tests)
+-- What the friend picked up from a placement that isn't a supply is handed over (put in our bag, and our copy taken
+-- out of the world) only when it is a key item (app.ItemCategory KeyItem 6: keys, crests, the chain cutter). Every
+-- weapon, map, upgrade part, recipe or hint lying in the world stays each player's own, like Lei and treasures (owner
+-- 2026-11-30): a weapon put in the bag with createAndAddItem isn't the game's own pick-up. The friend's game crashed
+-- 40 s after the owner's shotgun was put in their bag that way, while firing it; the knife and the first handgun went
+-- the same way, and the knife's copy was taken out of the world in the middle of the friend's own pick-up (a freeze).
+local KEY_CAT = 6
+local function handover(item)           -- true / false, nil when its kind can't be read now (tried again later)
+    if not item or item == 0 then return false end
+    local s = sdk.get_managed_singleton("app.ItemSpecification")
+    local spec = s and safe(s.call, s, "findItemSpec", item)
+    if spec and safe(spec.call, spec, "get_itemID") ~= item then return false end     -- (no such item: a stand-in spec)
+    local c = spec and safe(spec.call, spec, "categoryOf")
+    local v = c and safe(c.get_field, c, "V")
+    if v == nil then return nil end
+    return v == KEY_CAT
+end
+coop8_items_handover = handover      -- (for the tests)
 -- The friend picked up placement `id` (item, count). Returns true when it's settled here.
 local function apply(id, item, count, c)
     if not c then return false end
     if each_own(item) then return true end   -- Lei / a treasure: theirs; ours stays here for us
+    -- Nothing while a scene or an event runs here: our player may be picking up this very item (owner 2026-11-30: the
+    -- friend's game froze picking up the knife; the owner had just picked up the same one, and its copy was killed in
+    -- the friend's game in the middle of their own pick-up). Done once nothing runs (pending, retried); not even the
+    -- key item given meanwhile, so a retry never queues it twice.
+    if coop8_event_running and coop8_event_running(os.clock()) then return false end
     local key = not is_supply(id)
+    local ho = key and handover(item)
+    if key and ho == nil then return false end               -- its kind not readable now: again later
+    if key and not ho then return true end                   -- a weapon, map, part...: each their own
     if key and item and item ~= 0 then
         if give(item, count or 1) then log("friend's key item " .. id .. " (" .. item .. "): queued for my inventory") end
     elseif not coop8_share_supplies then

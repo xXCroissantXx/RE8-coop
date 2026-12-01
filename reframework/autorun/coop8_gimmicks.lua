@@ -23,7 +23,7 @@ local function log(msg) if ref_log then pcall(ref_log.info, "[coop8_gimmicks] " 
 local POLL_EVERY = 0.5      -- s between looks
 local APPLY_GUARD = 3.0     -- s: a state we set on the friend's word isn't sent back
 
-coop8_gimmicks = { known = {}, pending = {}, applying = {}, sent = 0, applied = 0, props = 0 }
+coop8_gimmicks = { known = {}, pending = {}, pending_sync = {}, applying = {}, sent = 0, applied = 0, props = 0 }
 local G = coop8_gimmicks
 
 local function find_all(tn)
@@ -54,8 +54,19 @@ G.saved = G.saved or {}
 local INTER_KINDS = { "app.PropsBreakItemBoxParam", "app.PropsBehaviorTreeSave", "app.InteractNormal", "app.InteractHold" }
 local inter_t, inter_i, inter_seen, inter_seen_t = -100, 0, {}, {}
 G.crates = G.crates or {}
-local function steady_now()
+local function steady_now()           -- in play (the looks keep what they named only then)
     return not coop8_in_play or coop8_in_play()
+end
+-- settled (coop8_story.lua: in play 6 s, no chapter change for 10 s): the friend's states are applied only then
+-- (review 2026-11-30: settled for the caches too re-named every tree for the first 6 s after each load)
+local function settled_now()
+    return steady_now() and (not coop8_settled or coop8_settled(os.clock()) == true)
+end
+-- a component's object: one call (a method looked up once), for the identity checks below
+local GET_GO = sdk.find_type_definition("via.Component"):get_method("get_GameObject")
+local function owner_addr(c)
+    local ok, go = pcall(GET_GO.call, GET_GO, c)
+    return ok and go and go:get_address() or nil, ok and go or nil
 end
 local function find_interactables(now)
     if now - inter_t < 0.75 then return end
@@ -67,7 +78,9 @@ local function find_interactables(now)
     if fresh then inter_seen_t[kind] = now end
     local was, seen = inter_seen[kind] or {}, {}
     local function look(c, f)              -- f once per component; again next time if it failed (half-built)
-        local a = c:get_address()
+        local ga = owner_addr(c)
+        if not ga then return end
+        local a = c:get_address() .. ":" .. ga      -- (the component and its object: review 2026-11-30, reused addresses)
         if was[a] and not fresh then seen[a] = true return end
         if pcall(f) then seen[a] = true end
     end
@@ -133,22 +146,28 @@ local function read_trees()
         local seen = {}
         for _, bt in ipairs(find_all("via.behaviortree.BehaviorTree") or {}) do
             local a = bt:get_address()
-            local id = bt_ids[a]
-            if id == nil then
+            local ga, go = owner_addr(bt)
+            local e, id = bt_ids[a], nil
+            if e and e.go == ga then id = e.id                 -- the same tree on the same object (review 2026-11-30)
+            elseif ga then
                 local ok, v = pcall(function()
-                    local name = bt:call("get_GameObject"):call("get_Name")
+                    local name = go:call("get_Name")
                     if not name:match("^sm%d+_") then return false end
-                    local p = bt:call("get_GameObject"):call("get_Transform"):call("get_Position")
+                    -- a crate is shared its own way ("crate", below), never as a prop's state: known by its component,
+                    -- not by whichever look saw it first (review 2026-11-30: a crate seen first as an interactable went
+                    -- out as "fsm ... Broken", and the friend's copy was left whole, empty and unbreakable)
+                    if go:call("getComponent(System.Type)", sdk.typeof("app.PropsBreakItemBoxParam")) then return false end
+                    local p = go:call("get_Transform"):call("get_Position")
                     return string.format("%s@%.1f,%.1f,%.1f", name:gsub("%s", "_"), p.x, p.y, p.z)
                 end)
-                if ok then id = v end                      -- (false: not a set model; a failed look is tried again)
+                if ok then id = v end                      -- (false: no prop of ours; a failed look is tried again)
             end
-            if id ~= nil then seen[a] = id end
+            if id ~= nil then seen[a] = { id = id, go = ga } end
             if id and (G.inter[id] or G.saved[id]) and not G.crates[id] and not out[id] then
                 pcall(function()
                     if (bt:call("getTreeCount") or 0) > 0 then
                         local st = bt:call("getCurrentNodeName", 0)
-                        if st and st ~= "" then out[id] = { bt = bt, state = tostring(st), go = bt:call("get_GameObject") } n = n + 1 end
+                        if st and st ~= "" then out[id] = { bt = bt, state = tostring(st), go = go } n = n + 1 end
                     end
                 end)
             end
@@ -172,19 +191,17 @@ local function read_regs(out, n)
         local list = find_all(tn)
         if not list then return nil end
         for _, c in ipairs(list) do
-            local ca = c:get_address()
-            local pc = reg_params[ca]
-            if not pc then
-                local params = safe(c.get_field, c, "parameter")
-                pc = { params = params, cnt = params and safe(params.call, params, "get_Count") or 0 }
-            end
-            params_seen[ca] = pc
-            for i = 0, pc.cnt - 1 do
-                local key = ca .. "." .. i
+            local params = safe(c.get_field, c, "parameter")       -- (read every look: never a kept list)
+            local pa = params and params:get_address()
+            local cnt = pa and reg_params[pa]
+            if pa and not cnt then cnt = safe(params.call, params, "get_Count") or 0 end
+            if pa then params_seen[pa] = cnt end
+            for i = 0, (cnt or 0) - 1 do
+                local key = pa .. "." .. i
                 local id = reg_ids[key]
                 if id == false then ids_seen[key] = false
                 else
-                    local d = safe(pc.params.call, pc.params, "get_Item", i)
+                    local d = safe(params.call, params, "get_Item", i)
                     local tgt = d and safe(d.get_field, d, "TargetObj")
                     local bt = nil
                     if tgt and id == nil then
@@ -306,11 +323,18 @@ local function poll(now)                  -- one turn: the interactables (one ki
     pcall(find_interactables, now)
     tree_cur, tree_n = read_trees()
 end
+-- The friend's changes from before a prop was loaded here go in PENDING_PER_LOOK at a time, once this game has
+-- settled (2026-11-30: the friend's game, back in the barn siege after a rejoin, got 14 of them in one frame - two
+-- shelves' move events, the barricade door's state - with three story steps and a lycan's death in the same second,
+-- and crashed 0.6 s later; bot B had crashed the same way after 10 of the friend's enemies came out in one frame).
+local PENDING_PER_LOOK = 2
+local untouched                           -- (below, with the re-sync)
 local function poll_regs(now)             -- the next turn: the registers, then what changed
     if not tree_cur then return end
     local cur = read_regs(tree_cur, tree_n)
     tree_cur = nil
     if not cur then return end
+    local pending_left = settled_now() and PENDING_PER_LOOK or 0
     for id, p in pairs(cur) do
         local was = G.known[id]
         local ap = G.applying[id]
@@ -322,13 +346,21 @@ local function poll_regs(now)             -- the next turn: the registers, then 
             G.flips[id] = h
             if #h > 5 then G.muted[id] = true log(id .. ": changes by itself (" .. #h .. " times in 30 s), not shared") end
         end
-        if was ~= nil and was ~= p.state and not ap and not G.muted[id] then
+        if was ~= nil and was ~= p.state and not ap and not G.muted[id] and not G.pending[id] then
             if coop8_send_event then coop8_send_event("fsm " .. id .. " " .. p.state:gsub("%s", "_")) G.sent = G.sent + 1 end
             G.mine = G.mine or {}
             G.mine[id] = p.state:gsub("%s", "_")
         end
-        local want = G.pending[id]          -- the friend set it before the prop was loaded here
-        if want then G.pending[id] = nil set_state(p, id, want, "friend's, from before it loaded here") end
+        local want = G.pending[id]          -- the friend set it before the prop was loaded here (or before we settled)
+        if want and pending_left > 0 then
+            pending_left = pending_left - 1
+            local sync = G.pending_sync[id]
+            G.pending[id], G.pending_sync[id] = nil, nil
+            -- a re-sync line goes only onto a copy that still looks untouched (as when it arrives: see fsmsync)
+            if not sync or (untouched(p.state) and not G.muted[id]) then
+                set_state(p, id, want, sync and "friend's, re-sync, from before it loaded here" or "friend's, from before it loaded here")
+            end
+        end
     end
     local known = {}
     for id, p in pairs(cur) do known[id] = p.state end
@@ -340,7 +372,7 @@ coop8_resync_providers = coop8_resync_providers or {}
 -- after a link restart, each game sends its props in a done-looking state, and the other applies them only where its
 -- own copy still looks untouched (2026-11-27: a closet opened and a crate broken before interactables were shared
 -- stayed "Open_PE"/"Broken" in the owner's game and "Close_PE"/"Init" in the bot's).
-local function untouched(st)
+untouched = function(st)
     st = tostring(st)
     -- done-looking words first ("Closet_00_Open_PE" is open, though "Closet" contains "Close", 2026-11-27)
     if st:find("Open") or st:find("Broken") or st:find("Break") or st:find("End") or st:find("Burn") and not st:find("NoBurn")
@@ -369,10 +401,12 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
     end
     local sid, sstate = text:match("^fsmsync (%S+) (%S+)$")
     if sid then
+        -- not settled yet (just after a load): in turn, once settled (no full read of the props meanwhile)
+        if not settled_now() then G.pending[sid], G.pending_sync[sid] = sstate, true return end
         local cur = read_props()
         local p = cur and cur[sid]
         if p and p.state ~= sstate and untouched(p.state) and not G.muted[sid] then set_state(p, sid, sstate, "friend's, re-sync")
-        elseif not p then G.pending[sid] = sstate end
+        elseif not p then G.pending[sid], G.pending_sync[sid] = sstate, true end
         return
     end
     local id, state = text:match("^fsm (%S+) (%S+)$")
@@ -382,9 +416,12 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
         local x, y, z = id:match("@(%-?[%d%.]+),(%-?[%d%.]+),(%-?[%d%.]+)$")
         if x and friend_near(tonumber(x), tonumber(y), tonumber(z), 2.5) then pcall(coop8_ghost_gesture, 3160, 1.0) end
     end
+    -- not settled yet (just after a load): in turn, once settled, two a look (review 2026-11-30: the friend's backlog
+    -- reaches us on the "press F" screen already, and props that were loaded got it all in one frame)
+    if not settled_now() then G.pending[id], G.pending_sync[id] = state, nil return end
     local cur = read_props()
     local p = cur and cur[id]
-    if p then set_state(p, id, state, "friend's") else G.pending[id] = state end
+    if p then set_state(p, id, state, "friend's") else G.pending[id], G.pending_sync[id] = state, nil end
 end
 
 -- Crates (2026-11-27, two bots in the village, crates sm83_015 at 58.1,-34.4,131.2 and 63.1,-33.1,121.0).

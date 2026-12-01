@@ -126,8 +126,9 @@ COOP8_LOOKS = {
       chain = "character/ch/ch09/3000/3000/ch09_3000.chain", part_chain = { [2] = GALLERY_COAT }, flare = { 1, 8 },
       facial = { 3, "character/ch/animation/ch09_3000/motbank/ch09_3000_facial.motbank" }, lift = 0.053,
       bank = CHRIS_BANK, bank_types = CHRIS_BANK_TYPES },
-    { key = "chris_gear", name = "Chris (tactical gear)", group = "Chris", short = "Tactical gear", dir = "character/ch/ch09/3200/",
-      parts = { "3200/ch09_3200_body", "3220/ch09_3220_face", "3240/ch09_3240_hair" },
+    -- (his eyes: the coat's; the tactical gear's own folder has none, and he had none, owner 2026-11-30)
+    { key = "chris_gear", name = "Chris (tactical gear)", group = "Chris", short = "Tactical gear", dir = "character/ch/ch09/",
+      parts = { "3200/3200/ch09_3200_body", "3200/3220/ch09_3220_face", "3000/3030/ch09_3030_eyes", "3200/3240/ch09_3240_hair" },
       facial = { 2, "character/ch/animation/ch09_3000/motbank/ch09_3000_facial.motbank" }, lift = 0.053,
       bank = CHRIS_BANK, bank_types = CHRIS_BANK_TYPES },
     { key = "chris_nv", name = "Chris (night vision)", group = "Chris", short = "Night vision", dir = "_ge/character/ch/ch01/2100/",
@@ -669,6 +670,7 @@ end
 local function self_off()
     for _, go in ipairs(SELF.objs) do pcall(go.call, go, "destroy", go) end
     SELF.objs, SELF.key, SELF.player, SELF.face, SELF.rtr, SELF.show_t, SELF.in_scene, SELF.hair = {}, nil, nil, nil, nil, nil, nil, nil
+    SELF.head, SELF.head_hidden = {}, false
     self_show_ethan()
 end
 coop8_ghost_self_off = self_off
@@ -700,8 +702,33 @@ local function self_ask_files(c, now)
     for _, p in pairs(c.part_chain or {}) do ask("via.motion.ChainResource", p) end
     if c.facial then ask("via.motion.MotionBankResource", c.facial[2]) end
 end
+-- A first-person moment in a third-person game (an event the game shows from Ethan's eyes: putting Rose in her crib,
+-- scripted events): our character's head parts are hidden while the camera is at the head, as the game keeps Ethan's
+-- own head out of its view (owner 2026-11-30: "when we go to a scripted event I can see heisenbergs face in first
+-- person"). Only the head: the arms stay, so the event's hands are our character's. Cutscenes that can be skipped
+-- still hide the whole character and show the game's own Ethan (below).
+local HEAD_PARTS = { "face", "eyes", "hair", "head", "glasses", "nightvision" }
+local function is_head_part(path)
+    local p = path:lower()
+    for _, k in ipairs(HEAD_PARTS) do if p:find(k, 1, true) then return true end end
+    return false
+end
+local HEAD_NEAR, HEAD_FAR = 0.45, 0.55   -- m from the head joint: at the head under NEAR, away again over FAR (third person
+                                         -- stands 1 m+ off; review 2026-11-30: one line flickered the head at 0.45 m)
+local function camera_at_head(player, hidden)
+    local near = coop8_test_head_near or (hidden and HEAD_FAR or HEAD_NEAR)        -- (coop8_test_head_near: bot tests)
+    local cam = sdk.get_primary_camera()
+    local cp = cam and safe(function() return cam:call("get_GameObject"):call("get_Transform"):call("get_Position") end)
+    local tr = safe(player.call, player, "get_Transform")
+    local h = tr and safe(tr.call, tr, "getJointByName", "Head")
+    local hp = h and safe(h.call, h, "get_Position")
+    if not (cp and hp) then return false end
+    return (cp.x - hp.x) ^ 2 + (cp.y - hp.y) ^ 2 + (cp.z - hp.z) ^ 2 < near * near
+end
+coop8_ghost_is_head_part = is_head_part
 local function self_build(c, player, folder)
     local ptr = player:call("get_Transform")
+    SELF.head, SELF.head_hidden = {}, false
     for i, p in ipairs(c.parts) do
         local go = new_object("coop8_self_" .. p:match("[^/]+$"), folder)
         if go then
@@ -718,8 +745,11 @@ local function self_build(c, player, folder)
             safe(tr.call, tr, "set_LocalRotation", Quaternion.new(1, 0, 0, 0))
             tr:call("set_SameJointsConstraint", true)
             SELF.objs[#SELF.objs + 1] = go
+            if is_head_part(p) then SELF.head[go] = true end
             if i == 1 then SELF.rtr = tr end
-        elseif i == 1 then
+        else
+            -- any part the engine refused: the whole build fails (the parts are found by their place in the list: the
+            -- face, the hair colour and the chains would land on the wrong meshes; review 2026-11-30)
             return false
         end
     end
@@ -749,6 +779,7 @@ local function update_self(player, now)
         -- a new player object (a load): our parts went with the old one, and so did the meshes we had switched off;
         -- forgotten without calling them (each call on a gone object is an engine exception line, t_load_quiet.py)
         SELF.objs, SELF.off, SELF.key, SELF.player, SELF.face, SELF.rtr, SELF.show_t, SELF.in_scene, SELF.hair = {}, {}, nil, nil, nil, nil, nil, nil, nil
+        SELF.head, SELF.head_hidden = {}, false
         SELF.wait_t0, SELF.failed = now, nil          -- (its own wait, as the friend's body gets: review 2026-11-30)
     end
     local c = coop8_my_look and coop8_look_by_key(coop8_my_look) or nil
@@ -770,8 +801,16 @@ local function update_self(player, now)
         if SELF.in_scene or (SELF.show_t and now >= SELF.show_t) then
             SELF.in_scene, SELF.show_t = nil, nil
             for _, go in ipairs(SELF.objs) do pcall(go.call, go, "set_DrawSelf", true) end
+            SELF.head_hidden = false
         end
-        if not SELF.show_t then self_hide_ethan(player) end
+        if not SELF.show_t then
+            self_hide_ethan(player)
+            local at_head = camera_at_head(player, SELF.head_hidden == true)
+            if at_head ~= (SELF.head_hidden == true) then
+                SELF.head_hidden = at_head
+                for go in pairs(SELF.head or {}) do pcall(go.call, go, "set_DrawSelf", not at_head) end
+            end
+        end
         start_face_of(SELF.face, now)
         tint_hair(SELF.hair, now)
         return
@@ -797,7 +836,10 @@ local function update_self(player, now)
     log("our character in third person: " .. c.name .. " (" .. #SELF.objs .. " parts)")
 end
 function coop8_ghost_self_state()
+    local heads = 0
+    for _ in pairs(SELF.head or {}) do heads = heads + 1 end
     return { key = SELF.key, objs = #SELF.objs, ethan_off = #SELF.off, face = SELF.face ~= nil and SELF.face.ok == true,
+        head_parts = heads, head_hidden = SELF.head_hidden == true,
         failed = SELF.failed, shown = SELF.key ~= nil and not SELF.in_scene and not SELF.show_t }
 end
 

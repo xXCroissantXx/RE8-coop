@@ -163,6 +163,25 @@ function coop8_running_scene_names()
     end
     return out
 end
+-- Is the scene `name` started here: a handle of that name, _IsStarted true, in a manager that isn't an enemy pool's?
+-- (review 2026-11-30: "an event is running" at 0.4 s could be another scene, or nothing yet while ours was queued)
+local function scene_started(name)
+    for _, g in ipairs(event_managers()) do
+        if not is_pool_manager(g) then
+            local list = safe(g.get_field, g, "_RunningEventHandleList")
+            local n = list and safe(list.call, list, "get_Count") or 0
+            for i = 0, n - 1 do
+                local h = safe(list.call, list, "get_Item", i)
+                if h and safe(h.get_field, h, "_IsStarted") == true then
+                    local hn = handle_name(h)
+                    if hn == name or hn:find(name, 1, true) then return true end
+                end
+            end
+        end
+    end
+    return false
+end
+coop8_story_scene_started = scene_started       -- (for the tests)
 local function scene_loaded(name)
     local scene = sdk.call_native_func(sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene")
     local arr = safe(function() return scene:call("findComponents(System.Type)", sdk.typeof("app.GameEventSetting")) end)
@@ -173,7 +192,19 @@ local function scene_loaded(name)
     return false
 end
 
--- Ours: a scene the game starts here goes to the friend.
+-- Ours: a scene the game starts here goes to the friend - a cutscene only (2026-11-30, owner: "for things like the
+-- books that interactable I don't think the player should be pulled to those"). A scene that can't be skipped is one
+-- you play in or look at something in (a book, Rose's crib, carrying her: c10e050 went back and forth between the
+-- games five times) and stays this game's own. Whether it can be skipped is known once it runs, so it is sent
+-- SHARE_AFTER s after it was asked for (the friend's game waits SCENE_MIN_WAIT for it anyway). Pure:
+local SHARE_AFTER, SHARE_GIVE_UP = 0.4, 5
+function coop8_story_share_decision(age, running, skippable)
+    if age < SHARE_AFTER then return "wait" end
+    if running then return skippable and "send" or "keep" end
+    if age > SHARE_GIVE_UP then return "drop" end          -- (it never ran here)
+    return "wait"
+end
+local to_share = {}           -- scene name -> when this game asked for it
 local m = sdk.find_type_definition("app.GameEventManager"):get_method("requestPlayEventImpl")
 sdk.hook(m, function(args)
     if coop8_story_gen ~= GEN then return end
@@ -184,7 +215,7 @@ sdk.hook(m, function(args)
     if applying == name then recent[name] = now return end
     if recent[name] and now - recent[name] < RESEND_GUARD then return end
     recent[name] = now
-    if coop8_send_event then coop8_send_event("scene " .. name) end
+    to_share[name] = now                  -- sent once it runs, if it can be skipped (the frame callback below)
 end, function(r) return r end)
 
 -- Chapter changes (2026-11-27): the in-game change is app.ChapterFolderController.requestChangeChapter_InGame(
@@ -325,6 +356,15 @@ local function can_skip()
     local es = event_system()
     return es ~= nil and safe(es.call, es, "isNoSkipEvent()") ~= true
 end
+-- Can THIS scene be skipped? EventSystemApp.isNoSkipEvent(name) answers per scene (bot A, barn, 2026-11-30: with
+-- c21e160_01 and c21e156_00 both running, isNoSkipEvent() said true, by name c21e156_00 true and c21e160_01 false).
+-- Unanswered: the current event's answer.
+local function can_skip_scene(name)
+    local es = event_system()
+    local v = es and safe(es.call, es, "isNoSkipEvent(System.String)", name)
+    if v == nil then return can_skip() end
+    return v ~= true
+end
 -- One skip at a time (2026-11-27 20:20): a skip asked twice within a second (the friend's skip passed on, and another
 -- one asked here) hit a scene that was just ending: the skip's fade-out ("EventSystemApp.requestEventSkip") never
 -- came back in, and the pause menu stayed open and locked (input forbidden "for fade"); only a restart cleared it.
@@ -355,6 +395,28 @@ local function skip_here(why)
 end
 -- A cutscene (a scene that can be skipped), as opposed to a scene you play in (carrying the baby).
 function coop8_cutscene_running(now) return coop8_event_running(now) and can_skip() end
+-- our scenes to the friend once we know they are cutscenes (to_share, above): judged once that very scene has
+-- started here (scene_started), 5 times a second
+local share_look_t = -100
+re.on_frame(function()
+    if coop8_story_gen ~= GEN or next(to_share) == nil then return end
+    local now = os.clock()
+    if now - share_look_t < 0.2 and now >= share_look_t then return end
+    share_look_t = now
+    for name, t in pairs(to_share) do
+        local running = now - t >= SHARE_AFTER and scene_started(name)
+        local d = coop8_story_share_decision(now - t, running, running and can_skip_scene(name))
+        if d == "send" then
+            to_share[name] = nil
+            if coop8_send_event then coop8_send_event("scene " .. name) end
+        elseif d == "keep" then
+            to_share[name] = nil
+            log(name .. ": not shared (it can't be skipped: a scene you play in or look at)")
+        elseif d == "drop" then
+            to_share[name] = nil
+        end
+    end
+end)
 coop8_skip_scene = function(why)          -- for the bots (a player's own skip goes through the hook below)
     if not (coop8_event_running(os.clock()) and can_skip()) then return false end
     local ok = skip_here(why or "asked")
@@ -401,6 +463,7 @@ local function read_flows()
     end
     return t
 end
+function coop8_story_pending_count() return #flow_pending end      -- (for the tests)
 coop8_story_flows = function()
     local t, out = read_flows() or {}, {}
     for k, v in pairs(t) do out[k] = v.node end
@@ -412,6 +475,20 @@ local function next_of(bt, node)
             if n:get_full_name() == node then local st = n:get_states() return st[1] and st[1]:get_full_name() end
         end
     end)
+end
+-- What to do with the friend's step `theirs` while our flow is on `ours` (2026-11-30): "push" (the friend is ahead:
+-- go on one node at a time), "drop" (we're past it: our story never goes back) or "jump" (theirs is further on but not
+-- found along our flow: put the flow there, the load's way). ahead / behind: theirs found going on from ours / ours
+-- going on from theirs. Playtest 2026-11-30 20:10:41: the friend's "c02_1_Main 550" was still waiting when the
+-- owner's game reached 700 by itself; it was taken for "not ahead" and the owner's story was put back on 550, and the
+-- cellar scene's two lycans came out 10 ms later, outside their scene (the scene had none). Node names are numbers
+-- that grow along a flow, which also tells "behind" where the flow can't be read.
+function coop8_story_step_action(ahead, behind, ours, theirs)
+    if ahead then return "push" end
+    if behind then return "drop" end
+    local o, t = tonumber(ours), tonumber(theirs)
+    if o and t and t > o then return "jump" end
+    return "drop"               -- not provably forward: our story stays (review 2026-11-30)
 end
 local function poll_flow(now)
     if now - flow_t < 0.25 then return end
@@ -494,7 +571,18 @@ local function poll_flow(now)
         hops = hops + 1
         if n == p.node then ahead = true break end
     end
-    if ahead then
+    -- and ours going on from theirs: we're past the friend's step (see coop8_story_step_action)
+    local behind = false
+    if not ahead then
+        local m2, hops2 = p.node, 0
+        while m2 and hops2 < 40 do
+            m2 = next_of(f.bt, m2)
+            hops2 = hops2 + 1
+            if m2 == f.node then behind = true break end
+        end
+    end
+    local act = coop8_story_step_action(ahead, behind, f.node, p.node)
+    if act == "push" then
         -- The 90 s below count from the last step this flow made, not from when the friend's step arrived
         -- (2026-11-28, drop-in bot test: catching up c02_1_Main 550 -> 1800 walked ~15 nodes and scenes, and the
         -- step was dropped at 1400 although it was still moving).
@@ -513,6 +601,10 @@ local function poll_flow(now)
                 if now - p.scene_t < wait then return end
             elseif now - p.scene_t < 20 then return end
         end
+        -- Only once this game has settled after a load (coop8_settled: 6 s in play). Playtest 2026-11-30: the friend
+        -- pressed F after loading into the barn siege and got three story steps in 0.5 s, with 14 props and a lycan's
+        -- death in the same second, and crashed 0.6 s later.
+        if not coop8_settled(now) then return end
         if p.pushed_from ~= f.node or now - (p.pushed_t or 0) > 5 then      -- once per node; again if nothing moved for 5 s
             p.pushed_from, p.pushed_t = f.node, now
             flow_applying[p.name] = next_of(f.bt, f.node)
@@ -525,8 +617,20 @@ local function poll_flow(now)
         if now - p.t > 90 then table.remove(flow_pending, 1) log("flow " .. p.name .. ": couldn't reach " .. p.node .. " in 90 s (stuck at " .. f.node .. "), dropped") end
         return
     end
+    if act == "jump" and not p.ahead_only and not coop8_settled(now) then return end    -- (the jump too: settled first)
     table.remove(flow_pending, 1)
     story_hop_t = now
+    if act == "drop" then
+        if not p.ahead_only then
+            log("flow " .. p.name .. " " .. p.node .. ": we're past it (on " .. f.node .. "), not going back")
+            -- Our own steps on this flow weren't sent while the friend's step waited here ("following" above): the
+            -- friend's game hears where we are now, and follows if it is behind (review 2026-11-30).
+            local more = false
+            for _, q in ipairs(flow_pending) do if q.name == p.name then more = true end end
+            if not more and coop8_send_event then coop8_send_event("flow " .. p.name .. " " .. f.node) end
+        end
+        return
+    end
     if p.ahead_only then return end         -- a re-sync line for a step we're already past: nothing to do
     flow_applying[p.name] = p.node
     local ok = tonumber(p.node) and pcall(f.c.call, f.c, "changeProgressiveNumber", tonumber(p.node), true)
@@ -605,6 +709,7 @@ re.on_frame(function()
         if nowk - skip_wanted_t > 15 then skip_wanted_t = nil
         elseif coop8_event_running(nowk) and can_skip() then skip_wanted_t = nil skip_here("the friend skipped it") end
     end
+    pcall(coop8_settled, os.clock())        -- kept up to date here: story steps and props wait for it after a load
     local okf, errf = pcall(poll_flow, os.clock())
     if not okf then log("flow poll error: " .. tostring(errf)) end
     if pending_chapter then

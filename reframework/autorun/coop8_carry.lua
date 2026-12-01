@@ -92,6 +92,8 @@ local function read_mine()
 end
 
 local mine, sent_t, poll_t = nil, -100, -100
+-- for coop8_weapons.lua: does our player carry something (the baby) as of the last look
+function coop8_carry_mine() return coop8_carry_gen == GEN and mine ~= nil end
 local function poll_send(now)
     if now - poll_t < POLL_EVERY then return end
     poll_t = now
