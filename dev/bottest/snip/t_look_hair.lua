@@ -3,6 +3,10 @@
 -- is messed up for her model") has its hair coloured (COOP8_LOOKS hair = { part, { r, g, b } }): delivered "look rose"
 -- then "look heisenberg", the hair part's Hair materials hold that colour within the wait (and Rose's Cap_Mat keeps
 -- its own); "look chris_coat": his hair keeps the colour its own material gives it (0.60 grey). Then "look ethan".
+-- Rose's hair texture is also faint: at her material's own cut-off (DissolveThreshold 0.45) most of each strand was cut
+-- away and her hair drew as a thin see-through net, front and back (owner 2026-12-01: "roses hair is still messed up";
+-- bots 2026-12-02: full strands at 0.15, the colour alone changed nothing). So her Hair materials must hold 0.15 too,
+-- and Heisenberg's keep their own 0.30.
 -- The real friend's look events are held back meanwhile (as t_look_guns).
 local function safe(f, ...) local ok, r = pcall(f, ...) if ok then return r end end
 if not (coop8_ghost_look_state and coop8_look_by_key and coop8_event_handlers) then return "FAIL: no look functions" end
@@ -25,7 +29,7 @@ local function deliver(text)
     ME.delivering = false
 end
 local scene = sdk.call_native_func(sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene")
--- { material name = { r, g, b } } of the BaseColors on the friend's part object named name
+-- { material name = { r, g, b, thr = DissolveThreshold } } of the BaseColors on the friend's part object named name
 local function colours(name)
     for _, tr in ipairs(scene:call("findComponents(System.Type)", sdk.typeof("via.Transform")):get_elements()) do
         local go = safe(tr.call, tr, "get_GameObject")
@@ -40,15 +44,20 @@ local function colours(name)
                         if v then out[safe(m.call, m, "getMaterialName", i) or i] = { v.x, v.y, v.z } end
                     end
                 end
+                for k = 0, (safe(m.call, m, "getMaterialVariableNum", i) or 0) - 1 do
+                    local c = out[safe(m.call, m, "getMaterialName", i) or i]
+                    if c and safe(m.call, m, "getMaterialVariableName", i, k) == "DissolveThreshold" then c.thr = safe(m.call, m, "getMaterialFloat", i, k) end
+                end
             end
             return out
         end
     end
 end
 local function near(a, b) return a and b and math.abs(a[1] - b[1]) < 0.01 and math.abs(a[2] - b[2]) < 0.01 and math.abs(a[3] - b[3]) < 0.01 end
-local function fmt(c) return c and string.format("(%.2f %.2f %.2f)", c[1], c[2], c[3]) or "-" end
--- want: the colour every Hair material must hold (nil: its own); keep: { material = colour } that must stay
-local function hair_phase(key, part, want, keep)
+local function fmt(c) return c and string.format("(%.2f %.2f %.2f%s)", c[1], c[2], c[3], c.thr and string.format(" cut %.2f", c.thr) or "") or "-" end
+-- want: the colour every Hair material must hold (nil: its own); keep: { material = colour } that must stay;
+-- thr: the DissolveThreshold every Hair material must hold (nil: not looked at)
+local function hair_phase(key, part, want, keep, thr)
     return { key = key, part = part, check = function()
         if coop8_ghost_look_state().built_as ~= key then return nil end
         local cols = colours(part)
@@ -59,6 +68,7 @@ local function hair_phase(key, part, want, keep)
             if is_hair then hairs = hairs + 1 end
             if want and is_hair and not near(col, want) then return nil end
             if keep and keep[mn] and not near(col, keep[mn]) then return nil end
+            if thr and is_hair and not (col.thr and math.abs(col.thr - thr) < 0.01) then return nil end
         end
         if hairs == 0 then return nil end
         local parts = {}
@@ -68,8 +78,8 @@ local function hair_phase(key, part, want, keep)
     end }
 end
 local PHASES = {
-    hair_phase("rose", "coop8_friend_ch01_6040_hair", { 0.70, 0.53, 0.36 }, { Cap_Mat = { 1, 1, 1 } }),     -- dirty blonde
-    hair_phase("heisenberg", "coop8_friend_ch03_5040_hair", { 0.30, 0.22, 0.16 }),                      -- dark brown
+    hair_phase("rose", "coop8_friend_ch01_6040_hair", { 0.70, 0.53, 0.36 }, { Cap_Mat = { 1, 1, 1 } }, 0.15),     -- dirty blonde
+    hair_phase("heisenberg", "coop8_friend_ch03_5040_hair", { 0.30, 0.22, 0.16 }, nil, 0.30),                -- dark brown
     hair_phase("chris_coat", "coop8_friend_ch09_3040_hair", nil, { Hair_Mat = { 0.6, 0.6, 0.6 } }),
 }
 deliver("look " .. PHASES[1].key)
@@ -96,4 +106,4 @@ re.on_frame(function()
     end
     deliver("look " .. PHASES[ME.i].key)
 end)
-return "running: hair colours on rose, heisenberg, chris_coat"
+return "running: hair colours (and Rose's cut-off) on rose, heisenberg, chris_coat"

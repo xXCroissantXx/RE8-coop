@@ -25,9 +25,11 @@ TESTS = [
     ("t_fp_live", None, 0, SPAWN), ("t_crouch_live", None, 0, None), ("t_ghost_parts", None, 0, None),
     ("t_long_action", "TLA2", 14, None), ("t_blink", "TBL", 14, None),
     ("t_door_near", "TDN", 16, SPAWN), ("t_door_noecho", "TNE", 12, None), ("t_door_openzero", "TDO2", 10, None),
-    ("t_door_push", "TDP2", 12, None), ("t_lockin", "TLI", 8, None),
+    # (t_lockin from the house: our player must be over LOCKIN_ME, 12 m, from its door - left where the door tests put
+    # it, it was 6 m away once, 2026-12-02, and rightly not moved)
+    ("t_door_push", "TDP2", 12, None), ("t_lockin", "TLI", 8, SPAWN),
     ("t_gimmick_pe", "TGP", 22, (4.0, -34.6, 85.0)), ("t_pe_noback", "TNB", 6, None),
-    ("t_plank_break", "TPB", 8, (108.5, -2.0, -44.5)),
+    ("t_plank_break", "TPB", 8, (108.5, -2.0, -44.5)), ("t_jack_prop", None, 0, (108.5, -2.0, -44.5)),
     ("t_no_chapter_jump", "TNJ", 26, SPAWN),
     # review fixes 2026-11-29 (instant)
     ("t_scene_other", None, 0, None), ("t_join_hostchapter", None, 0, None), ("t_goals_follow", None, 0, None),
@@ -51,6 +53,11 @@ TESTS = [
     ("t_self_guns", "TSG", 38, None),
     # Rose's and Heisenberg's hair coloured (their hair materials have none of their own; owner 2026-11-30)
     ("t_look_hair", "TLH", 66, None),
+    # a character's body under a weapon type its own clips haven't (Rose with the knife) plays Ethan's and shows
+    # (suite 2026-12-02: never ready, built again every 20 s)
+    ("t_look_knife", "TLK", 20, None),
+    # a body built again starts with no stance of its own (review 2026-12-02: "jog" kept, it jogged on as the friend walked)
+    ("t_ghost_rebuild_stance", "TGRS", 32, None),
     # v0.5.3 (playtest 2026-11-30): only key items handed over; our scenes shared only when they can be skipped;
     # joining a host who plays starts our game; a friend's story step behind ours is dropped, never jumped back to
     ("t_item_handover", None, 0, None), ("t_scene_share", None, 0, None), ("t_join_action", None, 0, None),
@@ -68,6 +75,9 @@ TESTS = [
     # poses (the friend's body, a held enemy) are blended, not stepped ("the animations for the other person being
     # grabbed appear jittery"). t_puppet_pose needs an enemy the friend's game runs and SKIPs without one; the barn
     # fight's live checks are t_barn_unstick.py, t_grab_view.py and t_barn_follow.py (two bots, the latest save).
+    # the enemies' scan from one frame never taken for the next, whatever clock its caller passes (review 2026-12-02:
+    # the ghost's frame clock against an os.clock stamp read as "this frame")
+    ("t_enemy_scan_frames", "TESF", 3, None),
     ("t_enemy_unstick", None, 0, None), ("t_enemy_pose_fmt", None, 0, None), ("t_pose_interp", None, 0, None), ("t_enemy_lines", None, 0, None), ("t_puppet_root_restore", None, 0, None), ("t_puppet_offplay", "TPO", 3, None), ("t_enemy_jaw_retry", "TJR", 3, None),
     ("t_ghost_pose_smooth", "TGS", 6, None), ("t_puppet_pose", "TPP", 6, None),
     # an extra layer the runner stops (a lycan's roar, layer 3) is let go on our copy, its blend the runner's ("the
@@ -84,6 +94,19 @@ TESTS = [
     ("t_marker", None, 0, None),
     # the Duke stays each game's own (2026-11-30, the castle save)
     ("t_merchant_own", None, 0, None),
+    # a prop one player opens is opened in the other game too: its logic state, at rest, after our own player's
+    # interaction, never a passage's (playtest 2026-11-30: a closet the owner opened showed open for the friend, who
+    # still had to open it again; two bots: t_prop_logic.py). A game whose world restarts tells the friend's, which
+    # forgets the old world's enemy marks (bots 2026-12-01: a lycan missing in one game after a load; t_eworld_load.py)
+    ("t_prop_logic_rules", None, 0, None), ("t_eworld_forget", None, 0, None),
+    ("t_eworld_kind", None, 0, None), ("t_enemy_recheck_rules", None, 0, None),
+    # the friend's snapshots taken newest only: one that lands late isn't applied over newer ones (review 2026-12-02)
+    ("t_snap_take", None, 0, None),
+    # answering a friend's hello sends our whole state without the game standing still (2026-12-02: ~1 s)
+    ("t_resync_fast", None, 0, None),
+    # Tab in play with no inventory 1.5 s later logs what the game is blocking on (an inventory that wouldn't open after
+    # rejoining, playtest 2026-11-30, never reproduced)
+    ("t_inv_diag", "TID", 5, None),
 ]
 
 
@@ -96,6 +119,7 @@ SETUP = {
     # far warps: the bot's walker takes it back to its friend (> 30 m) before the test runs (BOT_WALK.follow2 off;
     # 2026-11-30, t_plank_break found no barricade with it on)
     "t_plank_break": 'if BOT_WALK then BOT_WALK.follow2 = false end',
+    "t_jack_prop": 'if BOT_WALK then BOT_WALK.follow2 = false end',
     "t_cage_pending": 'if BOT_WALK then BOT_WALK.follow2 = false end '
                       'CP_ID = "Chapter2_1/st10_ItemSet_ResourceItem_Separetor_03/PropsSpawnInfo_ItemBoxHangingCage_002" '
                       'CP_NEAR = {23.6, -35.0, 90.8}',

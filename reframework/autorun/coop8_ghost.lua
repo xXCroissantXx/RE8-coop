@@ -38,6 +38,10 @@ local SEND_HZ = 30
 local BLEND_DIR = 12.0     -- frames to blend between directions of the same stance (Molded Together)
 local BLEND_STANCE = 16.0  -- frames to blend stand / walk / jog / crouch changes (Molded Together)
 local MIN_HOLD = 0.3       -- s a moving clip plays before a direction change (Molded Together)
+-- s the friend keeps to walking before jogging legs change to walking (from walking to jogging: at once): turning round
+-- at a jog, the friend's speed dips under the walk line for a moment (their own body plays a jog turn), and the legs
+-- went jog, walk, jog within 0.1 s at every turn (t_ghost_smooth.py 2026-12-02: 6 times in 21 s of jogging to and fro)
+local STANCE_HOLD = 0.25
 local DECIDE_EVERY = 0.1   -- s between clip decisions (Molded Together)
 local LOOKAHEAD = 0.10     -- velocity from the buffered samples just ahead of the render time
 local MOVE_START, MOVE_STOP = 0.45, 0.2   -- m/s: start and stop at different speeds (no toggling)
@@ -59,6 +63,30 @@ local SEND_WALK_BELOW = 2.0
 local POS_TAU, ROT_TAU, SNAP_DIST = 0.06, 0.08, 2.0
 local F_CROUCH, F_WALK, F_VALID = 1, 2, 4             -- stance flags in the sample's bank field
 local F_SCENE = 8          -- the sender's game is playing a cutscene (2026-11-29; CoopNet's test bot never echoes it)
+
+-- The game's clock (s): this frame's start, the same whenever in the frame it is asked for - the game's own frame
+-- times added up (via.Application ElapsedSecond: what the game moves everything by this frame), kept to os.clock
+-- (within 30 ms, or put there). The friend's samples carry it, and their body is placed by it. os.clock() itself, in
+-- re.on_frame, is read at a moment of the frame that wanders 5-20 ms (re.on_frame comes after the frame's drawing is
+-- prepared, bot A 2026-12-02), in 1 ms steps: the friend's body stepped unevenly, frame to frame at half their speed
+-- and then 1.4 times it (t_ghost_smooth.py).
+local APP_TD, APP = sdk.find_type_definition("via.Application"), sdk.get_native_singleton("via.Application")
+local function app_num(m) local ok, v = pcall(sdk.call_native_func, APP, APP_TD, m) if ok then return tonumber(v) end return nil end
+local FC = {}
+function coop8_frame_clock()
+    local n = app_num("get_FrameCount()")
+    if n == nil then return os.clock() end
+    if n == FC.n then return FC.t end
+    local t = os.clock() - (app_num("get_CurrentElapsedTimeMillisecond()") or 0) / 1000    -- this frame's start, by os.clock
+    if FC.t and n == FC.n + 1 then
+        local wall = t
+        t = FC.t + (app_num("get_ElapsedSecond()") or 0)
+        if math.abs(wall - t) > 0.03 then t = wall else t = t + (wall - t) * 0.02 end
+    end
+    FC.n, FC.t = n, t
+    return t
+end
+re.on_pre_application_entry("UpdateBehavior", function() if coop8_ghost_gen == GEN then coop8_frame_clock() end end)
 
 -- Clips in Ethan's third-person bank (ch01_1000_Hands, bank 0), listed in game 2026-11-26 (coop8_motions.txt).
 local CLIP = {
@@ -105,10 +133,14 @@ local PARTS = {   -- root first; the others follow its joints (SameJointsConstra
 --   flare    { bone, degrees }: a coat on a chain doesn't drape over what is under it as the game's cloth does (Chris's
 --            holster showed through his coat, owner 2026-11-30): each strand's coat_N_<bone> is turned outward from the
 --            hip by that much before drawing (8 degrees covered it on bot B; 14 flared the coat too wide)
---   hair     { part, { r, g, b } }: that part's hair materials get this colour (tint_hair). Rose's and Heisenberg's
---            hair materials have no colour of their own (BaseColor 1, 1, 1; Ethan's and Chris's carry theirs): the
---            game colours them where it builds them, and built from the files they drew pale, white-blond strands
---            (owner 2026-11-30: "roses hair is messed up for her model"). Rose's is blonde, Heisenberg's dark brown
+--   hair     { part, { r, g, b }, { variable = value } }: that part's hair materials get this colour and these float
+--            values (tint_hair). Rose's and Heisenberg's hair materials have no colour of their own (BaseColor 1, 1, 1;
+--            Ethan's and Chris's carry theirs): the game colours them where it builds them, and built from the files
+--            they drew pale, white-blond strands (owner 2026-11-30: "roses hair is messed up for her model"). Rose's is
+--            blonde, Heisenberg's dark brown. Rose's hair texture is also faint: at her material's own cut-off
+--            (DissolveThreshold 0.45) most of each strand was cut away and her hair drew as a thin see-through net,
+--            front and back (owner 2026-12-01: "roses hair is still messed up"); at 0.15 it draws full strands (bots
+--            2026-12-02; ray tracing, the dither range and the game's mesh flags changed nothing)
 --   (guns)   none: a character holds its player's real guns, in hand and stowed on the back (coop8_weapons.lua;
 --            owner 2026-11-30: "he is using his weapon kits not the guns I actually have"; v0.4.5 to v0.5.1 drew the
 --            character's own weapons of the same kind instead)
@@ -144,7 +176,8 @@ COOP8_LOOKS = {
       parts = { "6000/ch01_6000_body", "6001/ch01_6001_jacket", "6004/ch01_6004_slingbelt", "6020/ch01_6020_rose_face",
           "6030/ch01_6030_rose_eyes", "6040/ch01_6040_hair", "6050/ch01_6050_hand_r", "6060/ch01_6060_hand_l" },
       chain = "_ge/character/ch/ch01/6000/6000/ch01_6000_player.chain", jcns = { "_ge/character/ch/ch01/6000/6000/ch01_6000.jcns" },
-      facial = { 4, "_ge/character/ch/animation/ch01_6000/motbank/ch01_6000_facial.motbank" }, lift = -0.028, hair = { 6, { 0.70, 0.53, 0.36 } },
+      facial = { 4, "_ge/character/ch/animation/ch01_6000/motbank/ch01_6000_facial.motbank" }, lift = -0.028,
+      hair = { 6, { 0.70, 0.53, 0.36 }, { DissolveThreshold = 0.15 } },
       bank = "_ge/character/ch/animation/ch01_6000/motbank/ch01_6000bank.motbank", bank_types = { [0] = true, [100] = true, [115] = true, [200] = true } },
     { key = "heisenberg", name = "Heisenberg", dir = "character/ch/ch03/5000/",
       parts = { "5000/ch03_5000_body", "5001/ch03_5001_gpucloth", "5020/ch03_5020_face", "5030/ch03_5030_eyes",
@@ -215,6 +248,9 @@ local LOOK = { key = "ethan", res = {} }
 local function destroy_ghost()
     for _, go in ipairs(G.objs) do pcall(go.call, go, "destroy", go) end
     G.objs, G.root, G.rtr, G.motion, G.layer, G.cur_clip = {}, nil, nil, nil, nil, nil
+    -- the legs' clip memory goes with the body: kept, a body built again jogged on for STANCE_HOLD while the friend
+    -- walked, and took its first clip as a change of direction (review 2026-12-02, t_ghost_rebuild_stance)
+    G.stance, G.walk_t = nil, nil
     G.state, G.shown, G.look_key, G.lift, G.face, G.flare, G.hair = "none", false, nil, 0, nil, nil, nil
     G.banks, G.bank_types, G.bank_kind = nil, nil, nil
 end
@@ -230,7 +266,7 @@ end
 function coop8_ghost_where()
     if coop8_ghost_gen ~= GEN then return nil, nil end
     local S = G.smooth
-    if not (G.shown and S and S.t and os.clock() - S.t < 0.25 and os.clock() >= S.t) then return nil, nil end
+    if not (G.shown and S and S.t and os.clock() - S.t < 0.25 and os.clock() >= S.t - 0.05) then return nil, nil end
     local head = nil
     if G.rtr then
         local j = safe(G.rtr.call, G.rtr, "getJointByName", "Head")
@@ -471,11 +507,11 @@ local function add_face(go, bank_path)
     safe(fmo.call, fmo, "setupMotionBank")
     return { layer = ftl }
 end
--- A character's hair colour (COOP8_LOOKS hair): its hair part's "...Hair..." materials (not Rose's cap) get it once
--- the part's material has loaded (tint_hair, looked at twice a second, 10 s at most).
+-- A character's hair colour and values (COOP8_LOOKS hair): its hair part's "...Hair..." materials (not Rose's cap) get
+-- them once the part's material has loaded (tint_hair, looked at twice a second, 10 s at most).
 local function hair_of(objs, c)
     local go = c and c.hair and objs[c.hair[1]]
-    return go and { go = go, rgb = c.hair[2] } or nil
+    return go and { go = go, rgb = c.hair[2], vars = c.hair[3] } or nil
 end
 local function tint_hair(h, now)
     if not h or h.done or now < (h.next_t or 0) then return end
@@ -487,8 +523,11 @@ local function tint_hair(h, now)
         for i = 0, (safe(m.call, m, "get_MaterialNum") or 0) - 1 do
             if (safe(m.call, m, "getMaterialName", i) or ""):find("Hair") then
                 for k = 0, (safe(m.call, m, "getMaterialVariableNum", i) or 0) - 1 do
-                    if safe(m.call, m, "getMaterialVariableName", i, k) == "BaseColor" and pcall(m.call, m, "setMaterialFloat4", i, k, col) then
+                    local vn = safe(m.call, m, "getMaterialVariableName", i, k)
+                    if vn == "BaseColor" and pcall(m.call, m, "setMaterialFloat4", i, k, col) then
                         n = n + 1
+                    elseif vn and h.vars and h.vars[vn] then
+                        pcall(m.call, m, "setMaterialFloat", i, k, h.vars[vn] + 0.0)   -- a float: an integer arrives as garbage
                     end
                 end
             end
@@ -557,6 +596,10 @@ local function build_ghost(player)
     local bank = own and pm and safe(pm.call, pm, "get_MotionBankAsset") or tps_asset("bank")
     local cbank = c and c.bank and file_holder("via.motion.MotionBankResource", "via.motion.MotionBankResourceHolder", c.bank)
     G.banks, G.bank_types, G.bank_kind = cbank and { own = cbank, ethan = bank } or nil, c and c.bank_types or nil, cbank and "own" or "ethan"
+    -- Ethan's, kept for the weapon types the character has no clips for, is held too: the holder the player's Motion
+    -- hands out was gone a moment later, and the body switched to it had no bank at all - Rose with the knife in hand
+    -- never got ready and was built again every 20 s, unseen (t_look_knife, 2026-12-02; v0.5.6 too)
+    if cbank and bank then safe(bank.add_ref, bank) end
     if cbank then bank = cbank end
     if bank then safe(bank.add_ref, bank); mo:call("set_MotionBankAsset", bank) end
     local jm = own and pm and safe(pm.call, pm, "get_JointMap") or tps_asset("jmap")
@@ -658,6 +701,11 @@ function coop8_ghost_look_state()
     return { key = LOOK.key, dressed = dressed, built_as = G.look_key, objs = dressed and G.objs or {}, failed = LOOK.failed,
         lift = G.lift or 0, face = G.face ~= nil and G.face.ok == true,
         waiting = LOOK.key ~= "ethan" and G.look_key ~= LOOK.key and LOOK.failed ~= LOOK.key }
+end
+-- for the bot tests: the body's state, the legs' clip memory and when it was last placed (the frame clock's reading;
+-- t_ghost_rebuild_stance, t_ghost_load_place)
+function coop8_ghost_body_state()
+    return { state = G.state, stance = G.stance, walk_t = G.walk_t, placed_t = G.smooth and G.smooth.t }
 end
 
 -- Our own character in third person (2026-11-30, owner: "even though he showed up for the bot the friend bot the
@@ -1101,16 +1149,39 @@ end
 -- coop8_event_handlers to receive the friend's.
 coop8_event_handlers = coop8_event_handlers or {}
 coop8_ev_out = coop8_ev_out or { seq = (os.time() % 1000000) * 1000, lines = {} }
-function coop8_send_event(text, quiet)
-    -- drop-in (coop8_join.lua): while this game is joining a friend, only the join talk goes out, so nothing from
-    -- the joiner's own save (its story, chapter, doors...) can move the friend's game
-    if coop8_join_allows and not coop8_join_allows(text) then return end
-    local E = coop8_ev_out
-    E.seq = E.seq + 1
-    E.lines[#E.lines + 1] = E.seq .. "\t" .. text
-    while #E.lines > 200 do table.remove(E.lines, 1) end
+-- Several events at once: one write of the file and one log line (why: what they are; nil logs nothing). The re-sync
+-- (~180 lines) went out one by one, each rewriting the file and logging, about 5 ms a line: the game stood still for a
+-- second whenever a friend joined or came back (2026-12-02). The file keeps the newest 200 lines, and every line from
+-- the last 2 s: CoopNet looks ~500 times a second and sends each new id once, so a line pushed out before it looked (a
+-- burst of over 200) was never sent. Returns how many went out.
+function coop8_send_events(texts, why)
+    local E, now, n = coop8_ev_out, os.clock(), 0
+    E.at = E.at or {}                                   -- when each line was queued (os.clock)
+    for _, text in ipairs(texts) do
+        -- drop-in (coop8_join.lua): while this game is joining a friend, only the join talk goes out, so nothing from
+        -- the joiner's own save (its story, chapter, doors...) can move the friend's game
+        if not coop8_join_allows or coop8_join_allows(text) then
+            E.seq = E.seq + 1
+            E.lines[#E.lines + 1] = E.seq .. "\t" .. text
+            E.at[#E.lines] = now
+            n = n + 1
+        end
+    end
+    if n == 0 then return 0 end
+    local drop = 0
+    while #E.lines - drop > 200 and (E.at[drop + 1] or 0) < now - 2 do drop = drop + 1 end
+    if drop > 0 then
+        local lines, at = {}, {}
+        for i = drop + 1, #E.lines do lines[#lines + 1], at[#lines + 1] = E.lines[i], E.at[i] end
+        E.lines, E.at = lines, at
+    end
     fs.write("coopnet_ev_out.txt", table.concat(E.lines, "\n") .. "\n")
-    if not quiet then log("sent: " .. text) end       -- (quiet: frequent lines such as the health share)
+    if why then log("sent " .. n .. " lines: " .. why) end
+    return n
+end
+function coop8_send_event(text, quiet)
+    -- (quiet: frequent lines such as the health share)
+    if coop8_send_events({ text }) == 1 and not quiet then log("sent: " .. text) end
 end
 
 -- Network files ---------------------------------------------------------------------------------------------
@@ -1207,7 +1278,17 @@ local last_t = -1e9
 local offset = nil      -- local clock minus friend clock (smallest seen = least delayed)
 local last_rx_text = nil
 local last_arrival = -1e9
-local last_snap_seq = nil
+-- Whether to apply the friend's snapshot ("seq <seq>", "t <their clock>"): not the one applied last, nor an older one
+-- (review 2026-12-02: when the friend's game starts sending us parts, a whole snapshot it sent just before can land
+-- after newer ones; applied, the enemies and a held pose stepped back, and a second or more back their buffers started
+-- over). A clock over 5 s behind is the friend's game started again (their scripts reloaded keep the clock).
+function coop8_snap_take(st, seq, t)
+    if not seq or seq == st.seq then return false end
+    if t and st.t and t < st.t and t > st.t - 5 then return false end
+    st.seq, st.t = seq, t
+    return true
+end
+local snap_taken = {}
 coop8_snapshot_providers = coop8_snapshot_providers or {}
 coop8_snapshot_handlers = coop8_snapshot_handlers or {}
 -- The friend's newest sample (for the other scripts: who is nearer to an enemy...), or nil when the link is quiet.
@@ -1227,14 +1308,15 @@ coop8_resync_providers = coop8_resync_providers or {}
 local resync_t, hello_t, status_t2, friend_was_here = -100, -100, 0, false
 function coop8_send_resync(why)
     local now = os.clock()
-    if now - resync_t < 10 or not coop8_send_event then return end
+    if now - resync_t < 10 or not coop8_send_events then return end
     resync_t = now
-    local n = 0
+    local all = {}
     for _, f in ipairs(coop8_resync_providers) do
         local ok, lines = pcall(f)
-        if ok and lines then for _, l in ipairs(lines) do coop8_send_event(l) n = n + 1 end end
+        if ok and lines then for _, l in ipairs(lines) do all[#all + 1] = l end end
     end
-    log("re-sync sent (" .. tostring(why) .. "): " .. n .. " lines")
+    -- in one go (2026-12-02: line by line, the game stood still for a second)
+    coop8_send_events(all, "the re-sync (" .. tostring(why) .. ")")
 end
 -- the hello after our link restarted is owed until a hello goes out: one sent less than 10 s before (a load's) held
 -- it back, and it was never sent again (review M11, 2026-11-29), though the friend's answer to that earlier one may
@@ -1364,8 +1446,7 @@ local function read_rx(now)
             if line:sub(1, 4) == "seq " then snap_seq = tonumber(line:sub(5))
             elseif line:sub(1, 2) == "t " then snap_time = tonumber(line:sub(3))
             elseif line == "end" then
-                if snap_seq and snap_seq ~= last_snap_seq then
-                    last_snap_seq = snap_seq
+                if coop8_snap_take(snap_taken, snap_seq, snap_time) then
                     for _, h in ipairs(coop8_snapshot_handlers or {}) do
                         local ok, err = pcall(h, snap_lines, snap_time, now)
                         if not ok then log("snapshot handler error: " .. tostring(err)) end
@@ -1436,6 +1517,40 @@ local function sample_at(t)
     return b.px + (b.px - a.px) / span * dt, b.py, b.pz + (b.pz - a.pz) / span * dt, b.qx, b.qy, b.qz, b.qw, b.flags
 end
 
+-- The friend's body is put in place before the game's late update, at this frame's start on the game's clock: it moves
+-- by what everything else moves by this frame, and is drawn this frame. (Until 2026-12-02 it was placed in re.on_frame,
+-- after the frame's drawing was prepared, at os.clock: drawn a frame late, stepping unevenly - t_ghost_smooth.py.)
+-- re.on_frame decides whether it is placed (G.place).
+local function place_body(now)
+    if G.state ~= "ready" or not G.place or offset == nil or not G.rtr then return end
+    local px, py, pz, qx, qy, qz, qw = sample_at(now - offset - DELAY)
+    if not px then return end
+    -- ease the rendered pose toward the sample; snap on a big jump (load, teleport) or the first frame
+    local S = G.smooth
+    local fdt = S and math.max(0, math.min(0.1, now - S.t)) or 0
+    if not S or (px - S.x) ^ 2 + (pz - S.z) ^ 2 > SNAP_DIST * SNAP_DIST then
+        S = { x = px, y = py, z = pz, qx = qx, qy = qy, qz = qz, qw = qw }
+    else
+        local kp, kr = 1 - math.exp(-fdt / POS_TAU), 1 - math.exp(-fdt / ROT_TAU)
+        S.x, S.y, S.z = S.x + (px - S.x) * kp, S.y + (py - S.y) * kp, S.z + (pz - S.z) * kp
+        S.qx, S.qy, S.qz, S.qw = nlerp(S, { qx = qx, qy = qy, qz = qz, qw = qw }, kr)
+    end
+    S.t, G.smooth = now, S
+    G.rtr:call("set_Position", Vector3f.new(S.x, S.y + (G.lift or 0), S.z))     -- (a character's lift, COOP8_LOOKS)
+    G.rtr:call("set_Rotation", Quaternion.new(S.qw, S.qx, S.qy, S.qz))   -- REFramework Quaternion.new is (w, x, y, z)
+end
+re.on_pre_application_entry("LateUpdateBehavior", function()
+    if coop8_ghost_gen ~= GEN then return end
+    -- not while a load or scene change runs, as for the aim bend and the pose: the body goes with a load (calls on it
+    -- then throw), and this comes before re.on_frame sees our player gone and removes it (review 2026-12-02: placed in
+    -- 722 frames of a load, t_ghost_load_place.py)
+    if not get_player() or (coop8_in_play and not coop8_in_play()) then return end
+    local stm = sdk.get_managed_singleton("app.SceneTransitionManager")
+    if stm and safe(stm.call, stm, "get_isRunningTransition") == true then return end
+    local ok, err = pcall(place_body, coop8_frame_clock())
+    if not ok and not G.place_err then G.place_err = true log("place error: " .. tostring(err)) end
+end)
+
 -- Per frame ---------------------------------------------------------------------------------------------------
 local prev = nil
 local status_t = 0   -- (unused since first person works, 2026-11-29)
@@ -1444,7 +1559,7 @@ local RX_HZ, rx_t = 30, -1
 re.on_frame(function()
     if coop8_ghost_gen ~= GEN then return end
     local ok, err = pcall(function()
-        local now = os.clock()
+        local now = coop8_frame_clock()
         local player = get_player()
         if not player then
             if G.state ~= "none" then destroy_ghost() end
@@ -1501,6 +1616,7 @@ re.on_frame(function()
         if not okh and not G.hair_err then G.hair_err = true log("hair error: " .. tostring(errh)) end
 
         -- ready: place and animate
+        G.place = false
         if offset == nil or now - last_arrival > HIDE_AFTER then
             set_drawn(false) prev = nil G.smooth = nil
             -- the friend's link went quiet: whatever action they were in is over here (the re-sync on their return
@@ -1517,19 +1633,8 @@ re.on_frame(function()
         -- ... and while a cutscene runs in the FRIEND's game (owner 2026-11-29: hide the body in scenes so it never
         -- blocks anything; before, it stood frozen in the second before the scene started here too)
         if coop8_ghost_hide_for_scene(flags, false) then set_drawn(false) G.smooth = nil return end
-        -- ease the rendered pose toward the sample; snap on a big jump (load, teleport) or the first frame
-        local S = G.smooth
-        local fdt = S and math.max(0, math.min(0.1, now - S.t)) or 0
-        if not S or (px - S.x) ^ 2 + (pz - S.z) ^ 2 > SNAP_DIST * SNAP_DIST then
-            S = { x = px, y = py, z = pz, qx = qx, qy = qy, qz = qz, qw = qw }
-        else
-            local kp, kr = 1 - math.exp(-fdt / POS_TAU), 1 - math.exp(-fdt / ROT_TAU)
-            S.x, S.y, S.z = S.x + (px - S.x) * kp, S.y + (py - S.y) * kp, S.z + (pz - S.z) * kp
-            S.qx, S.qy, S.qz, S.qw = nlerp(S, { qx = qx, qy = qy, qz = qz, qw = qw }, kr)
-        end
-        S.t, G.smooth = now, S
-        G.rtr:call("set_Position", Vector3f.new(S.x, S.y + (G.lift or 0), S.z))     -- (a character's lift, COOP8_LOOKS)
-        G.rtr:call("set_Rotation", Quaternion.new(S.qw, S.qx, S.qy, S.qz))   -- REFramework Quaternion.new is (w, x, y, z)
+        G.place = true                                  -- placed before the late update from the next frame on
+        if not G.smooth then place_body(now) end        -- (shown again: in place before it is drawn)
         set_drawn(true)
         -- Clip choice (Molded Together auto_animate), at most every DECIDE_EVERY s.
         if now - (G.decide_t or 0) < DECIDE_EVERY then return end
@@ -1548,6 +1653,10 @@ re.on_frame(function()
             stance, want, G.dir = crouch and "crouch" or "stand", crouch and CLIP.crouch or CLIP.stand, nil
         else
             local jog = (has and not crouch and (flags & F_WALK) == 0) or (not has and G.speed > JOG_SPEED)
+            if not crouch and G.stance == "jog" and not jog then
+                G.walk_t = G.walk_t or now
+                if now - G.walk_t < STANCE_HOLD then jog = true end          -- not yet (STANCE_HOLD)
+            else G.walk_t = nil end
             -- direction of travel relative to facing: characters face +Z and their right-hand side is -X
             -- (Molded Together's note; v3 used +X as right and played the side-walks mirrored: planted toes slid
             -- ~2 m/s against the travel, run 34)

@@ -430,7 +430,252 @@ static class Tests
             Expect(bad, Get(Kv(s.StateText()), "peerName") == "Stranger", "peerName '" + Get(Kv(s.StateText()), "peerName") + "'");
             return bad;
         });
+        // Big snapshots in quick packets (2026-12-02). Village's Steam (legacy P2P) sends a packet over 1200 bytes
+        // reliably: in a big fight (many lycans' "e" lines) one lost packet held back every snapshot after it until
+        // it was sent again, and the lycans hitched. To a friend whose plugin can put them together, snapshots go as
+        // parts of at most 1200 bytes each ("R8S2"); the friend's plugin (SnapJoin) keeps only the newest.
+        Run("sim_big_packets_reliable", () =>
+        {
+            // the bots' test link (udpSim) treats packets as Steam does, so the hitch shows there too
+            var bad = new List<string>();
+            byte[] Pkt(string magic, int n) { var b = new byte[n]; System.Text.Encoding.ASCII.GetBytes(magic).CopyTo(b, 0); return b; }
+            Expect(bad, CoopNet.SimReliable(Pkt("R8E1", 40)), "an event isn't reliable");
+            Expect(bad, CoopNet.SimReliable(Pkt("R8P1", 40)), "a party line isn't reliable");
+            Expect(bad, !CoopNet.SimReliable(Pkt("R8S1", 1200)), "a 1200-byte snapshot is reliable");
+            Expect(bad, CoopNet.SimReliable(Pkt("R8S1", 1201)), "a 1201-byte snapshot isn't reliable (Steam's legacy P2P sends it so)");
+            Expect(bad, !CoopNet.SimReliable(Pkt("R8C2", 64)), "a sample is reliable");
+            return bad;
+        });
+        // Parts go only to a friend whose plugin says (every 2 s, "R8K1") that it can put them together; then every
+        // snapshot goes in parts (one, for a small one), numbered by run (new each time the plugin starts) and id, so
+        // the friend keeps only the newest. A friend with an older plugin gets "R8S1" + the text, as before.
+        Run("snap_old_friend_one_packet", () =>
+        {
+            var bad = new List<string>();
+            var body = Bytes(3000);
+            var p = CoopNet.SnapPackets(body, false, 1, 1);
+            Expect(bad, p.Count == 1 && Ascii(p[0], 0, 4) == "R8S1" && Same(p[0], 4, body), "not one \"R8S1\" + the text, as an older plugin reads it");
+            return bad;
+        });
+        Run("snap_small_one_part", () =>
+        {
+            var bad = new List<string>();
+            var body = Bytes(1000);
+            var p = CoopNet.SnapPackets(body, true, 1, 1);
+            Expect(bad, p.Count == 1 && Ascii(p[0], 0, 4) == "R8S2" && p[0].Length <= 1200, p.Count + " packets (want one \"R8S2\")");
+            var j = new SnapJoin();
+            Expect(bad, p.Count == 1 && j.Add(p[0]) == System.Text.Encoding.UTF8.GetString(body), "a one-part snapshot wasn't given at once");
+            return bad;
+        });
+        Run("snap_big_in_parts", () =>
+        {
+            var bad = new List<string>();
+            var body = Bytes(3000);
+            var p = CoopNet.SnapPackets(body, true, 1, 77);
+            Expect(bad, p.Count == 3, p.Count + " packets for 3000 bytes (want 3)");
+            Expect(bad, p.All(x => x.Length <= 1200), "a packet over 1200 bytes: " + string.Join(",", p.Select(x => x.Length)));
+            Expect(bad, p.All(x => Ascii(x, 0, 4) == "R8S2"), "a part without \"R8S2\"");
+            var j = new SnapJoin();
+            string got = null; int gotAt = -1;
+            var order = new[] { 2, 0, 1 };                               // (any order: quick packets can swap)
+            for (int k = 0; k < order.Length && order[k] < p.Count; k++) { var r = j.Add(p[order[k]]); if (r != null) { got = r; gotAt = k; } }
+            Expect(bad, gotAt == 2, "whole at part " + gotAt + " (want: when the last one came in)");
+            Expect(bad, got == System.Text.Encoding.UTF8.GetString(body), "put back wrong");
+            Expect(bad, p.Count < 2 || j.Add(p[1]) == null, "a late copy of a part gave the snapshot again");
+            return bad;
+        });
+        Run("snap_part_lost", () =>
+        {
+            var bad = new List<string>();
+            var j = new SnapJoin();
+            var a = CoopNet.SnapPackets(Bytes(2500), true, 1, 5);
+            var b = CoopNet.SnapPackets(Bytes(2600), true, 1, 6);
+            Expect(bad, j.Add(a[0]) == null && j.Add(a[2]) == null, "a snapshot missing a part came through");
+            string got = null;
+            foreach (var x in b) got = j.Add(x) ?? got;
+            Expect(bad, got != null && got.Length == 2600, "the next one wasn't put together");
+            Expect(bad, j.Lost == 1, "lost " + j.Lost + " (want 1: the one missing a part)");
+            return bad;
+        });
+        Run("snap_late_part_ignored", () =>
+        {
+            var bad = new List<string>();
+            var j = new SnapJoin();
+            var a = CoopNet.SnapPackets(Bytes(2500), true, 1, 5);
+            var b = CoopNet.SnapPackets(Bytes(2500), true, 1, 6);
+            j.Add(b[0]);
+            Expect(bad, a.All(x => j.Add(x) == null), "an older snapshot came through after a newer one began");
+            string got = null;
+            for (int k = 1; k < b.Count; k++) got = j.Add(b[k]) ?? got;
+            Expect(bad, got != null, "the newer one was dropped for the older one's parts");
+            return bad;
+        });
+        Run("snap_small_after_big", () =>
+        {
+            // a small snapshot overtakes the last part of the big one before it: the big one, older, isn't given after it
+            var bad = new List<string>();
+            var j = new SnapJoin();
+            var big = CoopNet.SnapPackets(Bytes(2500), true, 1, 7);
+            var small = CoopNet.SnapPackets(Bytes(500), true, 1, 8);
+            j.Add(big[0]); j.Add(big[1]);
+            Expect(bad, j.Add(small[0]) != null, "the newer small one wasn't given");
+            Expect(bad, j.Add(big[2]) == null, "the older big one was given after the newer one");
+            return bad;
+        });
+        Run("snap_sender_restarted", () =>
+        {
+            // the friend's plugin started again (a game restart, a plugin reload): a new run, its ids from 0 again
+            var bad = new List<string>();
+            var j = new SnapJoin();
+            foreach (var x in CoopNet.SnapPackets(Bytes(2500), true, 1, 900000)) j.Add(x);
+            string got = null;
+            foreach (var x in CoopNet.SnapPackets(Bytes(2500), true, 2, 0)) got = j.Add(x) ?? got;
+            Expect(bad, got != null, "the first snapshot after the friend's plugin started again was ignored");
+            return bad;
+        });
+        Run("snap_restart_no_splice", () =>
+        {
+            // a snapshot missing a part when the friend's plugin started again, then the new run's snapshot with the
+            // same id and part count: the new one comes through whole, with nothing of the old one in it
+            var bad = new List<string>();
+            var j = new SnapJoin();
+            var old = CoopNet.SnapPackets(Bytes(2500), true, 1, 40);
+            var body = new byte[2500];
+            for (int i = 0; i < body.Length; i++) body[i] = (byte)('A' + i % 26);
+            var neu = CoopNet.SnapPackets(body, true, 2, 40);
+            j.Add(old[0]); j.Add(old[1]);
+            string got = null;
+            foreach (var x in neu) got = j.Add(x) ?? got;
+            Expect(bad, got == System.Text.Encoding.UTF8.GetString(body), "the new run's snapshot came through " + (got == null ? "not at all" : "mixed with the old one's parts"));
+            return bad;
+        });
+        Run("snap_late_part_from_before_restart", () =>
+        {
+            // a late part of the old run after the new run began: dropped, and the new run's snapshot still comes through
+            var bad = new List<string>();
+            var j = new SnapJoin();
+            var old = CoopNet.SnapPackets(Bytes(2500), true, 1, 40);
+            var neu = CoopNet.SnapPackets(Bytes(2500), true, 2, 0);
+            j.Add(old[0]);
+            j.Add(neu[0]);
+            Expect(bad, j.Add(old[1]) == null && j.Add(old[2]) == null, "the old run's late parts came through");
+            string got = null;
+            for (int k = 1; k < neu.Count; k++) got = j.Add(neu[k]) ?? got;
+            Expect(bad, got != null, "the new run's snapshot was dropped for the old run's late parts");
+            return bad;
+        });
+        Run("snap_late_part_two_restarts_back", () =>
+        {
+            // the friend's plugin started again twice, then a very late part of its first run comes in: dropped, and
+            // the newest run's snapshots still come through (an earlier run never takes over again)
+            var bad = new List<string>();
+            var j = new SnapJoin();
+            var first = CoopNet.SnapPackets(Bytes(2500), true, 1, 3);
+            foreach (var x in CoopNet.SnapPackets(Bytes(2500), true, 1, 2)) j.Add(x);
+            foreach (var x in CoopNet.SnapPackets(Bytes(2500), true, 2, 0)) j.Add(x);
+            foreach (var x in CoopNet.SnapPackets(Bytes(2500), true, 3, 0)) j.Add(x);
+            j.Add(first[0]);
+            string got = null;
+            foreach (var x in CoopNet.SnapPackets(Bytes(2500), true, 3, 1)) got = j.Add(x) ?? got;
+            Expect(bad, got != null, "the newest run's next snapshot was dropped after a part from two runs back");
+            return bad;
+        });
+        Run("snap_biggest", () =>
+        {
+            var bad = new List<string>();
+            var p = CoopNet.SnapPackets(Bytes(6000), true, 1, 9);         // (CoopNet sends none bigger)
+            Expect(bad, p.Count == 6 && p.All(x => x.Length <= 1200), p.Count + " parts: " + string.Join(",", p.Select(x => x.Length)));
+            var j = new SnapJoin(); string got = null;
+            foreach (var x in p) got = j.Add(x) ?? got;
+            Expect(bad, got != null && got.Length == 6000, "6000 bytes not put back");
+            return bad;
+        });
+        Run("snap_parts_per_friend", () =>
+        {
+            // parts to each friend whose plugin keeps saying (every 2 s) that it can put them together, the snapshot whole
+            // to the others: a friend who never says it (an older plugin, or one from an earlier game who isn't here)
+            // mustn't turn parts off for the rest (review 2026-12-02)
+            var bad = new List<string>();
+            long now = 100000;
+            ulong[] none = { 0, 0, 0, 0 };                                   // udp link: friend 1, no Steam ids
+            Expect(bad, !CoopNet.PartsTo(false, none, new long[] { 0, 0, 0, 0 }, 1, now), "parts to a friend that never said it can");
+            Expect(bad, CoopNet.PartsTo(false, none, new long[] { 0, now - 3000, 0, 0 }, 1, now), "no parts to a friend that said so 3 s ago");
+            Expect(bad, !CoopNet.PartsTo(false, none, new long[] { 0, now - 11000, 0, 0 }, 1, now), "parts to a friend that last said so 11 s ago");
+            Expect(bad, !CoopNet.PartsTo(false, none, new long[] { 0, now, now, now }, 2, now), "parts to slot 2 of a udp link");
+            ulong[] two = { 0, 76561198000000001, 76561198000000002, 0 };   // Steam: friends 1 and 2
+            var quiet2 = new long[] { 0, now - 1000, 0, 0 };                 // friend 2 never said it can
+            Expect(bad, CoopNet.PartsTo(true, two, quiet2, 1, now), "no parts to friend 1 because friend 2 never said it can");
+            Expect(bad, !CoopNet.PartsTo(true, two, quiet2, 2, now), "parts to friend 2, who never said it can");
+            Expect(bad, CoopNet.PartsTo(true, two, new long[] { 0, now - 1000, now - 2000, 0 }, 2, now), "no parts to friend 2, who can");
+            Expect(bad, !CoopNet.PartsTo(true, none, new long[] { 0, now, now, now }, 1, now), "parts to an empty slot");
+            return bad;
+        });
+        Run("snap_far_id_recovers", () =>
+        {
+            // a part with an id far ahead (garbled, or a stranger's) mustn't hold every later snapshot back for good
+            var bad = new List<string>();
+            var j = new SnapJoin();
+            j.Add(CoopNet.SnapPackets(Bytes(2000), true, 7, 0xFFFFFFF0)[0]);   // half of a far-off snapshot
+            int got = 0;
+            for (uint id = 1; id <= 40; id++) if (j.Add(CoopNet.SnapPackets(Bytes(100), true, 7, id)[0]) != null) got++;
+            Expect(bad, got >= 1, "none of 40 snapshots came through after a far-off id");
+            return bad;
+        });
+        Run("snap_unseen_old_run_recovers", () =>
+        {
+            // a friend who just joined gets the new run's parts, then a late part of an older run it never saw: that
+            // older run mustn't hold the new one back for good
+            var bad = new List<string>();
+            var j = new SnapJoin();
+            Expect(bad, j.Add(CoopNet.SnapPackets(Bytes(100), true, 9, 5)[0]) != null, "run 9's first snapshot not taken");
+            j.Add(CoopNet.SnapPackets(Bytes(2000), true, 8, 70)[0]);           // half of a snapshot of run 8, late
+            int got = 0;
+            for (uint id = 6; id <= 45; id++) if (j.Add(CoopNet.SnapPackets(Bytes(100), true, 9, id)[0]) != null) got++;
+            Expect(bad, got >= 1, "none of 40 snapshots of run 9 came through after a late part of run 8");
+            return bad;
+        });
+        Run("snap_heavy_loss_still_joins", () =>
+        {
+            // 40 three-part snapshots each missing a part, then a whole one: it comes through
+            var bad = new List<string>();
+            var j = new SnapJoin();
+            for (uint id = 1; id <= 40; id++)
+            {
+                var p = CoopNet.SnapPackets(Bytes(3000), true, 4, id);
+                j.Add(p[0]); j.Add(p[2]);
+            }
+            string got = null;
+            foreach (var x in CoopNet.SnapPackets(Bytes(3000), true, 4, 41)) got = j.Add(x) ?? got;
+            Expect(bad, got != null && got.Length == 3000, "the whole snapshot after 40 broken ones not put back");
+            return bad;
+        });
+        Run("snap_part_bounds", () =>
+        {
+            // a part bigger than a quick packet, or a snapshot of more parts than CoopNet's 6000 bytes need, is dropped
+            var bad = new List<string>();
+            var j = new SnapJoin();
+            var big = new byte[1201];
+            Buffer.BlockCopy(CoopNet.SnapPackets(Bytes(10), true, 3, 1)[0], 0, big, 0, CoopNet.SnapPartHeader);
+            big[12] = 0; big[13] = 1;
+            Expect(bad, j.Add(big) == null, "a 1201-byte part taken");
+            string got = null;
+            for (int i = 0; i < 7; i++)
+            {
+                var x = (byte[])CoopNet.SnapPackets(Bytes(10), true, 3, 2)[0].Clone();
+                x[12] = (byte)i; x[13] = 7;
+                got = j.Add(x) ?? got;
+            }
+            Expect(bad, got == null, "a snapshot of 7 parts taken");
+            got = null;
+            foreach (var x in CoopNet.SnapPackets(Bytes(6000), true, 3, 3)) got = j.Add(x) ?? got;
+            Expect(bad, got != null && got.Length == 6000, "the biggest snapshot (6000 bytes, 6 parts) dropped");
+            return bad;
+        });
         Console.WriteLine(s_failed == 0 ? "ALL PASS" : s_failed + " FAILED");
         return s_failed == 0 ? 0 : 1;
     }
+    // n bytes of text, its pattern shifting along (a part put back in the wrong place shows)
+    static byte[] Bytes(int n) { var b = new byte[n]; for (int i = 0; i < n; i++) b[i] = (byte)('a' + (i + i / 997) % 26); return b; }
+    static string Ascii(byte[] b, int o, int n) => System.Text.Encoding.ASCII.GetString(b, o, n);
+    static bool Same(byte[] b, int o, byte[] want) => b.Length - o == want.Length && b.Skip(o).SequenceEqual(want);
 }

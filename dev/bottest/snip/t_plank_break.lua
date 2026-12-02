@@ -18,11 +18,18 @@ pcall(bt.call, bt, "setCurrentNode(System.String, System.UInt32, via.behaviortre
 pcall(go.call, go, "set_DrawSelf", true)
 if col then pcall(col.call, col, "set_Enabled", true) end
 if after then pcall(after.call, after, "set_DrawSelf", false) end
+-- The barricade has two trees (its logic, via.behaviortree.BehaviorTree, with InteractCheck / KickCheck / End, and a
+-- via.motion.MotionFsm2): the friend's kick comes as its logic's state, "fsm <id>#L End" (coop8_gimmicks' tree_kind;
+-- 2026-12-02, the plain id's "End" waited for a motion state that never comes)
+local twin = go:call("getComponent(System.Type)", sdk.typeof("via.motion.MotionFsm2")) ~= nil
 local ME = { t0 = os.clock() }
 TPB = ME
 re.on_frame(function()
     if TPB ~= ME or ME.result then return end
-    if os.clock() - ME.t0 > 1.2 and not ME.sent then ME.sent = true for _, h in ipairs(coop8_event_handlers) do pcall(h, "fsm " .. id .. " End") end end
+    if os.clock() - ME.t0 > 1.2 and not ME.sent then
+        ME.sent = true
+        for _, h in ipairs(coop8_event_handlers) do pcall(h, "fsm " .. id .. (twin and "#L" or "") .. " End") end
+    end
     if os.clock() - ME.t0 > 3 then
         local col_on = col and safe(col.call, col, "get_Enabled")
         local mesh_on = safe(go.call, go, "get_DrawSelf")

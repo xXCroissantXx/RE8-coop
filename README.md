@@ -1,4 +1,4 @@
-# village-coop v0.5.6 (test build): play Resident Evil Village together
+# village-coop v0.5.7 (test build): play Resident Evil Village together
 
 An online co-op prototype for **Resident Evil Village on Steam**, over Steam (no port forwarding). You and one
 friend each run your own game; the mod keeps the two games one world.
@@ -20,8 +20,10 @@ What is shared:
   carrying her) stays yours. The story only ever moves forward: a step your game is already past is left alone. A
   chapter change isn't forced on the other game (that loaded the story without the map): whoever is behind is told
   and plays on to it.
-- **The world**: doors and their locks, drawers, cabinets and story props, key items placed in puzzles (the crests
-  in the village gate), breakable crates and barricades, hanging item cages (one shot down comes down in both games),
+- **The world**: doors and their locks, closets, drawers, cabinets and story props (one of you opens or shuts one and
+  it's open or shut in both games, prompt included), key items placed in puzzles (the crests in the village gate),
+  breakable crates and barricades (kicked in by one of you, gone in both), hanging item cages (one shot down comes
+  down in both games),
   enemies (who's out, their health, who's dead), and items lying around. Key items go to both of you. Supplies (ammo,
   herbs, scrap) are picked up once for both by default; the co-op menu switches that to "each your own". Weapons,
   maps, upgrade parts, Lei and treasures are always each your own: you both find every one, each in your own world.
@@ -49,16 +51,18 @@ What is shared:
   person as in first person; with the mod, whenever you play Ethan in third person, you aim and walk at first
   person's pace, so you keep up with each other. Walking without aiming is already the same speed in both. (Chris in
   third person keeps the game's own pace for now: his wasn't measured.)
-- **Your friend's body moves smoothly**: crawling under barbed wire, opening a closet, pushing a shelf, dropping
-  down and landing, and every start, stop and turn blend in and out instead of snapping from one pose to the next,
-  also when a packet is lost on the way.
+- **Your friend's body moves smoothly**: walking and running at their own speed from frame to frame, the gun in
+  their hand and the one on their back moving with them; crawling under barbed wire, opening a closet, pushing a
+  shelf, dropping down and landing, and every start, stop and turn blend in and out instead of snapping from one
+  pose to the next, also when a packet is lost on the way.
 - **Lycan grabs on both screens**: when a lycan grabs one of you, the other sees it too: the grabbed player and the
   lycan holding them, in the same place and pose, moving smoothly (so does your friend on a ladder). Lycans that leap
   off a roof or round a wall in one game no longer stay behind in the other, and a lycan that roars no longer ends up
   frozen in a pose, half sunk into the ground, in the other game.
 - **Enemies the same on both screens**: the lycans your friend's game runs move smoothly in yours, where they really
   are (no more rubberbanding or sudden jumps), their jaws as in your friend's game, and when one dies, whoever killed
-  it, it falls the same way on both screens.
+  it, it falls the same way on both screens. In a big fight over Steam they keep moving when a packet is lost on
+  the way (they used to freeze until Steam sent it again).
 - **Who a lycan goes for**: the nearer of you, switching sooner than before, and a lycan you shoot turns on you for a
   few seconds, so you can pull one off your friend.
 
@@ -128,9 +132,9 @@ can play together: the connection goes through Steam either way.
 ## Install or update on Windows
 
 1. Close the game.
-2. Download **village-coop-v0.5.6.zip** from the release page, right-click it > **Extract All...** > Extract.
+2. Download **village-coop-v0.5.7.zip** from the release page, right-click it > **Extract All...** > Extract.
    (Install.cmd doesn't work from inside the zip: it says so if you try.)
-3. In the window that opens, open the **village-coop-v0.5.6** folder and double-click **Install.cmd**. It:
+3. In the window that opens, open the **village-coop-v0.5.7** folder and double-click **Install.cmd**. It:
    - finds Resident Evil Village in your Steam libraries;
    - installs **REFramework** (the tested nightly-01433 build, in the zip's `bundled` folder; each file's SHA-256 is
      checked before use);
@@ -146,7 +150,7 @@ can play together: the connection goes through Steam either way.
 4. Start the game from Steam. **The first start takes a few minutes longer** while REFramework sets itself up.
 
 **Updating:** download the new version's zip and do the same (Extract All, then Install.cmd). It shows
-"Updating village-coop v0.5.5 -> v0.5.6", replaces the old files and keeps your settings. You both need the same
+"Updating village-coop v0.5.6 -> v0.5.7", replaces the old files and keeps your settings. You both need the same
 version.
 
 ## Install or update on Linux / SteamOS (Steam Deck)
@@ -154,7 +158,7 @@ version.
 1. Close the game. On a Steam Deck, switch to **Desktop Mode** (Steam button > Power > Switch to Desktop).
 2. Start the game once from Steam and quit at the title screen if you never played it on this machine (this makes
    the game's Proton folder).
-3. Download **village-coop-v0.5.6-linux.tar.gz** from the release page, extract it anywhere (on the Deck:
+3. Download **village-coop-v0.5.7-linux.tar.gz** from the release page, extract it anywhere (on the Deck:
    right-click > Extract > Extract archive here), open a terminal in the extracted folder (Konsole: right-click in
    the folder > Open Terminal Here) and run:
 

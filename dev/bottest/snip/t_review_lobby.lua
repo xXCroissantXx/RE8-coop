@@ -40,8 +40,10 @@ if stage == 1 then
     M.stack = nil
     -- Join a friend: a friend who invites us -> that session
     L.queue = {}
-    coop8_friends_fake = { { id = "11", flags = "RCIL", ver = "0.80", name = "Inviter" }, { id = "12", flags = "RCL", ver = "0.80", name = "Hoster" },
-        { id = "13", flags = "RC", ver = "0.80", name = "Player" } }
+    -- (friends on our CoopNet's version: Join a friend lists only those)
+    local ver = (fs.read("coopnet_status.txt") or ""):match("version=(%S+)") or "?"
+    coop8_friends_fake = { { id = "11", flags = "RCIL", ver = ver, name = "Inviter" }, { id = "12", flags = "RCL", ver = ver, name = "Hoster" },
+        { id = "13", flags = "RC", ver = ver, name = "Player" } }
     coop8_invites_fake = { { lobby = "109775241000000009", id = "11", mode = "tps", chapter = "Chapter 3", name = "Inviter" } }
     local page = coop8_lobby_pages.join_friend("pause", 7)
     local lines = page.build()

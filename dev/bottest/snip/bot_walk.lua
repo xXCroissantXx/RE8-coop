@@ -4,7 +4,8 @@
 --   getStickForce(3545091776)       -> answered BOT_WALK.force
 -- and the player walks where its camera looks (the stick angle, getStickDirection, didn't change the direction),
 -- so the bot's camera (PlayerCameraTPS.set_cameraRotation) is turned toward the friend every frame.
--- isRequested(847302998 "Run") is answered true when far, to jog.
+-- isRequested(847302998 "Run") is answered true when far, to jog (BOT_WALK.force_run true / false: always / never;
+-- the bot's "Walk" alone is a slow walk, about 0.4 m/s).
 -- Fallback: more than WARP_FAR m away, a different floor, or no progress for STUCK_S s -> warp behind the friend.
 -- Not while a scene runs here. Off: BOT_WALK.follow2 = false.
 _G.BOT_WALK = _G.BOT_WALK or {}
@@ -109,7 +110,7 @@ _G.BOT_WALK_TICK = function()
             local th = math.atan(dx, dz)          -- PlayerCameraTPS.cameraRotation looks along its +Z (measured)
             local cam = updater():call("get_playerCamera")
             cam:call("set_cameraRotation", Quaternion.new(math.cos(th / 2), 0, math.sin(th / 2), 0))
-            W.run = d > RUN_FAR
+            if W.force_run ~= nil then W.run = W.force_run else W.run = d > RUN_FAR end
             W.force = 1.0
             W.on = true
             W.state = "walk"

@@ -30,6 +30,10 @@
 //     reliable; coopnet_ev_out.txt / coopnet_ev_in.txt.
 //   "R8S1" + UTF-8 text: enemy snapshots, ~10 a second, unreliable, newest wins;
 //     coopnet_es_out.txt / coopnet_es_in.txt.
+//   "R8S2" + u32 run + u32 id + u8 index + u8 count + UTF-8 text: a snapshot, or a part of one,
+//     at most 1200 bytes, unreliable; only to a friend whose plugin sends "R8K1" (2026-12-02).
+//     Put back together by SnapJoin.
+//   "R8K1": "I can put R8S2 parts together", every 2 s, unreliable.
 
 using System;
 using System.Collections.Generic;
@@ -431,7 +435,7 @@ public class CoopNet
         static extern bool SteamAPI_ISteamNetworking_CloseP2PSessionWithUser(IntPtr self, ulong steamId);
         const int P2PUnreliableNoDelay = 1;   // k_EP2PSendUnreliableNoDelay
         const int P2PReliable = 2;            // k_EP2PSendReliable
-        const int P2PMaxUnreliable = 1200;    // legacy P2P drops unreliable packets above this; bigger ones go reliable
+        internal const int P2PMaxUnreliable = 1200;   // legacy P2P drops unreliable packets above this; bigger ones go reliable
         static IntPtr s_p2p;                  // ISteamNetworking005 when the legacy path is in use, else zero
         public static bool Legacy => s_p2p != IntPtr.Zero;
         static readonly HashSet<ulong> s_p2pPeers = new HashSet<ulong>();
@@ -680,6 +684,21 @@ public class CoopNet
         {
             if (Legacy) { SendLegacy(pkt, false); return; }
             foreach (var ident in s_ids.Values)
+                LastSendResult = SteamAPI_ISteamNetworkingMessages_SendMessageToUser(
+                    s_msgs, ident, pkt, (uint)pkt.Length, SendUnreliableNoNagle | SendAutoRestart, s_channel);
+        }
+
+        // To one friend (a snapshot in the format that friend's plugin reads, 2026-12-02).
+        public static void SendTo(ulong peer, byte[] pkt)
+        {
+            if (Legacy)
+            {
+                if (!s_p2pPeers.Contains(peer)) return;
+                int type = pkt.Length > P2PMaxUnreliable ? P2PReliable : P2PUnreliableNoDelay;
+                LastSendResult = SteamAPI_ISteamNetworking_SendP2PPacket(s_p2p, peer, pkt, (uint)pkt.Length, type, s_channel) ? 1 : 0;
+                return;
+            }
+            if (s_ids.TryGetValue(peer, out var ident))
                 LastSendResult = SteamAPI_ISteamNetworkingMessages_SendMessageToUser(
                     s_msgs, ident, pkt, (uint)pkt.Length, SendUnreliableNoNagle | SendAutoRestart, s_channel);
         }
@@ -998,7 +1017,7 @@ public class CoopNet
             }
             else if (rs > 1) s_cfg.extraPeers.Remove(rid.ToString(Inv));
             RebuildSlots();
-            lock (s_lock) for (int i = 1; i <= MaxSlots; i++) { s_rx[i].Clear(); s_rxDirty[i] = true; s_snapLast[i] = null; }
+            lock (s_lock) for (int i = 1; i <= MaxSlots; i++) ForgetSlot(i);
             s_lastCommand = "removed " + parts[1];
             SaveConfig();
             WriteStatus("running");
@@ -1010,7 +1029,7 @@ public class CoopNet
             s_cfg.peerSteamId = "";
             s_cfg.extraPeers = new List<string>();
             RebuildSlots();
-            lock (s_lock) for (int i = 1; i <= MaxSlots; i++) { s_rx[i].Clear(); s_rxDirty[i] = true; s_snapLast[i] = null; }
+            lock (s_lock) for (int i = 1; i <= MaxSlots; i++) ForgetSlot(i);
             s_lastCommand = "left the party";
             SaveConfig();
             WriteStatus("running");
@@ -1028,7 +1047,7 @@ public class CoopNet
         else if (parts.Length == 2 && parts[0] == "botcount" && int.TryParse(parts[1], NumberStyles.None, Inv, out var bc))
         {
             s_cfg.botCount = Math.Max(1, Math.Min(MaxSlots, bc));
-            lock (s_lock) for (int i = 2; i <= MaxSlots; i++) { s_rx[i].Clear(); s_rxDirty[i] = true; s_snapLast[i] = null; }
+            lock (s_lock) for (int i = 2; i <= MaxSlots; i++) ForgetSlot(i);
             s_lastCommand = "bots: " + s_cfg.botCount;
             SaveConfig();
             WriteStatus("running");
@@ -1090,7 +1109,7 @@ public class CoopNet
             WriteStatus("running");
             return;
         }
-        lock (s_lock) for (int i = 1; i <= MaxSlots; i++) { s_rx[i].Clear(); s_rxDirty[i] = true; s_snapLast[i] = null; }   // drop the old peers' samples
+        lock (s_lock) for (int i = 1; i <= MaxSlots; i++) ForgetSlot(i);   // drop the old peers' samples
         SaveConfig();
         API.LogInfo("[CoopNet] command: " + s_lastCommand);
         WriteStatus("running");
@@ -1203,6 +1222,95 @@ public class CoopNet
     static bool IsSnap(byte[] d) =>
         d.Length >= 4 && d[0] == SnapMagic[0] && d[1] == SnapMagic[1] && d[2] == SnapMagic[2] && d[3] == SnapMagic[3];
 
+    // Big fights (2026-12-02): Village's Steam (legacy P2P) sends a packet over 1200 bytes reliably and in order, so
+    // a snapshot that big (a fight's many "e" lines) waited for every lost one before it to be sent again: the enemies
+    // hitched, about 30 times a minute on the bots' bad link. Now a friend whose plugin says it can put parts together
+    // ("R8K1", every 2 s) gets every snapshot as "R8S2" + u32 run + u32 id (little endian) + u8 index + u8 count + up
+    // to 1186 bytes of its text, each part a quick packet; a small snapshot is one part. The run is new each time this
+    // plugin starts and the ids count from 0 in it, so the friend keeps only the newest (SnapJoin), across restarts
+    // too; it drops a snapshot missing a part, and the next one follows 1/12 s later. A friend with an older plugin
+    // gets "R8S1" + the text, as before (it would drop the parts); each friend gets the format its own plugin reads.
+    internal static readonly byte[] SnapPartMagic = { (byte)'R', (byte)'8', (byte)'S', (byte)'2' };
+    internal const int SnapPartHeader = 14;
+    internal const int SnapMaxBytes = 6000;                        // CoopNet sends no bigger snapshot
+    internal const int SnapPartMaxBytes = Steam.P2PMaxUnreliable;  // nor a bigger part (a quick packet)
+    internal const int SnapMaxParts = (SnapMaxBytes + SnapPartMaxBytes - SnapPartHeader - 1) / (SnapPartMaxBytes - SnapPartHeader);
+    static readonly uint s_snapRun = BitConverter.ToUInt32(Guid.NewGuid().ToByteArray(), 0);
+    static uint s_snapPartId;
+    static long s_snapParts, s_snapJoined, s_snapLost;
+    static readonly SnapJoin[] s_snapJoin = new SnapJoin[MaxSlots + 1];   // per friend slot, made at its first part
+    static readonly byte[] CapsMagic = { (byte)'R', (byte)'8', (byte)'K', (byte)'1' };
+    const long CapsKeepMs = 10000;   // no parts to a friend whose "R8K1" (every 2 s) hasn't come for this long
+    // When each slot's plugin last said it can put parts together (Environment.TickCount64), and who was in the slot
+    // then: a friend who takes the slot over later hasn't said so.
+    static readonly long[] s_capsAt = new long[MaxSlots + 1];
+    static readonly ulong[] s_capsId = new ulong[MaxSlots + 1];
+
+    internal static bool IsSnapPart(byte[] d) => d.Length >= SnapPartHeader
+        && d[0] == SnapPartMagic[0] && d[1] == SnapPartMagic[1] && d[2] == SnapPartMagic[2] && d[3] == SnapPartMagic[3];
+    static bool IsCaps(byte[] d) =>
+        d.Length >= 4 && d[0] == CapsMagic[0] && d[1] == CapsMagic[1] && d[2] == CapsMagic[2] && d[3] == CapsMagic[3];
+
+    // One snapshot's packets: its parts ("R8S2", one at least) when the friends can put them together, else "R8S1" + its text.
+    internal static List<byte[]> SnapPackets(byte[] body, bool parts, uint run, uint id)
+    {
+        var list = new List<byte[]>();
+        if (!parts)
+        {
+            var pkt = new byte[4 + body.Length];
+            Buffer.BlockCopy(SnapMagic, 0, pkt, 0, 4);
+            Buffer.BlockCopy(body, 0, pkt, 4, body.Length);
+            list.Add(pkt);
+            return list;
+        }
+        const int room = Steam.P2PMaxUnreliable - SnapPartHeader;
+        int count = Math.Max(1, (body.Length + room - 1) / room);
+        if (count > 255) return list;   // (never: CoopNet sends at most 6000 bytes, 6 parts)
+        for (int i = 0; i < count; i++)
+        {
+            int at = i * room, n = Math.Min(room, body.Length - at);
+            var pkt = new byte[SnapPartHeader + n];
+            Buffer.BlockCopy(SnapPartMagic, 0, pkt, 0, 4);
+            pkt[4] = (byte)run; pkt[5] = (byte)(run >> 8); pkt[6] = (byte)(run >> 16); pkt[7] = (byte)(run >> 24);
+            pkt[8] = (byte)id; pkt[9] = (byte)(id >> 8); pkt[10] = (byte)(id >> 16); pkt[11] = (byte)(id >> 24);
+            pkt[12] = (byte)i; pkt[13] = (byte)count;
+            Buffer.BlockCopy(body, at, pkt, SnapPartHeader, n);
+            list.Add(pkt);
+        }
+        return list;
+    }
+
+    // A friend slot we send snapshots to: a udp link has one friend, slot 1; over Steam, every slot with a friend in it.
+    static bool SnapSlot(bool steam, ulong[] slots, int slot) => steam ? slots[slot] != 0 : slot == 1;
+    // Parts to a friend while its plugin keeps saying it can put them together; the snapshot whole to the others (an
+    // older plugin drops parts). Per friend (review 2026-12-02): one who never says it, an older plugin or a friend
+    // from an earlier game who isn't here, mustn't turn parts off for the rest.
+    internal static bool PartsTo(bool steam, ulong[] slots, long[] heardAt, int slot, long now) =>
+        SnapSlot(steam, slots, slot) && heardAt[slot] != 0 && now - heardAt[slot] <= CapsKeepMs;
+    // For each friend slot: send it parts?
+    static bool[] SnapPartsTo()
+    {
+        var heard = new long[MaxSlots + 1];
+        lock (s_lock) for (int i = 1; i <= MaxSlots; i++) heard[i] = s_capsId[i] == s_slot[i] ? s_capsAt[i] : 0;
+        var to = new bool[MaxSlots + 1];
+        long now = Environment.TickCount64;
+        for (int i = 1; i <= MaxSlots; i++) to[i] = PartsTo(IsSteam, s_slot, heard, i, now);
+        return to;
+    }
+    // "R8K1" to every friend (every 2 s from the IO loop): send me parts.
+    static void SendCaps()
+    {
+        if (IsSteam) { if (Steam.HasPeers) Steam.Send(CapsMagic); }
+        else if (s_sock != null) s_sock.Send(CapsMagic, CapsMagic.Length, s_peer);
+    }
+
+    // Forget what a friend slot received (its friend changed or left). With s_lock held.
+    static void ForgetSlot(int i)
+    {
+        s_rx[i].Clear(); s_rxDirty[i] = true; s_snapLast[i] = null;
+        s_snapJoin[i] = null; s_capsAt[i] = 0;
+    }
+
     static void PumpSnapshotOut(string path)
     {
         if (!Touched(path, s_wEs)) return;   // v0.52: not written since the last look
@@ -1236,14 +1344,26 @@ public class CoopNet
         s_snapOutSeq = seq;
         var body = Encoding.UTF8.GetBytes(text);
         // Up to 6000 bytes (v0.39; was 1100, about 11 enemies: a bigger snapshot was dropped
-        // whole, every time, so a room of Molded stopped following). Steam splits a bigger
-        // unreliable message and drops it only if a piece is lost; the next one follows 1/15 s later.
-        if (body.Length > 6000) { s_snapTooBig++; return true; }
-        var pkt = new byte[4 + body.Length];
-        Buffer.BlockCopy(SnapMagic, 0, pkt, 0, 4);
-        Buffer.BlockCopy(body, 0, pkt, 4, body.Length);
-        if (IsSteam) { if (Steam.HasPeers) { Steam.Send(pkt); s_snapSent++; } }
-        else if (s_sock != null) { s_sock.Send(pkt, pkt.Length, s_peer); s_snapSent++; }
+        // whole, every time, so a room of Molded stopped following). In quick parts to friends
+        // that can put them together (2026-12-02, SnapPackets): over 1200 bytes Village's Steam
+        // sends a packet reliably, and in a big fight one loss stalled every snapshot after it.
+        if (body.Length > SnapMaxBytes) { s_snapTooBig++; return true; }
+        var to = SnapPartsTo();
+        List<byte[]> parts = null, whole = null;
+        bool sent = false;
+        for (int i = 1; i <= MaxSlots; i++)
+        {
+            if (!SnapSlot(IsSteam, s_slot, i)) continue;
+            var pkts = to[i] ? parts ??= SnapPackets(body, true, s_snapRun, s_snapPartId++) : whole ??= SnapPackets(body, false, 0, 0);
+            foreach (var pkt in pkts)
+            {
+                if (IsSteam) Steam.SendTo(s_slot[i], pkt);
+                else if (s_sock != null) s_sock.Send(pkt, pkt.Length, s_peer);
+                else continue;
+                sent = true;
+            }
+        }
+        if (sent) { s_snapSent++; if (parts != null) s_snapParts += parts.Count; }
         return true;
     }
 
@@ -1460,6 +1580,23 @@ public class CoopNet
             lock (s_lock) { s_snapInS[slot] = Encoding.UTF8.GetString(data, 4, data.Length - 4); s_snapRecv++; }
             return;
         }
+        if (IsSnapPart(data))   // a snapshot's part (2026-12-02); whole when its last part comes in
+        {
+            lock (s_lock)
+            {
+                var join = s_snapJoin[slot] ??= new SnapJoin();
+                long lost = join.Lost;
+                var text = join.Add(data);
+                s_snapLost += join.Lost - lost;
+                if (text != null) { s_snapInS[slot] = text; s_snapRecv++; s_snapJoined++; }
+            }
+            return;
+        }
+        if (IsCaps(data))   // the friend's plugin can put snapshot parts together: send it parts (SnapPartsTo)
+        {
+            lock (s_lock) { s_capsAt[slot] = Environment.TickCount64; s_capsId[slot] = s_slot[slot]; }
+            return;
+        }
         if (!TryDecode(data, out var s)) { Interlocked.Increment(ref s_bad); return; }
         lock (s_lock)
         {
@@ -1526,18 +1663,23 @@ public class CoopNet
     // simJitterMs, simLossPct). Like Steam: events and party lines (Steam's reliable channel in real play) are
     // never lost, arrive in order, and each simulated loss costs them a resend delay; samples and snapshots
     // (unreliable) are dropped at simLossPct and arrive after latency +/- jitter, possibly out of order.
+    // (2026-12-02) Any packet over 1200 bytes is reliable too, as Village's Steam sends it (legacy P2P, SendLegacy):
+    // before, a big fight's snapshots went through this link as quick packets, so the hitch they caused over Steam
+    // (one lost packet held back every snapshot after it) never showed on the bots.
     static readonly object s_simLock = new object();
     static readonly List<(double at, byte[] data, string from)> s_simQ = new List<(double, byte[], string)>();
     static readonly Random s_simRng = new Random();
     static readonly Stopwatch s_simClock = Stopwatch.StartNew();
     static double s_simLastReliable;
     static Thread s_simThread;
+    internal static bool SimReliable(byte[] data) =>
+        IsEvent(data) || data.Length > Steam.P2PMaxUnreliable || (data.Length >= 4 && data[0] == PartyMagic[0]
+            && data[1] == PartyMagic[1] && data[2] == PartyMagic[2] && data[3] == PartyMagic[3]);
     static void SimEnqueue(byte[] data, string from)
     {
         double now = s_simClock.Elapsed.TotalSeconds;
         double lat = s_cfg.simLatencyMs / 1000.0, jit = s_cfg.simJitterMs / 1000.0;
-        bool reliable = IsEvent(data) || (data.Length >= 4 && data[0] == PartyMagic[0] && data[1] == PartyMagic[1]
-            && data[2] == PartyMagic[2] && data[3] == PartyMagic[3]);
+        bool reliable = SimReliable(data);
         lock (s_simLock)
         {
             double at;
@@ -1714,6 +1856,7 @@ public class CoopNet
         var lastStatus = Stopwatch.StartNew();
         var lastFriends = Stopwatch.StartNew();
         var lastParty = Stopwatch.StartNew();
+        var lastCaps = Stopwatch.StartNew();
         for (int k = 2; k <= MaxSlots; k++)
         {
             try { File.Delete(Path.Combine(s_dataDir, SlotFile("coopnet_es_in", k))); } catch (IOException) { }
@@ -1749,6 +1892,7 @@ public class CoopNet
                 WriteRxIfDirty(rxPath);
                 // v0.66: the received events go to Lua in coopnet_rx.txt ("@V", WriteRxIfDirty)
                 if (lastParty.ElapsedMilliseconds > 3000) { lastParty.Restart(); SendParty(); }
+                if (lastCaps.ElapsedMilliseconds > 2000) { lastCaps.Restart(); SendCaps(); }
                 if (lastStatus.ElapsedMilliseconds > 1000)
                 {
                     lastStatus.Restart();
@@ -1822,6 +1966,8 @@ public class CoopNet
     static void WriteStatus(string state)
     {
         string text;
+        int partsOn = 0;   // friends that get snapshots in parts
+        foreach (var on in SnapPartsTo()) if (on) partsOn++;
         lock (s_lock)
         {
             text = $"state={state}\nmode={s_cfg.mode}\npeer={PeerText}\nsent={s_sent}\nrecv={s_recv}\nbad={s_bad}\nlastFrom={s_lastFrom}\n" +
@@ -1835,6 +1981,8 @@ public class CoopNet
             if (s_cfg.mode == "bot") text += $"botCount={Math.Max(1, Math.Min(MaxSlots, s_cfg.botCount))}\n";
             text += $"lastCommand={s_lastCommand}\nlastBackup={s_lastBackup}\nbackups={s_backupCount}\nversion={Version}\nevSent={s_evSent}\nevRecv={s_evRecv}\nsnapSent={s_snapSent}\nsnapRecv={s_snapRecv}\n"
                 + $"evPartial={s_evPartial}\nsnapPartial={s_snapPartial}\nsnapTooBig={s_snapTooBig}\n";
+            // snapshots in parts (2026-12-02): sent, put together, lost a part; and whether this plugin sends parts now
+            text += $"snapParts={s_snapParts}\nsnapJoined={s_snapJoined}\nsnapLost={s_snapLost}\nsnapPartsOn={partsOn}\n";
             text += $"fullModels={FullModels()}\n";
             text += $"modelsMoved={s_modelsMoved}\n";
         }
@@ -1951,14 +2099,14 @@ public class CoopNet
             s_slot[1] = want; s_slot[2] = 0; s_slot[3] = 0;
             s_peerSteam = want;
             Steam.SetPeers(new[] { want });
-            lock (s_lock) for (int i = 1; i <= MaxSlots; i++) { s_rx[i].Clear(); s_rxDirty[i] = true; s_snapLast[i] = null; }
+            lock (s_lock) for (int i = 1; i <= MaxSlots; i++) ForgetSlot(i);
             API.LogInfo("[CoopNet] session: linked to " + (want == 0 ? "nobody yet" : want.ToString(Inv)));
         }
         else if (s_sessionLinked)
         {
             s_sessionLinked = false;
             RebuildSlots();
-            lock (s_lock) for (int i = 1; i <= MaxSlots; i++) { s_rx[i].Clear(); s_rxDirty[i] = true; s_snapLast[i] = null; }
+            lock (s_lock) for (int i = 1; i <= MaxSlots; i++) ForgetSlot(i);
             API.LogInfo("[CoopNet] session over: back to the configured friends (" + PeerText + ")");
         }
     }
@@ -2098,6 +2246,78 @@ internal readonly struct LobbyFriend
     public readonly bool InvitesMe;
     public LobbyFriend(ulong id, string name, string version, string lobby, bool invitesMe)
     { Id = id; Name = name ?? ""; Version = version ?? ""; Lobby = lobby ?? ""; InvitesMe = invitesMe; }
+}
+
+// A friend's snapshots in parts ("R8S2", CoopNet.SnapPackets) put back together, newest only (2026-12-02). Each part
+// carries its run (new each time the friend's plugin starts) and the snapshot's id in that run (from 0). Parts can come
+// in any order; a snapshot is whole when its last part comes in. A part of an older snapshot than the newest begun came
+// too late and is dropped, and so is a late part from an earlier run. A snapshot still missing a part when a newer one
+// begins is lost (Lost counts them): quick packets aren't sent again, and the next snapshot is newer anyway.
+internal sealed class SnapJoin
+{
+    const int KeepRuns = 16;   // earlier runs remembered, so their late parts never start a run again
+    // Parts in a row with no snapshot put together, after which the next part starts again whatever its run and id
+    // (review 2026-12-02): a far-off id (garbled, or a stranger's), or a late part of a run this slot never saw, held
+    // every later snapshot back for good. A few snapshots' worth: 32 parts is 1-3 s.
+    const int StallParts = 32;
+    public long Lost;
+    uint _run, _id;
+    bool _any, _done;
+    int _sinceDone;
+    readonly List<uint> _oldRuns = new List<uint>();
+    byte[][] _parts;
+    int _have;
+
+    // One part in; the snapshot's text when this part completed it, else null.
+    public string Add(byte[] pkt)
+    {
+        if (!CoopNet.IsSnapPart(pkt)) return null;
+        uint run = (uint)(pkt[4] | pkt[5] << 8 | pkt[6] << 16 | pkt[7] << 24);
+        uint id = (uint)(pkt[8] | pkt[9] << 8 | pkt[10] << 16 | pkt[11] << 24);
+        int index = pkt[12], count = pkt[13];
+        if (count < 1 || index >= count) return null;
+        if (pkt.Length > CoopNet.SnapPartMaxBytes || count > CoopNet.SnapMaxParts) return null;   // never sent so
+        bool stalled = ++_sinceDone > StallParts;
+        if (stalled) { _oldRuns.Clear(); _sinceDone = 0; }
+        if (!_any || run != _run)
+        {
+            if (_oldRuns.Contains(run)) return null;   // a late part from before the friend's plugin started again
+            if (_any)
+            {
+                _oldRuns.Add(_run);
+                if (_oldRuns.Count > KeepRuns) _oldRuns.RemoveAt(0);
+            }
+            Begin(run, id, count);
+        }
+        else if (id != _id)
+        {
+            if (id < _id && !stalled) return null;   // a late part of an older snapshot
+            Begin(run, id, count);
+        }
+        if (_done || count != _parts.Length || _parts[index] != null) return null;   // a copy, or doesn't match its parts
+        _parts[index] = pkt;
+        if (++_have < count) return null;
+        _done = true;
+        _sinceDone = 0;
+        int len = 0;
+        foreach (var p in _parts) len += p.Length - CoopNet.SnapPartHeader;
+        var body = new byte[len];
+        int at = 0;
+        foreach (var p in _parts)
+        {
+            Buffer.BlockCopy(p, CoopNet.SnapPartHeader, body, at, p.Length - CoopNet.SnapPartHeader);
+            at += p.Length - CoopNet.SnapPartHeader;
+        }
+        _parts = null;
+        return Encoding.UTF8.GetString(body);
+    }
+
+    void Begin(uint run, uint id, int count)
+    {
+        if (_any && !_done) Lost++;   // the one being put together never got whole
+        _any = true; _run = run; _id = id; _done = false; _have = 0;
+        _parts = new byte[count][];
+    }
 }
 
 // The Steam calls a session needs: the game's steam_api64.dll in game (CoopNet.SteamLobby), a fake in dev/cstest.

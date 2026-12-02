@@ -527,6 +527,63 @@ local function inventory_showing()
     local gm = sdk.get_managed_singleton("app.GUIManager")
     return gm ~= nil and safe(gm.call, gm, "isShowingGUIInventory") == true
 end
+
+-- The inventory that wouldn't open (playtest 2026-11-30, v0.5.2: the friend "couldn't access his inventory after trying
+-- to pick up the knife and trying to join back"). Then the friend's own knife pick-up was cut into by the owner's,
+-- handed over as a key item every half second; v0.5.3 stopped handing weapons over, it hasn't been seen since, and the
+-- bots can't replay it. So if Tab is pressed in play with no game screen open and the inventory doesn't show 1.5 s
+-- later, what decides it goes in the log (at most once a minute): the game's menu restraints, the flows that are on,
+-- the active inventory, and ours (a scene, the join, key items waiting). Keyboard only; read-only.
+I.inv_key_down = I.inv_key_down or function() return safe(reframework.is_key_down, reframework, 0x09) == true end
+local function inv_diag(now)
+    local gm = sdk.get_managed_singleton("app.GUIManager")
+    local im = sdk.get_managed_singleton("app.InventoryManager")
+    local lr = gm and safe(gm.call, gm, "get_lockRestrains")
+    local rs = {}
+    local entries = lr and safe(lr.get_field, lr, "_entries")
+    for _, e in ipairs(entries and safe(entries.get_elements, entries) or {}) do
+        local k, v = safe(e.get_field, e, "key"), safe(e.get_field, e, "value")
+        if k ~= nil and k ~= 0 then rs[#rs + 1] = tostring(k) .. "=" .. tostring(v) end
+    end
+    local flows = {}
+    for _, f in ipairs({ "InGame", "Event", "System", "Fade", "IgnoreNoMenu", "Grapple", "GameIntent", "ConsecutiveEvent",
+        "DetailSearch", "ShopEvent", "Ending" }) do
+        if gm and safe(gm.call, gm, "get_isEnable" .. f .. "Flow") == true then flows[#flows + 1] = f end
+    end
+    local name = im and safe(im.call, im, "getActiveInventoryName")
+    if type(name) == "userdata" then name = safe(name.get_field, name, "V") end   -- (an app.InventoryName.Value: V 0 = Ethan's)
+    return string.format("restraints %s [%s]; flows on: %s; open screen %s; inventory %s, tab change forbidden %s; ours: scene %s, settled %s, join %s, key items waiting %d",
+        tostring(lr and safe(lr.call, lr, "get_Count")), table.concat(rs, " "), table.concat(flows, ","),
+        tostring(gm and safe(gm.call, gm, "get_isOpen")), tostring(name), tostring(im and safe(im.call, im, "get_isForbidInventoryTabChange")),
+        tostring(coop8_event_running and coop8_event_running(now)), tostring(coop8_settled and coop8_settled(now)),
+        tostring(coop8_join_role and coop8_join_role()), #(I.inv_queue or {}))
+end
+local inv_key = { was = false, due = nil, seen = false }
+re.on_frame(function()
+    if coop8_items_gen ~= GEN then return end
+    local now = os.clock()
+    local down = I.inv_key_down() == true
+    local K = inv_key
+    if down and not K.was and not K.due then
+        local gm = sdk.get_managed_singleton("app.GUIManager")
+        if (coop8_in_play == nil or coop8_in_play()) and not inventory_showing() and not (gm and safe(gm.call, gm, "get_isOpen") == true) then
+            K.due, K.seen = now + 1.5, false
+        end
+    end
+    K.was = down
+    if K.due then
+        if inventory_showing() then K.seen = true end
+        if now >= K.due then
+            K.due = nil
+            if not K.seen and now - (I.inv_diag_t or -100) >= 60 then
+                I.inv_diag_t = now
+                local ok, d = pcall(inv_diag, now)
+                I.inv_diag_last = ok and d or ("error: " .. tostring(d))
+                log("Tab pressed in play, no inventory 1.5 s later: " .. I.inv_diag_last)
+            end
+        end
+    end
+end)
 local function bag_entries()
     local im = sdk.get_managed_singleton("app.InventoryManager")
     local inv = im and safe(im.call, im, "get_activeInventory")

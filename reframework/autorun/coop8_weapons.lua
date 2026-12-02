@@ -169,6 +169,12 @@ function jack_key_for(player_go)
     jack_cache.key, jack_cache.j = nil, nil
     return nil
 end
+-- The game object of the controller that has our player (jack_key_for's), for coop8_gimmicks: the prop it is under.
+function jack_go_for(player_go)
+    if not jack_key_for(player_go) then return nil end
+    local j = jack_cache.j
+    return j and j:call("get_GameObject")
+end
 -- The path of the list our jack (jack_key_for's) plays bank `bank` from (remembered per jack and bank).
 local function jack_list_path(bank)
     local j = jack_cache.j
@@ -922,6 +928,15 @@ local function steady()
 end
 local OLD_BACK = W.BACK
 local BACK = { path = nil, go = nil, built = nil, cache = {} }
+-- where the stowed gun hangs on the friend's body (root): its Spine_2 joint, the body's turn
+local function back_pose(root)
+    local tr = safe(root.call, root, "get_Transform")
+    local s = tr and safe(tr.call, tr, "getJointByName", "Spine_2")
+    local sp, rq = s and safe(s.call, s, "get_Position"), tr and safe(tr.call, tr, "get_Rotation")
+    if not (sp and rq) then return nil end
+    local ox, oy, oz = qrot(rq, BACK_OFS[1], BACK_OFS[2], BACK_OFS[3])
+    return Vector3f.new(sp.x + ox, sp.y + oy, sp.z + oz), qmul(rq, Quaternion.new(BACK_OFS.w, BACK_OFS.x, BACK_OFS.y, BACK_OFS.z))
+end
 W.BACK = BACK
 local function move_back(now)
     if not steady() then return end
@@ -958,14 +973,7 @@ local function move_back(now)
         BACK.parts_on = pk
         set_parts(BACK.go, BACK.parts or "-")
     end
-    local tr = safe(root.call, root, "get_Transform")
-    local s = tr and safe(tr.call, tr, "getJointByName", "Spine_2")
-    local sp, rq = s and safe(s.call, s, "get_Position"), tr and safe(tr.call, tr, "get_Rotation")
-    local pos, rot
-    if sp and rq then
-        local ox, oy, oz = qrot(rq, BACK_OFS[1], BACK_OFS[2], BACK_OFS[3])
-        pos, rot = Vector3f.new(sp.x + ox, sp.y + oy, sp.z + oz), qmul(rq, Quaternion.new(BACK_OFS.w, BACK_OFS.x, BACK_OFS.y, BACK_OFS.z))
-    end
+    local pos, rot = back_pose(root)
     local gtr = safe(BACK.go.call, BACK.go, "get_Transform")
     if not (pos and rot and gtr) then pcall(BACK.go.call, BACK.go, "set_DrawSelf", false) return end
     pcall(gtr.call, gtr, "set_Position", pos)
@@ -1242,6 +1250,33 @@ re.on_frame(function()
     if not ok and not W.move_back_err then W.move_back_err = true log("back gun error: " .. tostring(err)) end
     ok, err = pcall(move_mine, now)
     if not ok and not W.mine_err then W.mine_err = true log("our own guns error: " .. tostring(err)) end
+end)
+-- The friend's models on their body are placed again just before the drawing, from this frame's joints: the body is
+-- placed before LateUpdateBehavior (coop8_ghost's place_body), so models set at the end of the frame (above) were drawn
+-- the next one, on the last frame's hand and back - a frame's step behind at a jog (review 2026-12-02;
+-- t_ghost_smooth.py: 4 cm on the bots, up to 14). Only models already shown, made under the player we have now (a
+-- load's new player: the old one's models are gone, and the end of the frame forgets them first), in play.
+local function place_on_body()
+    local root, shown = nil, false
+    if coop8_ghost_body then root, shown = coop8_ghost_body() end
+    if not root or not shown then return end
+    local me = player()
+    if not me or F.player_key == nil or safe(me.get_address, me) ~= F.player_key then return end
+    if F.go and safe(F.go.call, F.go, "get_DrawSelf") == true then
+        local pos, rot = friend_gun_pose()
+        local tr = pos and safe(F.go.call, F.go, "get_Transform")
+        if tr then pcall(tr.call, tr, "set_Position", pos) pcall(tr.call, tr, "set_Rotation", rot) end
+    end
+    if BACK.go and BACK.pk == F.player_key and safe(BACK.go.call, BACK.go, "get_DrawSelf") == true then
+        local pos, rot = back_pose(root)
+        local tr = pos and safe(BACK.go.call, BACK.go, "get_Transform")
+        if tr then pcall(tr.call, tr, "set_Position", pos) pcall(tr.call, tr, "set_Rotation", rot) end
+    end
+end
+re.on_pre_application_entry("PrepareRendering", function()
+    if coop8_weapons_gen ~= GEN or not reading_ok() then return end
+    local ok, err = pcall(place_on_body)
+    if not ok and not W.place_err then W.place_err = true log("the friend's models before the drawing: " .. tostring(err)) end
 end)
 destroy_all(OLD_F)                 -- the previous copy's models (a reload)
 pcall(re.on_script_reset, function()

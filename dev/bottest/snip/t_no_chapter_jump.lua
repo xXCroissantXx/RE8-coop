@@ -9,8 +9,16 @@ TNJ = ME
 coop8_join_say = function(t) ME.said[#ME.said + 1] = t if orig then return orig(t) end end
 -- the player is told once per chapter in a game: each run in the same game takes the next later chapter (2026-11-30:
 -- a second run in one game was never told again, by design)
+-- The told chapters are kept by coop8_story.lua (gone when it is loaded again): past the list's end every chapter in it
+-- was told in this game, and the test proves nothing (SKIP; 2026-12-02, a 7th run read as a failure)
+TNJ_GEN = TNJ_GEN or coop8_story_gen
+if TNJ_GEN ~= coop8_story_gen then TNJ_RUNS, TNJ_GEN = 0, coop8_story_gen end
 TNJ_RUNS = (TNJ_RUNS or 0) + 1
 local LATER = { "Chapter2_2", "Chapter2_3", "Chapter2_4", "Chapter2_5", "Chapter2_6", "Chapter2_7" }
+if not NJ_TO and TNJ_RUNS > #LATER then
+    TNJ = { result = "SKIP t_no_chapter_jump: every later chapter in its list was told already in this game (once each, by design); load coop8_story again to run it" }
+    return TNJ.result
+end
 local to = NJ_TO or LATER[(TNJ_RUNS - 1) % #LATER + 1]
 local ok = coop8_story_follow_chapter and pcall(coop8_story_follow_chapter, to)
 re.on_frame(function()

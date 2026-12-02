@@ -262,10 +262,14 @@ end
 
 local not_ready = {}        -- enemy address -> when we last found it not set up
 local function validate(now)
-    if now - valid_t < 0.002 then return E.ok end      -- already done this frame
-    if valid_t == p_scan_t and now - valid_t < P_REUSE then return E.ok end     -- this frame's pre-draw scan
+    -- (the reuse windows go by os.clock, whatever clock the caller passes: the ghost's end-of-frame jobs pass its frame
+    -- clock, this frame's START, and against a scan stamped by os.clock late in the last frame it read "this frame" -
+    -- what the update since had removed was touched again; review 2026-12-02, t_enemy_scan_frames)
+    local wall = os.clock()
+    if wall - valid_t < 0.002 then return E.ok end     -- already done this frame
+    if valid_t == p_scan_t and wall - valid_t < P_REUSE then return E.ok end    -- this frame's pre-draw scan
     E.scans = (E.scans or 0) + 1
-    valid_t = now
+    valid_t = wall
     E.ok = false
     local list = find_all("app.Spawn.EnemySpawnInfo")
     if not list then return false end                  -- unreadable this frame: touch nothing
@@ -320,6 +324,7 @@ local function validate(now)
     E.ok = true
     return true
 end
+E.validate = validate      -- (dev test t_enemy_scan_frames)
 
 -- Who is out (2026-11-27) -------------------------------------------------------------------------------------
 -- Enemies, animals and villagers are brought out by small story trees, many of them on a trigger zone that only
@@ -369,6 +374,10 @@ end
 --   edone <id>
 E.done = E.done or {}
 E.pending_done = E.pending_done or {}
+-- the spawn points we told the friend were killed or finished here ("ekill" / "edone"): looked at again after our
+-- Restart (E.recheck, see recheck_ours)
+E.mine = E.mine or {}
+E.recheck = E.recheck or {}
 local KILL_STATE = nil
 local function kill_state()
     if KILL_STATE == nil then
@@ -409,6 +418,39 @@ local function done_here(id, l, why)
     log("finished here (" .. why .. "): " .. id .. " ok=" .. tostring(ok))
     return true
 end
+-- After our Restart (see "Our world restarts" below) every spawn point we told the friend was killed or finished is
+-- looked at again in our new world, once it is loaded here and our world is steady: settled, and the friend's story
+-- steps all taken here (coop8_story_pending_count). After a Restart our story catches up with the friend's, and those
+-- steps finish spawn points again (bot B, 2026-12-02: 20 finished at the load, 88 seventeen seconds after it had
+-- settled; looked at 2 s after settling, 41 were taken back, kills before the checkpoint among them). The friend kept
+-- them (eworld retry); one not finished here for RECHECK_HOLD s of steady world was undone by our Restart (killed after
+-- the checkpoint), and the friend forgets it. One not seen in RECHECK_FOR s (its area not loaded here) is left as it is.
+--   eundo <id>
+local RECHECK_HOLD, RECHECK_FOR = 10.0, 600.0
+function coop8_enemies_recheck(r, steady, here, finished, now)
+    if now - r.t > RECHECK_FOR then return "drop" end
+    if not (steady and here) then r.nc = nil return "wait" end
+    if finished then return "keep" end
+    r.nc = r.nc or now
+    if now - r.nc >= RECHECK_HOLD then return "undo" end
+    return "wait"
+end
+local function recheck_ours(now, settled)
+    local steady = settled and (coop8_story_pending_count == nil or coop8_story_pending_count() == 0)
+    for id, r in pairs(E.recheck) do
+        local l = E.live and E.live[id]
+        local e = E.tracked[id]
+        local fin = l ~= nil and (safe(l.info.call, l.info, "get_isCompleted") == true or (e ~= nil and e.dead == true))
+        local act = coop8_enemies_recheck(r, steady, l ~= nil, fin, now)
+        if act == "undo" then
+            E.recheck[id], E.mine[id] = nil, nil
+            if coop8_send_event then coop8_send_event("eundo " .. id) E.presence.sent = E.presence.sent + 1 end
+            log("our Restart brought back " .. id .. ": the friend's game forgets its kill / finish")
+        elseif act ~= "wait" then
+            E.recheck[id] = nil
+        end
+    end
+end
 local presence_t = 0
 local function poll_presence(now)
     if now - presence_t < 0.25 then return end
@@ -428,7 +470,9 @@ local function poll_presence(now)
         local dn = safe(l.info.call, l.info, "get_isCompleted") == true
         if dn and E.done[id] == false and not first and not coop8_enemies_scene_actor(id) then
             local ap = E.spawn_applying[id]
-            if not (ap and now - ap < 10) and coop8_send_event then coop8_send_event("edone " .. id) E.presence.sent = E.presence.sent + 1 end
+            if not (ap and now - ap < 10) and coop8_send_event then
+                coop8_send_event("edone " .. id) E.mine[id] = true E.presence.sent = E.presence.sent + 1
+            end
         end
         E.done[id] = dn
         -- gone again here: the next time it comes out is judged afresh (review M3, 2026-11-29: once it had come out in
@@ -470,6 +514,7 @@ local function poll_presence(now)
         end
     end
     for id in pairs(E.spawned) do if not (E.live or {})[id] then E.spawned[id] = nil E.done[id] = nil end end
+    if next(E.recheck) ~= nil then recheck_ours(now, settled) end
 end
 
 -- Health and deaths -------------------------------------------------------------------------------------------
@@ -526,7 +571,7 @@ local function poll(now)
             -- of the friend's damage wasn't - our player could still land the kill there, and the friend's enemy lived
             -- on while ours lay dead); a kill the friend already has comes back to kill_here, which stops at a dead one
             local by_friend = e.friend_kill_t and now - e.friend_kill_t < APPLY_GUARD
-            if not by_friend and coop8_send_event then coop8_send_event("ekill " .. id) E.sent = E.sent + 1 end
+            if not by_friend and coop8_send_event then coop8_send_event("ekill " .. id) E.mine[id] = true E.sent = E.sent + 1 end
         elseif hp and known and hp < known - 0.5 and not dead and (attacked or not e.target) then
             -- our player hurt it: it goes for our player (aggro, see AGGRO_S) - our game runs it, the friend's follows.
             -- Not a copy held by an event (a grab of the friend's: its pose comes from the friend's game, which can't
@@ -572,11 +617,11 @@ coop8_resync_providers[#coop8_resync_providers + 1] = function()
         local mx = hp and safe(e.dc.call, e.dc, "get_maxHealth")
         if hp and mx and hp < mx - 0.5 and hp > 0 then out[#out + 1] = string.format("ehp %s %.1f", id, hp) end
         -- and the ones we saw die (an "ekill" lost or not applied there; review 2026-12-01)
-        if e.dead and e.dead_t then out[#out + 1] = "ekill " .. id end
+        if e.dead and e.dead_t then out[#out + 1] = "ekill " .. id E.mine[id] = true end
     end
     for id, l in pairs(E.live or {}) do
         if safe(l.info.call, l.info, "get_isCompleted") == true then
-            if not coop8_enemies_scene_actor(id) then out[#out + 1] = "edone " .. id end
+            if not coop8_enemies_scene_actor(id) then out[#out + 1] = "edone " .. id E.mine[id] = true end
         elseif safe(l.info.call, l.info, "get_isSpawned") == true then out[#out + 1] = "espawn " .. id end
     end
     return out
@@ -597,6 +642,29 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
             if coop8_send_event then coop8_send_event("erank " .. coop8_enemy_rank) end
         end
         if was_host ~= is_host() then log("tie host for enemies: " .. (is_host() and "this game" or "the friend's game")) end
+        return
+    end
+    local wk = text:match("^eworld (%S+)$")
+    if wk then                                     -- the friend's world restarted (see tell_world_restart)
+        -- A Restart takes its world back to its last checkpoint, where its kills and finishes from before it stand: the
+        -- ones waiting here for an enemy to come out are kept, and those its Restart undid come back one by one
+        -- ("eundo"). Its finished points are forgotten all the same (their one use, putting back a lycan of ours for a
+        -- waiting spawn, is what took a live one away; forgotten, a spawn may only wait longer).
+        local ts = { E.friend_done, E.pending_done, E.pending_kill, E.pending_spawn, E.spawn_retry }
+        if wk == "retry" then ts = { E.friend_done, E.pending_spawn, E.spawn_retry } end
+        local n = 0
+        for _, t in ipairs(ts) do
+            for k in pairs(t) do t[k] = nil n = n + 1 end
+        end
+        log("the friend's world restarted (" .. wk .. "): " .. n .. " marks of its old world forgotten"
+            .. (wk == "retry" and " (its kills and finishes waiting here kept: the ones its Restart undid come back)" or ""))
+        return
+    end
+    local uid = text:match("^eundo (%S+)$")
+    if uid then                                    -- the friend's Restart brought this one back (see recheck_ours)
+        local had = E.pending_kill[uid] or E.pending_done[uid] or E.friend_done[uid]
+        E.friend_done[uid], E.pending_done[uid], E.pending_kill[uid] = nil, nil, nil
+        log("the friend's Restart brought back " .. uid .. (had and ": its kill / finish forgotten here" or " (nothing of it kept here)"))
         return
     end
     local sid = text:match("^espawn (%S+)$")
@@ -1075,7 +1143,7 @@ coop8_snapshot_handlers[#coop8_snapshot_handlers + 1] = function(lines, t_friend
                         if dead_there and not e.dead then kill_here(e, "dead in the friend's game")
                         elseif e.dead and not dead_there and e.dead_t and now - e.dead_t > 1.0 and now - (pp.kill_sent_t or -100) > 1.0 then
                             pp.kill_sent_t = now
-                            if coop8_send_event then coop8_send_event("ekill " .. id) E.sent = E.sent + 1 end
+                            if coop8_send_event then coop8_send_event("ekill " .. id) E.mine[id] = true E.sent = E.sent + 1 end
                         end
                         pp.s, pp.recv, pp.xl = f, now, xl
                         -- kept to be played back at the friend body's moment (see coop8_enemies_line_at); a friend
@@ -1353,9 +1421,81 @@ re.on_pre_application_entry("PrepareRendering", function()
     end
 end)
 
+-- Our world restarts (2026-12-02) -----------------------------------------------------------------------------
+-- A load, a New Game or a Restart here starts a new world, and what the friend's game kept of our old one is stale:
+-- our finished spawn points (its E.friend_done), the finishes, kills and spawns waiting there for an enemy to come out
+-- (pending_done, pending_kill, pending_spawn) and the spawns it still asks its pool for on our word (spawn_retry).
+-- Kept, they finished an enemy or put it back in the pool while it was alive in our new world, in the friend's game
+-- only (bots 2026-12-01, bot B's log: after a load a lycan was missing in one game). So the friend's game is told, and
+-- forgets them; our own load forgets nothing of the friend's world, which goes on as it was.
+-- A Restart (game over or pause menu: our world back at its last checkpoint) is told as one: there the kills and
+-- finishes made before the checkpoint still stand, so the friend keeps the ones waiting for an enemy to come out, and
+-- we take back those our Restart undid (recheck_ours, "eundo"). Review 2026-12-02: the Restart's own load, 0.04 s
+-- after GUIGameOver.onRestart (bot B), made it a load, and a lycan killed before the checkpoint came out alive in the
+-- friend's game only.
+--   eworld <load|new|retry>
+-- Sent once the scene change has begun or our player object is gone (a request the game turned down sends nothing;
+-- given up after 30 s), so it reaches the friend before anything of our new world. The hooks are coop8_kit's. A load
+-- asked while a Restart waits for its scene change is the Restart's own (the pause menu's may fade out first).
+local JUMP_FOR = 30.0
+E.jump = nil
+function coop8_enemies_on_jump(kind)
+    if coop8_enemies_gen ~= GEN then return end
+    if kind == "load" and E.jump and E.jump.kind == "retry" then return end
+    E.jump = { kind = kind, t = os.clock() }
+end
+-- What we keep for the friend (E.mine): after a Restart it is all looked at again once we're in play (E.recheck); after
+-- a load or a New Game the friend forgets it all, and so do we. (Returns how many are looked at again.)
+function coop8_enemies_our_restart(kind, now)
+    if kind ~= "retry" then E.mine, E.recheck = {}, {} return 0 end
+    local n = 0
+    for id in pairs(E.mine) do E.recheck[id] = { t = now } n = n + 1 end
+    return n
+end
+if not coop8_enemies_jump_hooked then
+    coop8_enemies_jump_hooked = true
+    for _, mt in ipairs(sdk.find_type_definition("app.SceneTransitionManager"):get_methods()) do
+        local n = mt:get_name()
+        if n == "requestLoadGameJump" or n == "requestLoadGameJumpCh10" or n == "requestNewGameJump" or n == "requestNewGameJumpCh10" then
+            sdk.hook(mt, function(args)
+                local h = coop8_enemies_on_jump
+                if h then pcall(h, n:find("NewGame") and "new" or "load") end
+            end, function(r) return r end)
+        end
+    end
+    for _, r in ipairs({ { "app.GUIPauseMenu", "onRestartDecide" }, { "app.GUIGameOver", "onRestart" },
+                         { "app.GUICh10PauseMenu", "onRestartDecide" }, { "app.GUICh10GameOver", "onRestart" } }) do
+        local td = sdk.find_type_definition(r[1])
+        local mt = td and td:get_method(r[2])
+        if mt then
+            sdk.hook(mt, function(args)                     -- (void methods; only noted, never skipped)
+                local h = coop8_enemies_on_jump
+                if h then pcall(h, "retry") end
+            end, function(ret) return ret end)
+        end
+    end
+end
+local function tell_world_restart(now)
+    local j = E.jump
+    local stm = sdk.get_managed_singleton("app.SceneTransitionManager")
+    if (stm and safe(stm.call, stm, "get_isRunningTransition") == true) or not player() then
+        E.jump = nil
+        if coop8_send_event then coop8_send_event("eworld " .. j.kind) end
+        local n = coop8_enemies_our_restart(j.kind, now)
+        log("our world restarts (" .. j.kind .. "): the friend's game forgets what it kept of our old one"
+            .. (j.kind == "retry" and (", but the kills and finishes waiting there (" .. n .. " of ours looked at again once we're in play)") or ""))
+    elseif now - j.t > JUMP_FOR then
+        E.jump = nil
+    end
+end
+
 re.on_frame(function()
     if coop8_enemies_gen ~= GEN then return end
     local now = os.clock()
+    if E.jump then
+        local ok, err = pcall(tell_world_restart, now)
+        if not ok then E.jump = nil log("world restart error: " .. tostring(err)) end
+    end
     -- (2026-11-28, profile) The scene scan in validate costs ~0.45 ms in the village (138 spawn points), so it runs
     -- only on a frame where something below will touch an enemy, timed. The puppets are moved before drawing (above),
     -- the event handlers and the snapshot provider validate for themselves.

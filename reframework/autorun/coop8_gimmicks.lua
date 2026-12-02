@@ -129,6 +129,82 @@ local function find_interactables(now)
     inter_seen[kind] = keep and seen or {}
 end
 
+-- Props with two trees (2026-12-02; playtest 2026-11-30: the owner opened a closet, sm82_010_Closet_04_PLOpen, and it
+-- showed open for the friend, who still had to open it again). Closets, drawers, the faucet... carry two trees on one
+-- object: the motion tree (via.motion.MotionFsm2, the animation: sm82_010_Event_Open_Closet_PS -> _F1 -> _F1_PE) and
+-- the logic tree (via.behaviortree.BehaviorTree, whose node offers the interaction: InteractCheck -> Event -> End; a
+-- drawer's InteractCheck -> Event -> InteractCheck_Opened). Only one was shared: the first tree read with a node - the
+-- motion tree mostly, the logic tree for a moment after a load before the motion tree had one, so the state flipped
+-- between the two, went out as a change and was "no state ... here" in the other game (logs 2026-11-30, 12-02). The
+-- friend's motion state played the animation here and the logic stayed at InteractCheck: the prompt stayed. Bots
+-- (2026-12-02, the drawer, the faucet): the opener's End / InteractCheck_Opened set on the other's logic tree took its
+-- motion to the end pose (the node's own action), switched the open interaction off (and a drawer's close one on) and
+-- played nothing on that game's player.
+-- So a prop with both trees is shared as two: its id = its motion tree only; "<id>#L" = its logic tree, when that
+-- offers an interaction (an InteractCheck node). An event state is never shared that way: set here, the friend's
+-- event plays on this game's player (owner's log 2026-11-30: the friend's album "Event", and 0.4 s later the owner's
+-- player was jacked by the album's controller). The logic goes out only
+--   * after our own player's interaction with that prop: our press (the game's OnSuccessInteract on the prop's
+--     InteractNormal, for our player), or our player jacked by the controller under it (the set model above that
+--     controller: one standing beside it isn't it);
+--   * once our player is free and the prop at rest (End, InteractCheck_<...>) - after a press, at a rest state other
+--     than the one pressed (a drawer open, InteractCheck_Opened, shut again: its Close node plays nothing on our
+--     player, so only the press tells it was ours; bots 2026-12-02, the friend's drawer stayed open);
+--   * when the prop's event carried our player PASSAGE_M or less (one that carries you through - a closet's back, a
+--     fence - is a passage, each player's own: shut in the friend's game, they'd be left on the wrong side);
+-- and the friend's is taken only onto a copy untouched (InteractCheck) or at rest here, never while ours is mid-way.
+-- An older game keeps "<id>#L" waiting for a prop it never finds (harmless).
+--   coop8_gimmicks_logic_rest(state)                 End / InteractCheck_<...>
+--   coop8_gimmicks_logic_decide(act, state, jacked, x, y, z, now)   the sender: "no" (not ours) / "wait" / "send" /
+--       "passage" / "drop" (never came to rest); act = { t, x, y, z, from }: x, y, z where the prop's event first had
+--       our player (none: no event had it), from the prop's state at our press (none: seen by the jack alone)
+--   coop8_gimmicks_logic_track(act, jacked, x, y, z)  one look at our player during it (where the event had it)
+--   coop8_gimmicks_jack_prop(game object)            "<id>#L" of the set model it is under (our jack's controller)
+--   coop8_gimmicks_logic_accept(ours, friend's)      the receiver: "apply" / "same" / "refuse" (not at rest) / "busy"
+local PASSAGE_M = 1.5           -- m: carried farther by the prop's event = a passage (the faucet: 0.14, bot A)
+local LOGIC_ACT_FOR = 60        -- s: our interaction with a prop is forgotten if the prop never comes to rest
+G.twin = G.twin or {}           -- id -> true: a prop with both trees (the id is its motion tree's only)
+G.lact = G.lact or {}           -- "<id>#L" -> { t, x, y, z, from }: our player's interaction with it (see decide)
+G.lsent = G.lsent or {}         -- "<id>#L" -> the rest state we sent (for the re-sync)
+function coop8_gimmicks_logic_rest(st)
+    st = st ~= nil and tostring(st) or ""
+    return st == "End" or st:find("^InteractCheck_.") ~= nil
+end
+function coop8_gimmicks_logic_decide(act, st, jacked, x, y, z, now)
+    if not act then return "no" end
+    if now - act.t > LOGIC_ACT_FOR then return "drop" end
+    if jacked or not coop8_gimmicks_logic_rest(st) then return "wait" end
+    if act.from ~= nil and st == act.from then return "wait" end      -- pressed: the prop hasn't left that state yet
+    -- (where the event let our player go, when looks saw it: not where our player has walked since)
+    local ex, ey, ez = act.ex or x, act.ey or y, act.ez or z
+    if act.x and math.sqrt((ex - act.x) ^ 2 + (ey - act.y) ^ 2 + (ez - act.z) ^ 2) > PASSAGE_M then return "passage" end
+    return "send"
+end
+-- one look at our player during our interaction: while the prop's event has it, where it first (x, y, z) and last
+-- (ex, ey, ez) was (review 2026-12-02: measured at the look after the event let go, running on looked a passage)
+function coop8_gimmicks_logic_track(act, jacked, x, y, z)
+    if not (act and jacked) then return end
+    if not act.x then act.x, act.y, act.z = x, y, z end
+    act.ex, act.ey, act.ez = x, y, z
+end
+function coop8_gimmicks_logic_accept(mine, friend)
+    if not coop8_gimmicks_logic_rest(friend) then return "refuse" end
+    if mine ~= "InteractCheck" and not coop8_gimmicks_logic_rest(mine) then return "busy" end
+    if mine == friend then return "same" end
+    return "apply"
+end
+-- What a tree is to its set model: "motion" (not a plain logic tree: the prop's id, as before), "solo" (a logic tree
+-- with no motion tree beside it: the prop's id, as before), "twin_ic" (beside a motion tree, offering an interaction:
+-- "<id>#L"), "twin" (beside a motion tree, no InteractCheck: not shared - a passage's End2, a shelf's...), "twin_wait"
+-- (beside a motion tree, not loaded yet: looked at again).
+local function tree_kind(bt, go)
+    local tn = safe(function() return bt:get_type_definition():get_full_name() end)
+    if tn ~= "via.behaviortree.BehaviorTree" then return "motion" end
+    if not safe(go.call, go, "getComponent(System.Type)", sdk.typeof("via.motion.MotionFsm2")) then return "solo" end
+    if (safe(bt.call, bt, "getTreeCount") or 0) == 0 then return "twin_wait" end
+    return safe(bt.call, bt, "hasNode(System.String)", "InteractCheck") == true and "twin_ic" or "twin"
+end
+
 -- Every prop the story sets or checks right now: id -> { bt, state }. nil when the scene can't be read. Read in two
 -- parts (the trees, then the registers: read_trees / read_regs), which poll takes on two frames.
 -- The trees' ids by address (2026-11-30, profile: naming every tree each look cost 7-9 ms, 1,173 trees in the village,
@@ -148,7 +224,8 @@ local function read_trees()
             local a = bt:get_address()
             local ga, go = owner_addr(bt)
             local e, id = bt_ids[a], nil
-            if e and e.go == ga then id = e.id                 -- the same tree on the same object (review 2026-11-30)
+            local same = e and e.go == ga
+            if same then id = e.id                             -- the same tree on the same object (review 2026-11-30)
             elseif ga then
                 local ok, v = pcall(function()
                     local name = go:call("get_Name")
@@ -162,14 +239,21 @@ local function read_trees()
                 end)
                 if ok then id = v end                      -- (false: no prop of ours; a failed look is tried again)
             end
-            if id ~= nil then seen[a] = { id = id, go = ga } end
-            if id and (G.inter[id] or G.saved[id]) and not G.crates[id] and not out[id] then
-                pcall(function()
-                    if (bt:call("getTreeCount") or 0) > 0 then
-                        local st = bt:call("getCurrentNodeName", 0)
-                        if st and st ~= "" then out[id] = { bt = bt, state = tostring(st), go = go } n = n + 1 end
-                    end
-                end)
+            -- (the tree's kind, see tree_kind: once per tree, like its id; "twin_wait" again next look)
+            local kind = same and e.kind or nil
+            if id and not kind then kind = tree_kind(bt, go) end
+            if id ~= nil then seen[a] = { id = id, go = ga, kind = kind ~= "twin_wait" and kind or nil } end
+            if id and (G.inter[id] or G.saved[id]) and not G.crates[id] then
+                if kind == "twin" or kind == "twin_ic" or kind == "twin_wait" then G.twin[id] = true end
+                local key = (kind == "motion" or kind == "solo") and id or (kind == "twin_ic" and id .. "#L") or nil
+                if key and not out[key] then
+                    pcall(function()
+                        if (bt:call("getTreeCount") or 0) > 0 then
+                            local st = bt:call("getCurrentNodeName", 0)
+                            if st and st ~= "" then out[key] = { bt = bt, state = tostring(st), go = go, lic = kind == "twin_ic" } n = n + 1 end
+                        end
+                    end)
+                end
             end
         end
         bt_ids = keep and seen or {}
@@ -215,7 +299,8 @@ local function read_regs(out, n)
                         end
                     end
                     if id ~= nil then ids_seen[key] = id end
-                    if tgt and id and not out[id] then
+                    -- (a prop with two trees is its motion tree's alone, read above: getComponent gives its logic tree)
+                    if tgt and id and not out[id] and not G.twin[id] then
                         bt = bt or safe(tgt.call, tgt, "getComponent(System.Type)", sdk.typeof("via.behaviortree.BehaviorTree"))
                         -- a prop whose tree isn't loaded yet throws on getCurrentNodeName (450 game exceptions in one
                         -- house walk): ask how many trees it has first
@@ -261,6 +346,26 @@ local function break_barricade(go, id)
     log(id .. ": barricade broken here too (the friend's kick)")
 end
 local function set_state(p, id, state, why)
+    if p.lic then                    -- a prop's logic tree ("<id>#L", see tree_kind): at rest only, never mid-way here
+        local acc = coop8_gimmicks_logic_accept(p.state, state)
+        if acc == "same" then return end
+        if acc ~= "apply" then
+            log(id .. ": friend's " .. state .. " not taken (" .. (acc == "busy" and ("ours is at " .. p.state) or "not at rest") .. ")")
+            return
+        end
+        if safe(p.bt.call, p.bt, "hasNode(System.String)", state) ~= true then log(id .. ": no state " .. state .. " here") return end
+        local now = os.clock()
+        G.applying[id] = { state = state, t = now }
+        G.applying[id:sub(1, -3)] = { state = "-", t = now }     -- its motion tree follows by itself: not sent back
+        local ok = pcall(p.bt.call, p.bt, "setCurrentNode(System.String, System.UInt32, via.behaviortree.SetNodeInfo)", state, 0, nil)
+        G.applied = G.applied + 1
+        log(id .. ": " .. p.state .. " -> " .. state .. " (" .. why .. "), ok=" .. tostring(ok))
+        -- a kicked barricade (sm83_252_WoodBaricade_00_Break3_00) has both trees: its kick is its logic's (below)
+        if ok and state == "End" and p.go and safe(p.bt.call, p.bt, "hasNode(System.String)", "KickCheck") == true then
+            break_barricade(p.go, id:sub(1, -3))
+        end
+        return
+    end
     if p.state == state then return end
     -- never back from a finished state to its own base: the friend's late "Open" took the crest gate here from
     -- Open_PE back to Open (it replayed the opening; bot B 2026-11-29). The gate now opens by its own flow on each
@@ -315,6 +420,120 @@ local function friend_near(x, y, z, r)
     return s and (s.px - x) ^ 2 + (s.pz - z) ^ 2 < r * r and math.abs(s.py - y) < 2.5
 end
 
+-- The set model a game object belongs to - itself or up to SET_UP levels up (an interaction: sm.../InteractNormal; an
+-- event's controller: sm.../InteractEvent/PlayerControl) - with its logic tree (its own via.behaviortree.BehaviorTree,
+-- not its motion tree): "<id>#L", the tree. nil when it is under none.
+local SET_UP = 4
+local function logic_tree(go)
+    local cs = safe(go.call, go, "get_Components")
+    for _, c in ipairs(cs and safe(cs.get_elements, cs) or {}) do
+        if safe(function() return c:get_type_definition():get_full_name() end) == "via.behaviortree.BehaviorTree" then return c end
+    end
+    return nil
+end
+local function set_model_of(g)
+    for _ = 0, SET_UP do
+        if not g then return nil end
+        local name = safe(g.call, g, "get_Name")
+        local bt = name and name:match("^sm%d+_") and logic_tree(g)
+        if bt then
+            local p = safe(function() return g:call("get_Transform"):call("get_Position") end)
+            if not p then return nil end
+            return string.format("%s@%.1f,%.1f,%.1f", name:gsub("%s", "_"), p.x, p.y, p.z) .. "#L", bt
+        end
+        local tr = safe(g.call, g, "get_Transform")
+        local par = tr and safe(tr.call, tr, "get_Parent")
+        g = par and safe(par.call, par, "get_GameObject")
+    end
+    return nil
+end
+-- (review 2026-12-02: by the controller's place - half a metre around it - stacked drawers each took the one opened
+-- as theirs, and a passage next to a prop could go out shut)
+function coop8_gimmicks_jack_prop(g) return (set_model_of(g)) end
+
+-- Our player, for the props' logic (see tree_kind): its place, whether an event has it (layer 0 jacked) and the prop
+-- that event's controller is under (coop8_weapons' jack_go_for: the MotionJackFsm2 that has our player).
+local function player_go()
+    local pm = sdk.get_managed_singleton("app.PropsManager")
+    return pm and safe(pm.get_field, pm, "<Player>k__BackingField")
+end
+local function our_player()
+    local go = player_go()
+    local p = go and safe(function() return go:call("get_Transform"):call("get_Position") end)
+    if not p then return nil end
+    local mo = safe(go.call, go, "getComponent(System.Type)", sdk.typeof("via.motion.Motion"))
+    local l0 = mo and safe(mo.call, mo, "getLayer", 0)
+    local me = { x = p.x, y = p.y, z = p.z, jacked = l0 ~= nil and safe(l0.call, l0, "get_Jacked") == true }
+    if me.jacked and jack_go_for then
+        local jg = safe(jack_go_for, go)
+        me.jprop = jg and set_model_of(jg) or nil
+    end
+    return me
+end
+-- One look at a prop's logic ("<id>#L"): our player's interaction with it is our press on it (on_success, below) or
+-- the prop's own controller having our player; once our player is free and the prop at rest, its state goes to the
+-- friend (coop8_gimmicks_logic_decide).
+local function logic_look(id, p, me, now)
+    local act = G.lact[id]
+    if not act then
+        if me.jacked and me.jprop == id then
+            G.lact[id] = { t = now }
+            coop8_gimmicks_logic_track(G.lact[id], true, me.x, me.y, me.z)
+            log(id .. ": its event has our player")
+        end
+        return
+    end
+    -- after our press, the event that has our player is the prop's: where it took our player (a passage carries us off)
+    coop8_gimmicks_logic_track(act, me.jacked, me.x, me.y, me.z)
+    local d = coop8_gimmicks_logic_decide(act, p.state, me.jacked, me.x, me.y, me.z, now)
+    if d == "wait" then return end
+    G.lact[id] = nil
+    if d == "send" and not G.muted[id] then
+        local st = p.state:gsub("%s", "_")
+        if coop8_send_event then coop8_send_event("fsm " .. id .. " " .. st) G.sent = G.sent + 1 end
+        G.lsent[id] = st
+        log(id .. ": " .. st .. " (our player's), sent")
+    elseif d == "passage" then
+        local ex, ey, ez = act.ex or me.x, act.ey or me.y, act.ez or me.z
+        log(string.format("%s: %s, but its event carried our player %.1f m: a passage, each player's own (not sent)", id, p.state,
+            math.sqrt((ex - act.x) ^ 2 + (ey - act.y) ^ 2 + (ez - act.z) ^ 2)))
+    end
+end
+
+-- Our press on a prop: the game confirms an interaction with OnSuccessInteract(the player) on its InteractNormal, under
+-- the set model (set_model_of; a real button press goes through it, bot A 2026-12-02). Kept: "<id>#L" -> { t, from =
+-- the prop's logic state then }. The hook stays for the game's life (one, made by the first load); each load's handler
+-- replaces the last.
+function coop8_gimmicks_on_success(inter, who)
+    if coop8_gimmicks_gen ~= GEN then return end
+    local mine = player_go()
+    if who and mine and who:get_address() ~= mine:get_address() then
+        log("an interaction confirmed for " .. tostring(safe(who.call, who, "get_Name")) .. ", not our player: not ours")
+        return
+    end
+    local key, bt = set_model_of(inter and safe(inter.call, inter, "get_GameObject"))
+    if not key then return end
+    local now = os.clock()
+    for k, a in pairs(G.lact) do if now - a.t > LOGIC_ACT_FOR then G.lact[k] = nil end end
+    local st = (safe(bt.call, bt, "getTreeCount") or 0) > 0 and safe(bt.call, bt, "getCurrentNodeName", 0) or nil
+    local from = st and st ~= "" and tostring(st) or G.known[key]
+    G.lact[key] = { t = now, from = from }
+    log(key .. ": our press (at " .. tostring(from) .. ")")
+end
+if not coop8_gimmicks_success_hooked then
+    local m = sdk.find_type_definition("app.InteractNormal")
+    m = m and m:get_method("OnSuccessInteract(via.GameObject)")
+    if m then
+        coop8_gimmicks_success_hooked = true
+        sdk.hook(m, function(args)
+            local h = coop8_gimmicks_on_success
+            if h then pcall(function() h(sdk.to_managed_object(args[2]), sdk.to_managed_object(args[3])) end) end
+        end, function(r) return r end)
+    else
+        log("app.InteractNormal.OnSuccessInteract not found: our presses on props go unseen (their events still count)")
+    end
+end
+
 local poll_t = 0
 local tree_cur, tree_n = nil, 0
 local function poll(now)                  -- one turn: the interactables (one kind) and the trees
@@ -329,24 +548,35 @@ end
 -- and crashed 0.6 s later; bot B had crashed the same way after 10 of the friend's enemies came out in one frame).
 local PENDING_PER_LOOK = 2
 local untouched                           -- (below, with the re-sync)
+-- a copy that still looks untouched: a prop's logic tree ("<id>#L") at InteractCheck, any other by its state's name
+local function looks_untouched(p)
+    if p.lic then return p.state == "InteractCheck" end
+    return untouched(p.state)
+end
 local function poll_regs(now)             -- the next turn: the registers, then what changed
     if not tree_cur then return end
     local cur = read_regs(tree_cur, tree_n)
     tree_cur = nil
     if not cur then return end
     local pending_left = settled_now() and PENDING_PER_LOOK or 0
+    local me = nil                        -- our player, read once (for the props' logic)
     for id, p in pairs(cur) do
         local was = G.known[id]
         local ap = G.applying[id]
         if ap and now - ap.t > APPLY_GUARD then G.applying[id] = nil ap = nil end
-        if was ~= nil and was ~= p.state and not ap and not G.muted[id] then
+        -- (a prop's logic isn't counted: it goes out only after our own player's interaction, never by itself, and a
+        -- drawer opened and shut twice is 8 changes)
+        if was ~= nil and was ~= p.state and not ap and not G.muted[id] and not p.lic then
             local h = G.flips[id] or {}
             h[#h + 1] = now
             while #h > 0 and now - h[1] > 30 do table.remove(h, 1) end
             G.flips[id] = h
             if #h > 5 then G.muted[id] = true log(id .. ": changes by itself (" .. #h .. " times in 30 s), not shared") end
         end
-        if was ~= nil and was ~= p.state and not ap and not G.muted[id] and not G.pending[id] then
+        if p.lic then                       -- a prop's logic: only at rest, after our own player's interaction
+            if me == nil then me = our_player() or false end
+            if me then logic_look(id, p, me, now) end
+        elseif was ~= nil and was ~= p.state and not ap and not G.muted[id] and not G.pending[id] then
             if coop8_send_event then coop8_send_event("fsm " .. id .. " " .. p.state:gsub("%s", "_")) G.sent = G.sent + 1 end
             G.mine = G.mine or {}
             G.mine[id] = p.state:gsub("%s", "_")
@@ -357,7 +587,7 @@ local function poll_regs(now)             -- the next turn: the registers, then 
             local sync = G.pending_sync[id]
             G.pending[id], G.pending_sync[id] = nil, nil
             -- a re-sync line goes only onto a copy that still looks untouched (as when it arrives: see fsmsync)
-            if not sync or (untouched(p.state) and not G.muted[id]) then
+            if not sync or (looks_untouched(p) and not G.muted[id]) then
                 set_state(p, id, want, sync and "friend's, re-sync, from before it loaded here" or "friend's, from before it loaded here")
             end
         end
@@ -386,7 +616,11 @@ coop8_resync_providers[#coop8_resync_providers + 1] = function()
     if coop8_gimmicks_gen ~= GEN then return nil end
     local out = {}
     for id, p in pairs(read_props() or {}) do
-        if not G.muted[id] and not untouched(p.state) then out[#out + 1] = "fsmsync " .. id .. " " .. p.state:gsub("%s", "_") end
+        local st = (p.state:gsub("%s", "_"))
+        -- a prop's logic ("<id>#L"): only the rest state our own player's interaction left it in (a passage's, the
+        -- story's or one the friend's game set isn't ours to send)
+        local ours = (p.lic and G.lsent[id] == st) or (not p.lic and not untouched(p.state))
+        if not G.muted[id] and ours then out[#out + 1] = "fsmsync " .. id .. " " .. st end
     end
     return out
 end
@@ -405,7 +639,7 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
         if not settled_now() then G.pending[sid], G.pending_sync[sid] = sstate, true return end
         local cur = read_props()
         local p = cur and cur[sid]
-        if p and p.state ~= sstate and untouched(p.state) and not G.muted[sid] then set_state(p, sid, sstate, "friend's, re-sync")
+        if p and p.state ~= sstate and looks_untouched(p) and not G.muted[sid] then set_state(p, sid, sstate, "friend's, re-sync")
         elseif not p then G.pending[sid], G.pending_sync[sid] = sstate, true end
         return
     end

@@ -13,7 +13,8 @@ for _, c in ipairs(B.find_all("app.DoorBehavior")) do
     local d = (q.x - p.x) ^ 2 + (q.z - p.z) ^ 2
     if c:get_field("DoorState") == 474011919 and not safe(c.call, c, "IsLocked") and (not bd or d < bd) then best, bd = c, d end
 end
-if not best then return "FAIL no shut unlocked door here" end
+-- (none: the door tests of both games opened them - doors are shared - so it proves nothing here: load slot 3 again)
+if not best then return "SKIP t_door_sp: no shut unlocked door here (the door tests opened them; load slot 3 again)" end
 local go = best:call("get_GameObject")
 local q = go:call("get_Transform"):call("get_Position")
 local id = string.format("%s@%.1f,%.1f,%.1f", go:call("get_Name"):gsub("%s", "_"), q.x, q.y, q.z)

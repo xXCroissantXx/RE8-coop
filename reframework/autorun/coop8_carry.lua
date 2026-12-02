@@ -267,6 +267,8 @@ local function move()
     end
     safe(B.go.call, B.go, "set_DrawSelf", show)
     for _, p in ipairs(B.parts) do safe(p.call, p, "set_DrawSelf", show) end
+    local me = show and player()
+    B.shown_pk = me and safe(me.get_address, me) or nil
 end
 
 re.on_frame(function()
@@ -276,6 +278,27 @@ re.on_frame(function()
     if not ok then log("send error: " .. tostring(err)) end
     ok, err = pcall(move)
     if not ok then log("move error: " .. tostring(err)) end
+end)
+-- The friend's carried object is placed again just before the drawing, from this frame's joint, as their guns are
+-- (coop8_weapons' place_on_body: the body is placed before LateUpdateBehavior, and an object set at the end of the frame
+-- was drawn the next one, a frame's step behind their hands; review 2026-12-02). Only while shown, under the player it
+-- was shown with (a load's new player: the old one's objects are gone), in play.
+re.on_pre_application_entry("PrepareRendering", function()
+    if coop8_carry_gen ~= GEN or not (B.go and B.shown_pk and B.info) then return end
+    local ok, err = pcall(function()
+        if not in_play() then return end
+        local me = player()
+        if not me or safe(me.get_address, me) ~= B.shown_pk then return end
+        local root, shown = nil, false
+        if coop8_ghost_body then root, shown = coop8_ghost_body() end
+        if not root or not shown then return end
+        local tr = safe(root.call, root, "get_Transform")
+        local j = tr and safe(tr.call, tr, "getJointByName", B.info.joint)
+        local jp, jr = j and safe(j.call, j, "get_Position"), j and safe(j.call, j, "get_Rotation")
+        local gtr = jp and jr and safe(B.go.call, B.go, "get_Transform")
+        if gtr then pcall(gtr.call, gtr, "set_Position", jp) pcall(gtr.call, gtr, "set_Rotation", jr) end
+    end)
+    if not ok and not B.place_err then B.place_err = true log("the friend's carried object before the drawing: " .. tostring(err)) end
 end)
 
 coop8_resync_providers = coop8_resync_providers or {}

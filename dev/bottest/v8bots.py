@@ -61,12 +61,19 @@ def lua(copy, code, timeout=15.0):
 
 
 def read_status(copy):
+    # CoopNet rewrites the file every second (a temp file renamed over it): a read at that moment fails or comes up
+    # empty, so try again for up to 0.5 s (2026-12-02: a test's report missed bot A's numbers that way)
     p = os.path.join(data_dir(copy), "coopnet_status.txt")
-    try:
-        with open(p, encoding="utf-8", errors="replace") as f:
-            return dict(line.split("=", 1) for line in f.read().splitlines() if "=" in line)
-    except OSError:
-        return {}
+    for attempt in range(10):
+        try:
+            with open(p, encoding="utf-8", errors="replace") as f:
+                st = dict(line.split("=", 1) for line in f.read().splitlines() if "=" in line)
+            if st:
+                return st
+        except OSError:
+            pass
+        time.sleep(0.05)
+    return {}
 
 
 def savehash():
