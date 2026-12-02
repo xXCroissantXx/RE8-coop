@@ -847,6 +847,12 @@ end
 -- At most EP_MAX lines go in a snapshot, for the held enemies nearest our player: with the body's "pose" line and a
 -- fight's "e" lines, four "ep" lines would pass CoopNet's 6000 bytes, and it drops the whole snapshot (review
 -- 2026-12-01: 8 lycans with 2 extra layers each, the pose line and 4 "ep" lines: 6324 bytes).
+-- Compact (2026-12-01, as coop8_ghost's "posec"): written out as text an "ep" line was ~800 bytes, and with the grabbed
+-- body's pose and the lycan's own "e" line a grab's snapshot passed the 1200 bytes Steam's legacy P2P sends unreliably:
+-- CoopNet sent it reliably, and one lost packet held back the later ones until it was resent. Now each rotation is
+-- coop8_ghost_q_pack's 7 characters (0.06 degrees at most off), ~280 bytes a line:
+--   epc <id> <offset x y z> <hip x y z> <7 characters for each EP_JOINTS joint>
+-- (the "ep" text form still read: a friend's game before v0.5.6, or no coop8_ghost to pack with)
 local EP_JOINTS = { "Null_Offset", "Hip", "Spine_0", "Spine_1", "Spine_2", "Neck_0", "Neck_1", "Head", "FACIAL_C_Jaw",
     "L_Shoulder", "L_UpperArm", "L_Forearm", "L_Hand", "R_Shoulder", "R_UpperArm", "R_Forearm", "R_Hand",
     "L_Thigh", "L_Shin", "L_Foot", "L_Toe", "R_Thigh", "R_Shin", "R_Foot", "R_Toe" }
@@ -858,9 +864,19 @@ local EP_MAX = 2
 local EP_HOLD = 0.1         -- s past the newest pose that it is still put on (then the copy's own clips again)
 local EP_FRESH = 0.4        -- s: without the friend's clock (no sample yet), a pose older than this isn't put on
 function coop8_enemies_ep_line(id, v)
-    local parts = { "ep", id }
-    for i = 1, EP_N do parts[#parts + 1] = string.format("%.3f", v[i] or 0) end
-    return table.concat(parts, " ")
+    local pack = coop8_ghost_q_pack
+    if not pack then
+        local parts = { "ep", id }
+        for i = 1, EP_N do parts[#parts + 1] = string.format("%.3f", v[i] or 0) end
+        return table.concat(parts, " ")
+    end
+    local pos, q = {}, {}
+    for i = 1, 6 do pos[i] = string.format("%.3f", v[i] or 0) end
+    for k = 0, #EP_JOINTS - 1 do
+        local o = 6 + 4 * k
+        q[k + 1] = pack(v[o + 1] or 0, v[o + 2] or 0, v[o + 3] or 0, v[o + 4] or 0)
+    end
+    return "epc " .. id .. " " .. table.concat(pos, " ") .. " " .. table.concat(q)
 end
 -- Whether a puppet is held now, and (want_values) the pose to put on: blended at the friend body's moment when this
 -- game knows the friend's clock, else the newest while fresh.
@@ -879,6 +895,22 @@ local function ep_now(pp, now, want_values)
     return true, (coop8_pose_at and coop8_pose_at(b, rt, 6)) or b[#b].v
 end
 function coop8_enemies_ep_parse(line)
+    if line:sub(1, 4) == "epc " then
+        local unpack = coop8_ghost_q_unpack
+        local id, a, b, c, d, e, f, q = line:match("^epc (%S+) (%S+) (%S+) (%S+) (%S+) (%S+) (%S+) (%S+)$")
+        if not (id and unpack) or #q ~= 7 * #EP_JOINTS or not q:match("^[A-Za-z0-9+/]+$") then return nil end
+        local v = {}
+        for _, w in ipairs({ a, b, c, d, e, f }) do
+            local n = tonumber(w)
+            if not n then return nil end
+            v[#v + 1] = n
+        end
+        for k = 0, #EP_JOINTS - 1 do
+            local x, y, z, w = unpack(q, 1 + 7 * k)
+            v[#v + 1], v[#v + 2], v[#v + 3], v[#v + 4] = x, y, z, w
+        end
+        return id, v
+    end
     local id, rest = line:match("^ep (%S+) (.+)$")
     if not id then return nil end
     local v = {}
@@ -995,7 +1027,7 @@ coop8_snapshot_handlers[#coop8_snapshot_handlers + 1] = function(lines, t_friend
     local mp = me and pos_of(me)
     if not mp then return end
     for _, line in ipairs(lines) do
-        if line:sub(1, 3) == "ep " then                         -- a held enemy's pose (after the "e" lines)
+        if line:sub(1, 3) == "ep " or line:sub(1, 4) == "epc " then     -- a held enemy's pose (after the "e" lines)
             local pid, v = coop8_enemies_ep_parse(line)
             local pp = pid and E.puppets[pid]
             if pp and pp.e == E.tracked[pid] then

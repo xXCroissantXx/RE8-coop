@@ -24,6 +24,19 @@ LIMIT, WANT_GRABS = 240, 2
 BODY_J = ["Spine_1", "Head", "L_UpperArm", "R_UpperArm", "R_Forearm", "L_Thigh"]
 LYCAN_J = ["Spine_1", "Neck_1", "Head", "L_UpperArm", "R_UpperArm", "L_Forearm", "R_Forearm", "L_Thigh", "R_Thigh"]
 GRAPPLE = re.compile(r"^ch\d+_\d+_ch\d+g\d+_")
+# A's snapshot while it is grabbed (2026-12-01): over 1196 bytes CoopNet sends it reliably over Steam (legacy P2P's
+# 1200-byte unreliable limit), and one lost packet holds back the later ones. Its size, and the poses' and the enemy
+# lines' shares. Shown, not passed or failed: a fight's "e" lines alone can pass it (see coop8_enemies E_LINES_BUDGET).
+SNAP_PARTS = r"""
+local s = coop8_snap_text or ''
+local pose, e, en, ep = 0, 0, 0, 0
+for l in s:gmatch('[^\n]+') do
+  if l:sub(1, 6) == 'posec ' or l:sub(1, 5) == 'pose ' then pose = pose + #l + 1
+  elseif l:sub(1, 2) == 'e ' then e = e + #l + 1 en = en + 1
+  elseif l:sub(1, 4) == 'epc ' or l:sub(1, 3) == 'ep ' then ep = ep + #l + 1 end
+end
+return string.format('%d %d %d %d %d', #s, pose, e, en, ep)"""
+SNAP_MAX = 1196
 
 
 def lua(c, code, t=15):
@@ -200,7 +213,7 @@ stand_in_front()
 print(lua("A", "local REC_CAP = %d\n" % (LIMIT + 30) + A_REC))
 t0 = time.time()
 prov_t = place_t = 0
-grabs, shots, last_name, samples = 0, 0, None, []
+grabs, shots, last_name, samples, snaps = 0, 0, None, [], []
 while time.time() - t0 < LIMIT and not (grabs >= WANT_GRABS and last_name is None):
     now = time.time()
     if now - prov_t > 20:
@@ -248,6 +261,8 @@ while time.time() - t0 < LIMIT and not (grabs >= WANT_GRABS and last_name is Non
         if at.get("LID") == gid and s["dt"] < 0.05:
             s["lycan"] = worst_angle(joints(at.get("LJ")), joints(b.get("LJ")), LYCAN_J)
     samples.append(s)
+    sz = lua("A", SNAP_PARTS).split()
+    if len(sz) == 5 and all(x.isdigit() for x in sz): snaps.append([int(x) for x in sz])
     print("%.1f body %s | lycan %s puppet=%s posed=%s off=%s m worst joint %s (A's frame %.3f s from B's moment)" % (
         s["t"], "%.0f deg" % s["body"] if s["body"] is not None else "-", gid, s.get("puppet"), s.get("posed"),
         "%.2f" % s["off"] if "off" in s else "-", "%.0f deg" % s["lycan"] if s.get("lycan") is not None else "-", s["dt"]))
@@ -279,6 +294,11 @@ body = share(lambda s: s.get("body") is not None and s["body"] <= 30)
 there = share(lambda s: s.get("puppet") and s.get("off") is not None and s["off"] <= 1.5)
 posed = share(lambda s: s.get("lycan") is not None and s["lycan"] <= 30)
 print("%d grab samples" % n)
+if snaps:
+    big = max(snaps)
+    print("A's snapshots while grabbed: %d read, %d of them over %d bytes; the biggest %d bytes = body pose %d + lycan "
+          "poses %d + %d enemy lines %d (+ seq/t/end)" % (len(snaps), sum(1 for x in snaps if x[0] > SNAP_MAX), SNAP_MAX,
+                                                         big[0], big[1], big[4], big[3], big[2]))
 rows = [("A was grabbed (%d grabs)" % grabs, grabs >= 1),
         ("B's copy of A's body held A's pose (median worst joint %.0f deg, want <= 20; %.0f%% of samples within 30)" % (body_m, body * 100), n > 0 and body_m <= 20),
         ("B's copy of the grabbing lycan was at the grab (%.0f%%, followed and within 1.5 m; want >= 70%%)" % (there * 100), n > 0 and there >= 0.7),

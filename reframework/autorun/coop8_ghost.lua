@@ -32,8 +32,11 @@ local HIDE_AFTER = 3.0     -- hide the ghost when nothing arrived for this long
 local SEND_HZ = 30
 -- Clip choice, from Molded Together's auto_animate (the first port picked a clip every frame from per-frame
 -- position deltas and blended over 0.2 frames: the owner saw a very jittery ghost, 2026-11-26).
-local BLEND_DIR = 12       -- frames to blend between directions of the same stance (Molded Together)
-local BLEND_STANCE = 16    -- frames to blend stand / walk / jog / crouch changes (Molded Together)
+-- Blend lengths go to the engine as floats: a Lua integer (12) given for the float parameter arrived as no blend at
+-- all, so every stand / walk / direction change of the friend's legs jumped 20-46 degrees in one frame (bots
+-- 2026-12-01: 21 blended over "12" jumped 20.6, over 12.0 at most 7.7; t_jack_smooth.py).
+local BLEND_DIR = 12.0     -- frames to blend between directions of the same stance (Molded Together)
+local BLEND_STANCE = 16.0  -- frames to blend stand / walk / jog / crouch changes (Molded Together)
 local MIN_HOLD = 0.3       -- s a moving clip plays before a direction change (Molded Together)
 local DECIDE_EVERY = 0.1   -- s between clip decisions (Molded Together)
 local LOOKAHEAD = 0.10     -- velocity from the buffered samples just ahead of the render time
@@ -543,9 +546,12 @@ local function build_ghost(player)
     local tl2 = sdk.create_instance("via.motion.TreeLayer"):add_ref(); safe(tl2.call, tl2, ".ctor")
     mo:call("setLayer", 1, tl2)
     safe(tl2.call, tl2, "set_JointMaskID", 50); safe(tl2.call, tl2, "set_BaseLayerNo", 0); safe(tl2.call, tl2, "set_BlendRate", 0.0)
-    G.upper_clip = nil
+    G.upper_clip, G.upper_w, G.upper_want, G.upper_rebank, G.upper_req, G.upper_off_clip = nil, 0.0, nil, nil, nil, nil
     local db = sdk.create_instance("via.motion.DynamicMotionBank")
     if db then db = db:add_ref(); safe(db.call, db, ".ctor"); safe(mo.call, mo, "setDynamicMotionBankCount", 1); safe(mo.call, mo, "setDynamicMotionBank", 0, db) end
+    -- An empty DynamicMotionBank: the list the old body had in its own is gone with it (an action in progress comes
+    -- back with the friend's next change or re-sync).
+    G.slot0, G.ext, G.ext_playing = nil, nil, nil
     -- third person: the player's own assets (the same files); first person: loaded by path
     local own = player_is_tps(player)
     local bank = own and pm and safe(pm.call, pm, "get_MotionBankAsset") or tps_asset("bank")
@@ -853,14 +859,17 @@ local function use_bank_for(bt)
     safe(G.motion.call, G.motion, "set_MotionBankAsset", G.banks[want])
     safe(G.motion.call, G.motion, "set_TargetBankType", bt)
     safe(G.motion.call, G.motion, "setupMotionBank")
-    G.upper_clip, G.cur_clip = nil, nil
+    G.upper_clip, G.cur_clip, G.upper_rebank = nil, nil, true
 end
-local function play(id, blend)
+-- curve: via.motion.InterpolationCurve (0 linear - ours - 1 smooth, the game's own for the player's actions); mode:
+-- via.motion.InterpolationMode (2 CrossFade - ours: the old clip plays on under the new - 1 FrontFade: held still)
+local function play(id, blend, curve, mode)
     if G.cur_clip == id or not G.change then return end
     local layer = safe(G.motion.call, G.motion, "getLayer", 0)
     if not layer then return end
     if G.cur_clip == nil then safe(layer.call, layer, "set_Resource", nil) end
-    local ok = pcall(G.change.call, G.change, layer, 0, id, 0.0, G.cur_clip and (blend or BLEND_DIR) or 0.0, 2, 0)
+    local ok = pcall(G.change.call, G.change, layer, 0, id, 0.0, G.cur_clip and (blend or BLEND_DIR) + 0.0 or 0.0,
+        mode or 2, curve or 0)
     safe(layer.call, layer, "set_Speed", 1.0)
     if ok then G.cur_clip, G.layer, G.clip_t = id, layer, os.clock() end
 end
@@ -868,6 +877,15 @@ end
 -- The friend's upper body (coop8_weapons.lua): play their layer-1 clip on our layer 1, or switch it off (nil).
 -- bank_type: the friend's Motion.TargetBankType (which weapon's clips: 100 handgun, 115 shotgun...); weapon clips
 -- don't load without it (2170 had EndFrame 0 on type 0, 141 on type 100, 2026-11-27).
+-- The layer comes in and goes out over UPPER_FADE s (fade_upper, every frame), not at once (2026-12-01; owner: "only
+-- certain animations were choppy or jittery like when he goes under the barbwire and when he opens the closet doors"):
+-- switched in one frame, the arms jumped 75-88 degrees as an interaction started (the knife pose going off a moment
+-- before the drawn body got there) and as it ended (bots, t_jack_smooth.py). G.upper_w = the layer's weight now,
+-- G.upper_want = where it is going. In over UPPER_FADE_IN s (review 2026-12-01: over 0.3 s a quick action - a hit, a
+-- block, a shot - showed muted), out over UPPER_FADE s. G.upper_req = the clip asked for last (set up again after the
+-- clips are), G.upper_off_clip = the one going out after "wpose -" (the aim bend follows it out, apply_bend).
+local UPPER_FADE = 0.3
+local UPPER_FADE_IN = 0.15
 function coop8_ghost_upper(clip, bank_type)
     if coop8_ghost_gen ~= GEN or not G.motion or not G.change then return false end
     local layer = safe(G.motion.call, G.motion, "getLayer", 1)
@@ -878,33 +896,66 @@ function coop8_ghost_upper(clip, bank_type)
         safe(G.motion.call, G.motion, "setupMotionBank")
         G.upper_clip = nil          -- play it again with the new clips
         G.cur_clip = nil            -- and the legs' clip too
+        G.upper_rebank = true
     end
     -- during a gesture (hand on a door), plain idle / walking arm poses only update what comes back after it
     if G.gesture_until and os.clock() < G.gesture_until and (clip == nil or (clip >= 2000 and clip <= 2036)) then
         G.gesture_prev = clip
         return true
     end
+    G.upper_req = clip
     if clip == nil then
-        safe(layer.call, layer, "set_BlendRate", 0.0)
-        G.upper_clip = nil
+        G.upper_fade = UPPER_FADE
+        G.upper_want, G.upper_off_clip, G.upper_clip = 0.0, G.upper_clip or G.upper_off_clip, nil
         return true
     end
+    G.upper_fade, G.upper_off_clip = UPPER_FADE_IN, nil
     if G.upper_clip ~= clip then
-        local ok = pcall(G.change.call, G.change, layer, 0, clip, 0.0, G.upper_clip and 8.0 or 0.0, 2, 0)
+        -- blended from the clip on the layer while the layer shows; at once while it doesn't, or when the clips were
+        -- just set up again (nothing to blend from)
+        local blend = ((G.upper_w or 0) > 0.01 and not G.upper_rebank) and 8.0 or 0.0
+        local ok = pcall(G.change.call, G.change, layer, 0, clip, 0.0, blend, 2, 0)
         if not ok then return false end
         safe(layer.call, layer, "set_Speed", 1.0)
-        G.upper_clip = clip
+        safe(layer.call, layer, "set_BlendRate", (G.upper_w or 0) + 0.0)
+        G.upper_clip, G.upper_rebank = clip, nil
     end
-    -- 2000-2036 (ready idle / move) are the player's blend trees, not clips: a TreeLayer can't play them (MotionID
-    -- stayed 4294967295, 2026-11-27). Anything that didn't take: the upper layer stays off, the arms follow the legs.
+    -- Some ids don't play here (2000-2036 under some weapon types: MotionID stayed 4294967295, 2026-11-27; 2001 with
+    -- the knife's type 30 does, 2026-12-01). Anything that didn't take: the layer goes off at once (nothing on it to
+    -- fade), the arms follow the legs.
     local now_id = safe(layer.call, layer, "get_MotionID")
     if now_id == nil or now_id >= 4294967295 then
         safe(layer.call, layer, "set_BlendRate", 0.0)
+        G.upper_w, G.upper_want = 0.0, 0.0
         return false
     end
-    safe(layer.call, layer, "set_BlendRate", 1.0)
+    G.upper_want = 1.0
     return true
 end
+-- the layer's weight one frame on toward where it is going (G.upper_fade s for the whole way)
+local function fade_upper(now)
+    local dt = math.max(0, math.min(0.1, now - (G.upper_ft or now)))
+    G.upper_ft = now
+    local want, cur = G.upper_want, G.upper_w or 0
+    if want == nil or want == cur or not G.motion or G.state ~= "ready" then return end
+    if coop8_in_play and not coop8_in_play() then return end
+    -- not drawn (a body just built, or hidden): nothing seen to fade - it shows with its arms already there (review
+    -- 2026-12-01: the friend appeared after every load with the gun hanging, and lifted it over 0.3 s)
+    if not G.shown then cur = want
+    else
+        local step = dt / (G.upper_fade or UPPER_FADE)
+        cur = want > cur and math.min(want, cur + step) or math.max(want, cur - step)
+    end
+    local layer = safe(G.motion.call, G.motion, "getLayer", 1)
+    if not layer then return end
+    safe(layer.call, layer, "set_BlendRate", cur + 0.0)
+    G.upper_w = cur
+end
+re.on_frame(function()
+    if coop8_ghost_gen ~= GEN then return end
+    local ok, err = pcall(fade_upper, os.clock())
+    if not ok and not G.fade_err then G.fade_err = true log("arm fade error: " .. tostring(err)) end
+end)
 
 -- A short gesture on the friend's upper body when their own game sent no arm pose for it: the hand on a door they
 -- open (General_613_TouchDoor_Start 3160, 40 frames, from the animation catalogue). In third person the game puts
@@ -918,7 +969,10 @@ function coop8_ghost_gesture(clip, seconds)
     if not layer then return false end
     if not pcall(G.change.call, G.change, layer, 0, clip, 0.0, 6.0, 2, 0) then return false end
     safe(layer.call, layer, "set_Speed", 1.0)
-    safe(layer.call, layer, "set_BlendRate", 1.0)
+    -- a clip on the layer now: the next one blends from it (review 2026-12-01: a bank type change while the arms were
+    -- off left the flag set through the gesture, and the arms popped as a door reach ended)
+    G.upper_rebank, G.upper_off_clip = nil, nil
+    G.upper_want, G.upper_fade = 1.0, 0.15      -- in quickly when the layer was off: the gesture is short
     G.gesture_prev, G.upper_clip = G.upper_clip, clip
     G.gesture_until = os.clock() + (seconds or 1.2)
     return true
@@ -930,75 +984,113 @@ re.on_frame(function()
     local prev = G.gesture_prev
     G.gesture_prev, G.upper_clip = nil, nil
     if prev then coop8_ghost_upper(prev)
-    elseif G.motion then
-        local layer = safe(G.motion.call, G.motion, "getLayer", 1)
-        if layer then safe(layer.call, layer, "set_BlendRate", 0.0) end
-    end
+    else G.upper_want, G.upper_fade = 0.0, UPPER_FADE end
 end)
 
--- An outside clip (ladder climb, object-driven action): the friend's list goes into our body's DynamicMotionBank
--- (slot 0, made at build) under the friend's bank id, and the clip plays on layer 0 from that bank.
+local JACK_BANK = 902          -- the bank id an event's list plays under (coop8_ghost_jack)
+-- The friend's clips from outside our bank (an event's, an object's): their list, by the path their game has it
+-- loaded from, goes into our body's DynamicMotionBank (slot 0, made at build) under bank_id, and the clip plays on
+-- layer 0 from there once it's in (the decision below). Until 2026-12-01 none of these ever played, from v0.2 on: the
+-- bank id needs OverwriteBankID (without it the list kept its own id and (bank_id, clip) was found nowhere), and an
+-- event's list went in as a via.motion.MotionBank object where a resource holder belongs (set_MotionBank). The body
+-- held no pose under the friend's streamed one (EndFrame 0), and the hips jumped up to 2 m as the stream let go of it
+-- (bots, t_jack_smooth.py). Loaded by path, a list is in after a moment (the first ask finds nothing, as the stand
+-- clip at build) - but only from the path the game resolves it to ("_GE/Environment/..."): the scene's own spelling
+-- ("Environment/...", on an event this game hasn't used since its load) never loads. Lists are kept once asked for.
+local LISTS = {}
+local function put_list(path, bank_id)
+    if G.slot0 and G.slot0.path == path and G.slot0.bank == bank_id then return true end
+    local db = safe(G.motion.call, G.motion, "getDynamicMotionBank", 0)
+    local h = LISTS[path]
+    if not h then
+        local r = safe(sdk.create_resource, "via.motion.MotionListResource", path)
+        if r then r:add_ref() h = safe(r.create_holder, r, "via.motion.MotionListResourceHolder") end
+        if h then h:add_ref() LISTS[path] = h end
+    end
+    if not (db and h) then log("the friend's clip list isn't here: " .. tostring(path)) return false end
+    safe(db.call, db, "set_MotionList", h)
+    safe(db.call, db, "set_OverwriteBankID", true)
+    safe(db.call, db, "set_BankID", bank_id)
+    -- type 0: the clips play under any weapon's type, and the check below asks for type 0
+    safe(db.call, db, "set_OverwriteBankType", true)
+    safe(db.call, db, "set_BankType", 0)
+    safe(G.motion.call, G.motion, "setDynamicMotionBank", 0, db)
+    safe(G.motion.call, G.motion, "setupMotionBank")
+    G.slot0 = { path = path, bank = bank_id }
+    log("the friend's clip list: " .. path .. " as bank " .. bank_id)
+    return true
+end
+-- An outside clip (an object-driven action: a layer-0 clip of the friend's from a bank of theirs other than 0, 1, 100)
 function coop8_ghost_ext(path, bank_id, clip)
     if coop8_ghost_gen ~= GEN or not G.motion then return false end
-    if path == nil then G.ext, G.ext_playing, G.cur_clip = nil, nil, nil return true end
-    if not G.ext_list or G.ext_list.path ~= path or G.ext_list.bank ~= bank_id then
-        local db = safe(G.motion.call, G.motion, "getDynamicMotionBank", 0)
-        local r = sdk.create_resource("via.motion.MotionListResource", path)
-        local h = r and r:add_ref() and r:create_holder("via.motion.MotionListResourceHolder")
-        if not (db and h) then log("outside list not loaded: " .. tostring(path)) return false end
-        h:add_ref()
-        safe(db.call, db, "set_MotionList", h)
-        safe(db.call, db, "set_BankID", bank_id)
-        safe(G.motion.call, G.motion, "setDynamicMotionBank", 0, db)
-        safe(G.motion.call, G.motion, "setupMotionBank")
-        G.ext_list = { path = path, bank = bank_id }
-        G.cur_clip = nil
-        log("outside list loaded: " .. path .. " as bank " .. bank_id)
+    -- An event's clip (coop8_ghost_jack) keeps the body until "wjack -": the friend's game sends "wjack" before "wext"
+    -- in a frame, so an outside clip ending as an event starts ("wext -") cleared the event's clip just set, and the
+    -- event's own clip seen as an outside one (a jack bank with an id of its own) would have replaced it with a list
+    -- that isn't read (review 2026-12-01).
+    local jack_on = G.ext ~= nil and G.ext.bank == JACK_BANK
+    -- over: the walking clips come back blended from the outside clip (G.cur_clip stays -1, "something else on the
+    -- layer"); reset to nil they started at once, legs jumping up to 32 degrees (bots 2026-12-01)
+    if path == nil then
+        if not jack_on then G.ext, G.ext_playing = nil, nil end
+        return true
     end
+    if jack_on then return true end
+    if not put_list(path, bank_id) then return false end
     G.ext, G.ext_t = { bank = bank_id, clip = clip }, os.clock()
     return true
 end
 
--- An event's motion jack on the friend's body (ladders): a list borrowed from the same event in our world goes into a
--- MotionBank of our own (id 902) in our DynamicMotionBank; the clip plays on layer 0 from it. A list made from a path
--- isn't read (getMotionCount 0, EndFrame 0), the already-loaded list of a local jack is (album clip from a
--- PlayerControl jack: EndFrame 830 from bank 902, 2026-11-27). A jack bank with its own id 0 is ignored (clashes
--- with our main bank), hence the copy with id 902.
-local JACK_BANK = 902
-function coop8_ghost_jack(key, src_bank, clip)
+-- An event's motion jack on the friend's body (crawls, closets, shelves, ladders, grabs): the event's list, by the path
+-- the friend's game sends, under bank id 902 (the event's own bank id is 0, which is our main bank's). key: which
+-- event (for the log); nil ("wjack -"): the event is over (only an event's clip ends here; an outside clip ends with
+-- "wext -").
+function coop8_ghost_jack(key, path, clip)
     if coop8_ghost_gen ~= GEN or not G.motion then return false end
-    if G.jack_key ~= key then
-        local ml = safe(src_bank.call, src_bank, "get_MotionList")
-        local nb = sdk.create_instance("via.motion.MotionBank")
-        local db = safe(G.motion.call, G.motion, "getDynamicMotionBank", 0)
-        if not (ml and nb and db) then return false end
-        nb = nb:add_ref(); safe(nb.call, nb, ".ctor"); safe(ml.add_ref, ml)
-        safe(nb.call, nb, "set_MotionList", ml)
-        safe(nb.call, nb, "set_BankID", JACK_BANK)
-        safe(nb.call, nb, "set_BankType", safe(src_bank.call, src_bank, "get_BankType") or 0)
-        safe(nb.call, nb, "set_BankTypeMaskBit", safe(src_bank.call, src_bank, "get_BankTypeMaskBit") or 0)
-        safe(db.call, db, "set_MotionBank", nb)
-        safe(G.motion.call, G.motion, "setDynamicMotionBank", 0, db)
-        safe(G.motion.call, G.motion, "setupMotionBank")
-        G.jack_key, G.jack_bank_obj = key, nb
-        G.ext_playing = nil
-        log("friend's event animation borrowed: " .. key)
+    if key == nil then
+        if G.ext and G.ext.bank == JACK_BANK then G.ext, G.ext_playing = nil, nil end
+        return true
     end
-    G.ext, G.ext_t = { bank = JACK_BANK, clip = clip }, os.clock()
+    if type(path) ~= "string" or not put_list(path, JACK_BANK) then return false end
+    G.ext, G.ext_t = { bank = JACK_BANK, clip = clip, key = key }, os.clock()
     return true
 end
 
+-- Weaponless (type 0) ids that some weapons' lists have clips of their own under (animation catalogue,
+-- player_animation_banks.txt): kept under the weapon's type, the body played that one - 6000 Handgun_110_Punch is the
+-- weapon's _300_Idle_Start under 101, 116 and 120; 5100 Other_101_Drop_v1 is ReadyToAim; 2300-2303 the guard's loops
+-- are the grenade launcher's idle under 300; 2306, 3000, 3001, 3010, 9010 likewise (review 2026-12-01). These switch
+-- to type 0. (757-759, 1757, 2757 are the guard's hits there too: the same move, gun in hand.)
+local LEGS_TYPE0_ONLY = { [2300] = true, [2301] = true, [2302] = true, [2303] = true, [2306] = true, [3000] = true,
+    [3001] = true, [3010] = true, [5100] = true, [6000] = true, [9010] = true }
 -- The friend's full-body action (legs too): clip with their bank type, or nil when it's over.
 -- hold_frame (optional): the clip is held still on that frame (a pose, e.g. sitting while down) instead of playing
-function coop8_ghost_legs(clip, bank_type, hold_frame)
+-- blend, curve, mode (optional, "wlegs"): the frames, InterpolationCurve and InterpolationMode the friend's game blended
+-- into the clip with; the body comes into it the same way (2026-12-01: 4 frames, linear, crossfading, for every action -
+-- the legs flicked into a drop the game eases into over 20 frames, smooth: R_Shin 13 degrees a frame, the friend's own
+-- under 4; crossfading, the drop's 40-frame loop wrapped under the landing: 12 in a frame). Without: 4, linear, cross.
+function coop8_ghost_legs(clip, bank_type, hold_frame, blend, curve, mode)
     if coop8_ghost_gen ~= GEN or not G.motion then return false end
-    if clip == nil then G.legs_action, G.legs_hold = nil, nil return true end
+    if clip == nil then
+        G.legs_action, G.legs_hold, G.legs_blend, G.legs_curve, G.legs_mode = nil, nil, nil, nil, nil
+        return true
+    end
     G.legs_hold = hold_frame
+    G.legs_blend = (type(blend) == "number" and blend >= 0 and blend <= 120) and blend + 0.0 or nil
+    G.legs_curve = (curve == 1 or curve == 2 or curve == 3) and math.floor(curve) or nil
+    G.legs_mode = (type(mode) == "number" and mode >= 0 and mode <= 7) and math.floor(mode) or nil
+    -- A first-person friend's body actions (dropping down, landing...) come with type 0, the weaponless lists, while
+    -- their arms come with the weapon's. Our one TargetBankType can't be both: switched to 0 for the legs, the arms'
+    -- clip was set up again with nothing to blend from and jumped 83 degrees (bots 2026-12-01). The weaponless clips
+    -- play under a weapon's type as well (406 / 408 / 414 / 2790: the same EndFrame under 30 as under 0, frames
+    -- moving), so type 0 doesn't replace a weapon's; a clip that doesn't play under it switches then (G.legs_bt0).
+    local cur = safe(G.motion.call, G.motion, "get_TargetBankType")
+    G.legs_bt0 = bank_type == 0 and cur ~= nil and cur ~= 0 and not LEGS_TYPE0_ONLY[clip]
+    if G.legs_bt0 then bank_type = nil end
     use_bank_for(bank_type)
-    if bank_type and safe(G.motion.call, G.motion, "get_TargetBankType") ~= bank_type then
+    if bank_type and cur ~= bank_type then
         safe(G.motion.call, G.motion, "set_TargetBankType", bank_type)
         safe(G.motion.call, G.motion, "setupMotionBank")
-        G.upper_clip, G.cur_clip = nil, nil
+        G.upper_clip, G.cur_clip, G.upper_rebank = nil, nil, true
     end
     G.legs_action, G.legs_t = clip, os.clock()
     return true
@@ -1483,27 +1575,49 @@ re.on_frame(function()
         if G.ext and G.layer then
             local key = G.ext.bank * 100000 + G.ext.clip
             if G.ext_playing ~= key then
-                if pcall(G.change.call, G.change, G.layer, G.ext.bank, G.ext.clip, 0.0, 4.0, 2, 0) then
+                -- on once our bank has the clip (the list may still be loading: asked again every 0.25 s); the body
+                -- keeps its own clips meanwhile - put on before, it held no pose
+                local e = G.ext
+                if not e.ready and now >= (e.try_t or 0) then
+                    e.try_t = now + 0.25
+                    local db = safe(G.motion.call, G.motion, "getDynamicMotionBank", 0)
+                    e.ready = db ~= nil and safe(db.call, db, "hasDynamicMotion", e.bank, e.clip, 0) == true
+                    if not e.ready and not e.slow and now - (G.ext_t or now) > 3 then
+                        e.slow = true
+                        log(string.format("the friend's clip %d (bank %d) isn't in after 3 s: %s", e.clip, e.bank,
+                            tostring(G.slot0 and G.slot0.path)))
+                    end
+                end
+                if e.ready and pcall(G.change.call, G.change, G.layer, e.bank, e.clip, 0.0, 4.0, 2, 0) then
                     G.ext_playing, G.cur_clip, G.stance = key, -1, "outside"
                 end
-                -- A list made from a path attaches but isn't read (getMotionCount 0, the clip's EndFrame 0: bot
-                -- test 2026-11-27). Until that works, a clip that didn't resolve gives the legs back to walking
-                -- instead of leaving them in no pose.
-                if (tonumber(safe(G.layer.call, G.layer, "get_EndFrame") or 0) or 0) <= 0 then
-                    G.ext, G.ext_playing, G.cur_clip = nil, nil, nil
-                    return
-                end
             end
-            safe(G.layer.call, G.layer, "set_Speed", 1.0)
-            return
+            if G.ext_playing == key then
+                safe(G.layer.call, G.layer, "set_Speed", 1.0)
+                return
+            end
         end
         G.ext_playing = nil
         if G.legs_action then
             if G.cur_clip ~= G.legs_action then
-                play(G.legs_action, 4.0) G.stance = "action"
-                -- not a playable clip here (a blend tree, or missing from our bank): forget it, keep walking
+                play(G.legs_action, G.legs_blend or 4.0, G.legs_curve, G.legs_mode) G.stance = "action"
+                -- not a playable clip here (a blend tree, or missing from our bank): forget it, keep walking - or, a
+                -- type-0 clip kept under the weapon's type (coop8_ghost_legs), try it under type 0 next time round
                 local id = G.layer and safe(G.layer.call, G.layer, "get_MotionID")
-                if id == nil or id >= 4294967295 then G.legs_action, G.cur_clip = nil, nil end
+                if id == nil or id >= 4294967295 then
+                    if G.legs_bt0 then
+                        G.legs_bt0 = nil
+                        use_bank_for(0)         -- (a character's own bank without type 0: Ethan's, as before)
+                        if safe(G.motion.call, G.motion, "get_TargetBankType") ~= 0 then
+                            safe(G.motion.call, G.motion, "set_TargetBankType", 0)
+                            safe(G.motion.call, G.motion, "setupMotionBank")
+                        end
+                        G.upper_clip, G.cur_clip, G.upper_rebank = nil, nil, true
+                        -- the arms' clip again on the clips set up (under type 0; the layer goes off if it has none
+                        -- there): left as it was, the layer kept its weight with nothing valid on it (review 2026-12-01)
+                        if G.upper_req then coop8_ghost_upper(G.upper_req) end
+                    else G.legs_action, G.cur_clip = nil, nil end
+                end
             end
             if G.layer then
                 if G.legs_hold then
@@ -1609,9 +1723,11 @@ local function apply_bend()
     if now < bend.retry_t then return end                -- a joint failed: look again in a moment, not every frame
     if coop8_ghost_pose_active and coop8_ghost_pose_active() then return end
     local s = coop8_friend_last
-    local aiming = G.upper_clip ~= nil and AIM_POSES[G.upper_clip] == true
-    -- aiming: the spine, by the look pitch, about the body's side axis
-    local want = (aiming and s and s.pitch) or 0
+    -- aiming: the spine, by the look pitch, about the body's side axis - as much as the arms' aim shows (it fades in and
+    -- out: review 2026-12-01, the bend went on and off at once while the arms took 0.3 s), the head's look the rest
+    local on = G.upper_clip or G.upper_off_clip
+    local aim_w = (on ~= nil and AIM_POSES[on] == true) and math.max(0, math.min(1, G.upper_w or 0)) or 0
+    local want = ((aim_w > 0 and s and s.pitch) or 0) * aim_w
     want = math.max(-1.1, math.min(1.1, want))
     bend.pitch = bend.pitch + (want - bend.pitch) * 0.35
     if math.abs(bend.pitch) >= 0.01 then
@@ -1625,9 +1741,9 @@ local function apply_bend()
     end
     -- not aiming: the head, by the look yaw and pitch
     local hy, hp = 0, 0
-    if not aiming and s and math.abs(s.yaw or 0) <= LOOK_BEHIND then
-        hy = math.max(-LOOK_YAW_MAX, math.min(LOOK_YAW_MAX, s.yaw or 0))
-        hp = math.max(-LOOK_PITCH_MAX, math.min(LOOK_PITCH_MAX, s.pitch or 0))
+    if aim_w < 1 and s and math.abs(s.yaw or 0) <= LOOK_BEHIND then
+        hy = math.max(-LOOK_YAW_MAX, math.min(LOOK_YAW_MAX, s.yaw or 0)) * (1 - aim_w)
+        hp = math.max(-LOOK_PITCH_MAX, math.min(LOOK_PITCH_MAX, s.pitch or 0)) * (1 - aim_w)
     end
     look.yaw = look.yaw + (hy - look.yaw) * 0.25
     look.pitch = look.pitch + (hp - look.pitch) * 0.25
@@ -1759,7 +1875,56 @@ local POSE_JOINTS = { "Hip", "Spine_0", "Spine_1", "Spine_2", "Neck_0", "Neck_1"
     "L_MiddleF2", "L_MiddleF3", "L_RingF1", "L_RingF2", "L_RingF3", "L_PinkyF1", "L_PinkyF2", "L_PinkyF3",
     "R_Palm", "R_Thumb1", "R_Thumb2", "R_Thumb3", "R_IndexF1", "R_IndexF2", "R_IndexF3", "R_MiddleF1",
     "R_MiddleF2", "R_MiddleF3", "R_RingF1", "R_RingF2", "R_RingF3", "R_PinkyF1", "R_PinkyF2", "R_PinkyF3" }
-local pose_src = { addr = nil, joints = nil }
+-- The tail (2026-12-01): the pose goes on POSE_TAIL s after the jack ends, while our body blends back to its own clips
+-- (it still turned 150-400 degrees a second for 0.5 s after Jacked went false, bots). Stopped with the jack, the
+-- friend's game held the last pose and then jumped to its own clips, 70-77 degrees in one frame.
+local POSE_TAIL = 0.6
+-- Compact (2026-12-01): written out as text (four numbers a joint) the pose made each snapshot ~1670 bytes, over the
+-- 1200 that Steam's legacy P2P sends unreliably, so CoopNet sent every snapshot of an event reliably - in order, and one
+-- lost packet held back all the later ones until it was resent (review 2026-12-01; the friend's body froze, then
+-- jumped). Now each joint's rotation is 7 characters: which of x y z w is largest (its sign made +), then the other
+-- three in 12 bits each, 0..4094 over -1/sqrt(2)..1/sqrt(2) with 0 exactly at 2047 (0.06 degrees at most off, 20000
+-- random rotations in a bot): ~420 bytes for the pose.
+--   posec <hip x> <hip y> <hip z> <7 characters for each POSE_JOINTS joint>
+local B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+local B64C, B64V = {}, {}
+for i = 1, 64 do B64C[i - 1] = B64:sub(i, i) B64V[B64:byte(i)] = i - 1 end
+local QS = 0.70710678
+local Q_NONE = "EAAAAAA"        -- no rotation (the joint missing there): 0 0 0 0, the joint left to the body's own clips
+local function q_pack(x, y, z, w)
+    local c = { x, y, z, w }
+    local m, mv = 1, math.abs(x)
+    for i = 2, 4 do local a = math.abs(c[i]) if a > mv then m, mv = i, a end end
+    if mv < 1e-6 then return Q_NONE end
+    local sg = c[m] < 0 and -1 or 1
+    local out = B64C[m - 1]
+    for i = 1, 4 do
+        if i ~= m then
+            local v = math.floor(c[i] * sg / QS * 2047 + 0.5) + 2047
+            if v < 0 then v = 0 elseif v > 4094 then v = 4094 end
+            out = out .. B64C[v // 64] .. B64C[v % 64]
+        end
+    end
+    return out
+end
+-- the 7 characters at p of s -> x y z w (0 0 0 0: none)
+local function q_unpack(s, p)
+    local m = B64V[s:byte(p)]
+    if m == nil or m > 3 then return 0, 0, 0, 0 end
+    local c, k, sum = { 0, 0, 0, 0 }, 0, 0
+    for i = 1, 4 do
+        if i ~= m + 1 then
+            local hi, lo = B64V[s:byte(p + 1 + 2 * k)] or 0, B64V[s:byte(p + 2 + 2 * k)] or 0
+            k = k + 1
+            local v = (hi * 64 + lo - 2047) / 2047 * QS
+            c[i], sum = v, sum + v * v
+        end
+    end
+    c[m + 1] = math.sqrt(math.max(0, 1 - sum))
+    return c[1], c[2], c[3], c[4]
+end
+coop8_ghost_q_pack, coop8_ghost_q_unpack = q_pack, q_unpack     -- (for the bot tests)
+local pose_src = { addr = nil, joints = nil, jack_t = nil }
 coop8_snapshot_providers = coop8_snapshot_providers or {}
 coop8_snapshot_providers[#coop8_snapshot_providers + 1] = function(now)
     if coop8_ghost_gen ~= GEN then return nil end
@@ -1768,7 +1933,9 @@ coop8_snapshot_providers[#coop8_snapshot_providers + 1] = function(now)
     if not go then return nil end
     local mo = go:call("getComponent(System.Type)", sdk.typeof("via.motion.Motion"))
     local L0 = mo and mo:call("getLayer", 0)
-    if not (L0 and L0:call("get_Jacked") == true) and not coop8_pose_test then return nil end
+    local jacked = L0 and L0:call("get_Jacked") == true
+    if jacked then pose_src.jack_t = now end
+    if not jacked and not coop8_pose_test and not (pose_src.jack_t and now - pose_src.jack_t < POSE_TAIL) then return nil end
     local tr = go:call("get_Transform")
     if pose_src.addr ~= go:get_address() then
         pose_src.addr, pose_src.joints = go:get_address(), {}
@@ -1777,12 +1944,13 @@ coop8_snapshot_providers[#coop8_snapshot_providers + 1] = function(now)
     local parts = {}
     local hip = pose_src.joints[1]
     local hp = hip and hip:call("get_LocalPosition")
-    parts[1] = hp and string.format("%.3f %.3f %.3f", hp.x, hp.y, hp.z) or "0 0 0"
-    for i, j in ipairs(pose_src.joints) do
+    local hips = hp and string.format("%.3f %.3f %.3f", hp.x, hp.y, hp.z) or "0 0 0"
+    for i = 1, #POSE_JOINTS do
+        local j = pose_src.joints[i]
         local q = j and j:call("get_LocalRotation")
-        parts[#parts + 1] = q and string.format("%.4f %.4f %.4f %.4f", q.x, q.y, q.z, q.w) or "0 0 0 1"
+        parts[i] = q and q_pack(q.x, q.y, q.z, q.w) or Q_NONE
     end
-    return { "pose " .. table.concat(parts, " ") }
+    return { "posec " .. hips .. " " .. table.concat(parts) }
 end
 -- Blending (2026-12-01; owner: "the animations for the other person being grabbed appear jittery"): put on as they
 -- came, the poses stepped 15 times a second. Each pose is kept with its snapshot's time on the friend's clock, and the
@@ -1802,17 +1970,9 @@ function coop8_pose_push(buf, t, v, max)
     buf[#buf + 1] = { t = t, v = v }
     while #buf > (max or 6) do table.remove(buf, 1) end
 end
-function coop8_pose_at(buf, rt, npos)
-    local n = #buf
-    if n == 0 then return nil end
-    if n == 1 or rt <= buf[1].t then return buf[1].v end
-    if rt >= buf[n].t then return buf[n].v end
-    local a, b = buf[n - 1], buf[n]
-    for i = n, 2, -1 do
-        if buf[i - 1].t <= rt then a, b = buf[i - 1], buf[i] break end
-    end
-    local k = (rt - a.t) / (b.t - a.t)
-    local va, vb, out = a.v, b.v, {}
+-- va blended toward vb by k (over 1: on past vb, the same way), as coop8_pose_at blends
+local function pose_mix(va, vb, k, npos)
+    local out = {}
     for i = 1, npos do out[i] = va[i] + (vb[i] - va[i]) * k end
     for i = npos + 1, #va - 3, 4 do
         local ax, ay, az, aw = va[i], va[i + 1], va[i + 2], va[i + 3]
@@ -1829,64 +1989,170 @@ function coop8_pose_at(buf, rt, npos)
     end
     return out
 end
+function coop8_pose_at(buf, rt, npos)
+    local n = #buf
+    if n == 0 then return nil end
+    if n == 1 or rt <= buf[1].t then return buf[1].v end
+    if rt >= buf[n].t then return buf[n].v end
+    local a, b = buf[n - 1], buf[n]
+    for i = n, 2, -1 do
+        if buf[i - 1].t <= rt then a, b = buf[i - 1], buf[i] break end
+    end
+    return pose_mix(a.v, b.v, (rt - a.t) / (b.t - a.t), npos)
+end
 -- The friend's clock now, and the moment the friend's body is drawn at (nil until a sample of theirs came).
 function coop8_ghost_friend_clock(now) if offset then return now - offset end return nil end
 function coop8_ghost_render_time(now) if offset then return now - offset - DELAY end return nil end
 coop8_ghost_pose_joints = POSE_JOINTS
 local POSE_HOLD = 0.1          -- s past the newest pose that it is still put on (then the body's own clips again)
-local pose_in = { buf = {}, t = -100, vals = nil, joints = nil, root = nil }
+-- In and out over POSE_BLEND s (2026-12-01; owner: "only certain animations were choppy or jittery like when he goes
+-- under the barbwire and when he opens the closet doors"): put on and taken off in one frame, the body jumped 70-88
+-- degrees from its own clips to the stream and back (bots, t_jack_smooth.py). The weight goes up from the moment the
+-- first pose is here - held until the drawn moment reaches it: the friend's events (their arms going off, the event's
+-- clip starting) come with it, a little before the drawn body gets there - and down after the last pose. Each joint is
+-- turned from where the body's own clips put it this frame toward the streamed one, by the weight; going out, toward
+-- the last pose put on.
+local POSE_BLEND = 0.2
+-- Gaps (2026-12-01): poses that stop coming for a moment (packets lost: a Wi-Fi hiccup). Past the newest pose the body
+-- goes on the way the last two went, slowing to a stop over POSE_HOLD s (held still, it froze for 0.1 s at every gap),
+-- then blends toward its own clips (the event's clip plays there too). When poses come again, the pose put on goes from
+-- where it was to the stream's over POSE_CATCH s: it jumped there (16 degrees in a frame, bots, snapshots held back
+-- 0.3 s of every 1 s). The poses kept stay through a gap, so the stream picks up between the last one before it and the
+-- first after (a new stream only after 1 s without one).
+local POSE_CATCH = 0.15
+-- (A first-person friend's pose in an event isn't the event's clip: their game turns the body and arms for its camera,
+-- at the same clip frame 30-60 degrees off at the hips and hands, and the difference changes as the move goes - bots,
+-- 2026-12-01. So in a long gap their body goes toward a pose up to that far off, then back. Tried: carrying the clip's
+-- motion on with the offset at the gap's start drifted further, up to 72 degrees in 0.3 s; holding still is worse
+-- still - in the shelf push the arms turn ~150 degrees a second.)
+local pose_in = { buf = {}, t = -100, vals = nil, joints = nil, root = nil, w = 0.0, wt = nil, last = nil, live = false,
+    gap = false, catch = nil }
 coop8_snapshot_handlers = coop8_snapshot_handlers or {}
 coop8_snapshot_handlers[#coop8_snapshot_handlers + 1] = function(lines, t, now)
     if coop8_ghost_gen ~= GEN then return end
     for _, l in ipairs(lines) do
-        if l:sub(1, 5) == "pose " then
-            local v = {}
+        local v = nil
+        if l:sub(1, 6) == "posec " then
+            local hx, hy, hz, q = l:match("^posec (%S+) (%S+) (%S+) (%S+)$")
+            if q and #q == 7 * #POSE_JOINTS then
+                v = { tonumber(hx) or 0, tonumber(hy) or 0, tonumber(hz) or 0 }
+                for i = 1, #POSE_JOINTS do
+                    local x, y, z, w = q_unpack(q, 1 + (i - 1) * 7)
+                    v[#v + 1], v[#v + 2], v[#v + 3], v[#v + 4] = x, y, z, w
+                end
+            end
+        elseif l:sub(1, 5) == "pose " then             -- (a game before v0.5.6: four numbers a joint)
+            v = {}
             for w in l:sub(6):gmatch("%S+") do v[#v + 1] = tonumber(w) end
+        end
+        if v then
             if #v == 3 + 4 * #POSE_JOINTS then
-                coop8_pose_push(pose_in.buf, t or now, v, 6)
+                local tt, b = t or now, pose_in.buf
+                -- a pose long after the last one kept (a body hidden meanwhile): a new stream, not blended from that
+                if b[#b] and tt > b[#b].t + 1.0 then pose_in.buf = {} end
+                coop8_pose_push(pose_in.buf, tt, v, 6)
                 pose_in.vals, pose_in.t = v, now
             end
             return
         end
     end
 end
-function coop8_ghost_pose_active()
-    local now = os.clock()
-    local b = pose_in.buf
-    if #b == 0 or now - pose_in.t > 1.0 then return false end
-    local rt = coop8_ghost_render_time(now)
-    if not rt then return now - pose_in.t < 0.4 end
-    return rt <= b[#b].t + POSE_HOLD
+-- The streamed pose drives the whole body this frame (the aim bend and the head's look keep off it then); while it
+-- blends in or out they still act on the body's own pose, which the stream is blended with.
+function coop8_ghost_pose_active() return pose_in.w >= 1.0 end
+-- q (the body's own rotation) turned toward x y z w by k (0..1), the short way round, normalised (nil if degenerate)
+local function toward(q, x, y, z, w, k)
+    local ax, ay, az, aw = q.x, q.y, q.z, q.w
+    if ax * x + ay * y + az * z + aw * w < 0 then x, y, z, w = -x, -y, -z, -w end
+    x, y, z, w = ax + (x - ax) * k, ay + (y - ay) * k, az + (z - az) * k, aw + (w - aw) * k
+    local m = math.sqrt(x * x + y * y + z * z + w * w)
+    if m < 1e-6 then return nil end
+    return x / m, y / m, z / m, w / m
 end
 local function apply_pose()
-    if coop8_ghost_gen ~= GEN or G.state ~= "ready" or not G.shown or not G.rtr then return end
-    if not coop8_ghost_pose_active() then
-        if #pose_in.buf > 0 then pose_in.buf = {} end
+    local now = os.clock()
+    local dt = math.max(0, math.min(0.1, now - (pose_in.wt or now)))
+    pose_in.wt = now
+    if coop8_ghost_gen ~= GEN then pose_in.w = 0.0 return end
+    -- live: a pose is here and the drawn moment isn't past the newest one (+ POSE_HOLD); before the first one, that
+    -- first one is held (coop8_pose_at)
+    local b, rt = pose_in.buf, coop8_ghost_render_time(now)
+    local live = #b > 0 and now - pose_in.t <= 1.0
+    if live then
+        if rt then live = rt <= b[#b].t + POSE_HOLD else live = now - pose_in.t < 0.4 end
+    end
+    if not live and #b > 0 and now - pose_in.t > 1.0 then pose_in.buf = {} end
+    -- not drawn (no body yet, or hidden): nothing seen to blend from - it shows already posed, or not (review
+    -- 2026-12-01: a body shown during the friend's interaction morphed into it over 0.2 s)
+    if G.state ~= "ready" or not G.shown or not G.rtr then
+        pose_in.w, pose_in.last, pose_in.catch, pose_in.live, pose_in.gap = live and 1.0 or 0.0, nil, nil, false, false
         return
     end
+    local gap = live and rt ~= nil and rt > b[#b].t
+    -- the stream back (after a gap, or after the body blended toward its own clips) while the pose put on before still
+    -- shows: from that pose to the stream's (see POSE_CATCH)
+    if live and not gap and (not pose_in.live or pose_in.gap) and pose_in.last and pose_in.w > 0 then
+        pose_in.catch = { from = pose_in.last, t0 = now }
+    end
+    pose_in.live, pose_in.gap = live, gap
+    if live then pose_in.w = math.min(1.0, pose_in.w + dt / POSE_BLEND)
+    else pose_in.w = math.max(0.0, pose_in.w - dt / POSE_BLEND) end
+    if pose_in.w <= 0 then pose_in.last, pose_in.catch = nil, nil return end
     if pose_in.root ~= G.root then
         pose_in.root, pose_in.joints = G.root, {}
         for i, n in ipairs(POSE_JOINTS) do pose_in.joints[i] = G.rtr:call("getJointByName", n) end
     end
-    local rt = coop8_ghost_render_time(os.clock())
-    -- the body's own clips until the drawn moment reaches the first pose (else it jumps in up to DELAY early)
-    if rt and #pose_in.buf > 0 and rt < pose_in.buf[1].t then return end
-    local v = (rt and coop8_pose_at(pose_in.buf, rt, 3)) or pose_in.vals
+    local v = pose_in.last
+    if live then
+        local n = #b
+        if gap and n >= 2 and b[n].t - b[n - 1].t > 0.01 and b[n].t - b[n - 1].t < 0.5 then
+            -- on past the newest pose, slowing to a stop at POSE_HOLD: e - e^2 / 2H of the last two's speed
+            local e = math.min(rt - b[n].t, POSE_HOLD)
+            v = pose_mix(b[n - 1].v, b[n].v, 1 + (e - e * e / (2 * POSE_HOLD)) / (b[n].t - b[n - 1].t), 3)
+        else
+            v = (rt and coop8_pose_at(b, rt, 3)) or pose_in.vals
+        end
+        local c = pose_in.catch
+        if c and v then
+            local k = (now - c.t0) / POSE_CATCH
+            if k >= 1 then pose_in.catch = nil
+            else v = pose_mix(c.from, v, k, 3) end
+        end
+        pose_in.last = v
+    end
     if not v then return end
+    local k = pose_in.w
     local hip = pose_in.joints[1]
-    if hip then hip:call("set_LocalPosition", Vector3f.new(v[1], v[2], v[3])) end
-    for i, j in ipairs(pose_in.joints) do
-        local k = 3 + (i - 1) * 4
-        if j then j:call("set_LocalRotation", Quaternion.new(v[k + 4], v[k + 1], v[k + 2], v[k + 3])) end
+    if hip then
+        local x, y, z = v[1], v[2], v[3]
+        if k < 1 then
+            local p = hip:call("get_LocalPosition")
+            if p then x, y, z = p.x + (x - p.x) * k, p.y + (y - p.y) * k, p.z + (z - p.z) * k end
+        end
+        hip:call("set_LocalPosition", Vector3f.new(x, y, z))
+    end
+    for i = 1, #POSE_JOINTS do
+        local j, o = pose_in.joints[i], 3 + (i - 1) * 4
+        local x, y, z, w = v[o + 1], v[o + 2], v[o + 3], v[o + 4]
+        if j and not (x == 0 and y == 0 and z == 0 and w == 0) then
+            if k < 1 then
+                local q = j:call("get_LocalRotation")
+                local bx, by, bz, bw
+                if q then bx, by, bz, bw = toward(q, x, y, z, w, k) end
+                if bx then x, y, z, w = bx, by, bz, bw end
+            end
+            j:call("set_LocalRotation", Quaternion.new(w, x, y, z))
+        end
     end
 end
 re.on_pre_application_entry("PrepareRendering", function()
     if coop8_ghost_gen ~= GEN then return end
     -- not while loading: the body goes with a load, and posing it then threw (via.Joint.set_LocalPosition, bot B at a
-    -- reload, 2026-12-01), as its eyelids' joints did for the blink (see the bend's callback above)
-    if coop8_in_play and not coop8_in_play() then return end
+    -- reload, 2026-12-01), as its eyelids' joints did for the blink (see the bend's callback above). The weight's clock
+    -- goes on meanwhile (review 2026-12-01: the first frame after took a 0.1 s step, half the blend in one frame).
+    if coop8_in_play and not coop8_in_play() then pose_in.wt = os.clock() return end
     local stm = sdk.get_managed_singleton("app.SceneTransitionManager")
-    if stm and safe(stm.call, stm, "get_isRunningTransition") == true then return end
+    if stm and safe(stm.call, stm, "get_isRunningTransition") == true then pose_in.wt = os.clock() return end
     local ok, err = pcall(apply_pose)
     if not ok and not pose_in.err then pose_in.err = true log("pose error: " .. tostring(err)) end
 end)

@@ -1,6 +1,7 @@
 """v8bots.py: two-copy bot harness for village-coop (dev only, never shipped).
 
-Copy A = the Steam install, copy B = a hard-linked test copy. Each runs REFramework with the dev bridge
+Copy A = TEST_GAME2, copy B = TEST_GAME (COPIES below: private test copies; the owner's Steam install has not been a
+bot since 2026-11-28). Each runs REFramework with the dev bridge
 (coop8_dev.lua): we write reframework/data/coop8_req.lua with "--id <n>" and wait for coop8_resp.txt.
 
 Usage (python -I v8bots.py <command>):
