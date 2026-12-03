@@ -1,4 +1,4 @@
-# village-coop v0.5.7 (test build): play Resident Evil Village together
+# village-coop v0.5.8 (test build): play Resident Evil Village together
 
 An online co-op prototype for **Resident Evil Village on Steam**, over Steam (no port forwarding). You and one
 friend each run your own game; the mod keeps the two games one world.
@@ -54,7 +54,7 @@ What is shared:
 - **Your friend's body moves smoothly**: walking and running at their own speed from frame to frame, the gun in
   their hand and the one on their back moving with them; crawling under barbed wire, opening a closet, pushing a
   shelf, dropping down and landing, and every start, stop and turn blend in and out instead of snapping from one
-  pose to the next, also when a packet is lost on the way.
+  pose to the next, also when a packet is lost on the way or your game stutters.
 - **Lycan grabs on both screens**: when a lycan grabs one of you, the other sees it too: the grabbed player and the
   lycan holding them, in the same place and pose, moving smoothly (so does your friend on a ladder). Lycans that leap
   off a roof or round a wall in one game no longer stay behind in the other, and a lycan that roars no longer ends up
@@ -132,9 +132,9 @@ can play together: the connection goes through Steam either way.
 ## Install or update on Windows
 
 1. Close the game.
-2. Download **village-coop-v0.5.7.zip** from the release page, right-click it > **Extract All...** > Extract.
+2. Download **village-coop-v0.5.8.zip** from the release page, right-click it > **Extract All...** > Extract.
    (Install.cmd doesn't work from inside the zip: it says so if you try.)
-3. In the window that opens, open the **village-coop-v0.5.7** folder and double-click **Install.cmd**. It:
+3. In the window that opens, open the **village-coop-v0.5.8** folder and double-click **Install.cmd**. It:
    - finds Resident Evil Village in your Steam libraries;
    - installs **REFramework** (the tested nightly-01433 build, in the zip's `bundled` folder; each file's SHA-256 is
      checked before use);
@@ -150,7 +150,7 @@ can play together: the connection goes through Steam either way.
 4. Start the game from Steam. **The first start takes a few minutes longer** while REFramework sets itself up.
 
 **Updating:** download the new version's zip and do the same (Extract All, then Install.cmd). It shows
-"Updating village-coop v0.5.6 -> v0.5.7", replaces the old files and keeps your settings. You both need the same
+"Updating village-coop v0.5.7 -> v0.5.8", replaces the old files and keeps your settings. You both need the same
 version.
 
 ## Install or update on Linux / SteamOS (Steam Deck)
@@ -158,7 +158,7 @@ version.
 1. Close the game. On a Steam Deck, switch to **Desktop Mode** (Steam button > Power > Switch to Desktop).
 2. Start the game once from Steam and quit at the title screen if you never played it on this machine (this makes
    the game's Proton folder).
-3. Download **village-coop-v0.5.7-linux.tar.gz** from the release page, extract it anywhere (on the Deck:
+3. Download **village-coop-v0.5.8-linux.tar.gz** from the release page, extract it anywhere (on the Deck:
    right-click > Extract > Extract archive here), open a terminal in the extracted folder (Konsole: right-click in
    the folder > Open Terminal Here) and run:
 

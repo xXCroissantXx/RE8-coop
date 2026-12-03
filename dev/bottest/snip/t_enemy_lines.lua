@@ -2,7 +2,7 @@
 -- moment the friend's body is drawn, blended between the lines around it, instead of chasing the newest line (owner
 -- 2026-12-01: "the lycans seem to have a little bit of rubberbanding"; bot B: a copy's speed went from 0.2 to 2.5
 -- times the real one's as each line came in, 15 a second).
---   coop8_enemies_line_push(buf, t, v, f, xl)  keeps { t, v, f, xl } newest last (8 at most); an older time is
+--   coop8_enemies_line_push(buf, t, v, f, xl)  keeps { t, v, f, xl } newest last (20 at most: the copies are drawn up to 0.8 s + DELAY back, 15 lines a second); an older time is
 --                                               dropped (false), a time more than 1 s back starts the list over
 --   coop8_enemies_line_at(buf, rt)             v at rt (x y z blended, the turn blended the short way round), and the
 --                                               newest line at or before rt (its clip and layers: f, xl); past the
@@ -45,9 +45,9 @@ push(b3, 1.0, { 2, 0, 0,  0, 0, 0, 1 }, { 1 }, nil)
 v, cur = at(b3, 1.5)
 check("one line only: that line", v and near(v[1], 2) and cur and cur.f[1] == 1)
 local b4 = {}
-for i = 1, 10 do push(b4, i * 0.1, { i, 0, 0,  0, 0, 0, 1 }, { i }, nil) end
-check("at most 8 lines, the newest kept", #b4 == 8 and b4[1].f[1] == 3 and b4[8].f[1] == 10, #b4 .. " lines")
-check("an older time is dropped", push(b4, 0.95, { 99, 0, 0,  0, 0, 0, 1 }, { 99 }, nil) == false and #b4 == 8 and b4[8].f[1] == 10)
+for i = 1, 25 do push(b4, i * 0.1, { i, 0, 0,  0, 0, 0, 1 }, { i }, nil) end
+check("at most 20 lines, the newest kept", #b4 == 20 and b4[1].f[1] == 6 and b4[20].f[1] == 25, #b4 .. " lines")
+check("an older time is dropped", push(b4, 2.45, { 99, 0, 0,  0, 0, 0, 1 }, { 99 }, nil) == false and #b4 == 20 and b4[20].f[1] == 25)
 push(b4, -5.0, { 7, 0, 0,  0, 0, 0, 1 }, { 7 }, nil)
 check("a time far back starts over (the friend's game restarted)", #b4 == 1 and b4[1].f[1] == 7, #b4 .. " lines")
 v, cur = at({}, 1.0)

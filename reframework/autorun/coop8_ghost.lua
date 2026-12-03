@@ -73,20 +73,81 @@ local F_SCENE = 8          -- the sender's game is playing a cutscene (2026-11-2
 local APP_TD, APP = sdk.find_type_definition("via.Application"), sdk.get_native_singleton("via.Application")
 local function app_num(m) local ok, v = pcall(sdk.call_native_func, APP, APP_TD, m) if ok then return tonumber(v) end return nil end
 local FC = {}
-function coop8_frame_clock()
-    local n = app_num("get_FrameCount()")
-    if n == nil then return os.clock() end
-    if n == FC.n then return FC.t end
-    local t = os.clock() - (app_num("get_CurrentElapsedTimeMillisecond()") or 0) / 1000    -- this frame's start, by os.clock
-    if FC.t and n == FC.n + 1 then
-        local wall = t
-        t = FC.t + (app_num("get_ElapsedSecond()") or 0)
-        if math.abs(wall - t) > 0.03 then t = wall else t = t + (wall - t) * 0.02 end
-    end
-    FC.n, FC.t = n, t
-    return t
+-- One frame on: the last frame's reading prev plus this frame's time el, kept to wall (this frame's start by os.clock)
+-- within 30 ms, else drawn 2% of the way toward it. More than 30 ms behind (a hitch): put on the wall. More than 30 ms
+-- ahead - after a hitch the game makes the lost time up, ElapsedSecond at its 33.3 ms cap for a few frames - held 30 ms
+-- ahead: put back on the wall, it stepped back 5-16 ms (bot A 2026-12-02, 10 times in 6 hitches; t_frame_clock_step).
+function coop8_frame_clock_step(prev, el, wall)
+    local t = prev + el
+    if wall - t > 0.03 then return wall end
+    if t - wall > 0.03 then return wall + 0.03 end
+    return t + (wall - t) * 0.02
 end
-re.on_pre_application_entry("UpdateBehavior", function() if coop8_ghost_gen == GEN then coop8_frame_clock() end end)
+-- The moment the friend's body, their pose, their arms and the enemy copies are drawn at (v0.5.8): the game's own time,
+-- as the frame clock, but let fall behind the wall by a stall the game makes up. After a stall the game makes the lost
+-- time up over the next frames - ElapsedSecond at its 33.3 ms cap until its time has caught up with the wall's - for
+-- stalls of up to 0.78 s, and drops it from about 0.8 s (bot A 2026-12-02: 0.82 s and over, ElapsedSecond ~17 ms, never
+-- made up). The frame clock is put on the wall at a stall: by it they jumped ahead by the stall in one frame (0.37 m at
+-- a jog for 76 ms) while the world moved 33 ms, then went at half the world's speed while the game made the time up. By
+-- this clock they go on with the world, and jump only when the game drops the time - the friend went on meanwhile
+-- (t_draw_clock_step). The game makes time up only over frames shorter than its cap: with longer ones (a slow PC, under
+-- 30 fps) its time falls behind the wall's for good - ElapsedSecond at the cap, the time owed dropped at ~0.8 s (bot A,
+-- frames of ~49 ms for 6 s: twice) - and the moment, kept with it, jumped 0.8 s each time; there it keeps up with the
+-- wall instead.
+-- One frame on: prev plus el; more than DRAW_BEHIND behind wall: on the wall; more than 30 ms ahead: held 30 ms ahead;
+-- while the game is making time up (el more than 1 ms over wall_step, the wall's own step): prev plus el. Else plus
+-- the time the game loses this frame, wall_step - el, if over 0: all of it while the game drops time (el more than 1 ms
+-- under both its cap and wall_step: after dropping what it owed it moves the world 1/60 s a frame for ~10 frames,
+-- whatever they take - by the median below alone the moment went at ~0.55 of the wall for the first 3-4 of them); at a
+-- capped el (a stall the game may make up) at most what it usually loses, the median of wall_step - el over the last
+-- DRAW_N frames (the median alone, kept up after the frames got short again, took a step 34 ms past them). Then drawn
+-- toward the wall: while the game can make time up (the median wall step 5 ms or more under its cap) 2% of the way, at
+-- most 4% of el; while it can't, 5%, at most 25% of el. st: the caller's table, kept from frame to frame.
+local DRAW_BEHIND, DRAW_N, GAME_CAP = 0.8, 9, 1 / 30
+local function median_of(t, tmp)
+    local n = #t
+    for i = 1, n do tmp[i] = t[i] end
+    for i = #tmp, n + 1, -1 do tmp[i] = nil end
+    table.sort(tmp)
+    return tmp[n // 2 + 1]
+end
+function coop8_draw_clock_step(prev, el, wall, wall_step, st)
+    st.k = (st.k or 0) % DRAW_N + 1
+    st.loss, st.ws, st.tmp = st.loss or {}, st.ws or {}, st.tmp or {}
+    st.loss[st.k], st.ws[st.k] = wall_step - el, wall_step
+    local d = prev + el
+    local gap = wall - d
+    if gap > DRAW_BEHIND then return wall end
+    if gap < -0.03 then return wall + 0.03 end
+    if el > wall_step + 0.001 then return d end
+    local loss = wall_step - el
+    if not (el < GAME_CAP - 0.001 and loss > 0.001) then loss = math.min(loss, median_of(st.loss, st.tmp)) end
+    loss = math.min(loss, gap)
+    if loss > 0 then d, gap = d + loss, gap - loss end
+    if GAME_CAP - median_of(st.ws, st.tmp) >= 0.005 then
+        return d + math.max(-0.04 * el, math.min(0.04 * el, 0.02 * gap))
+    end
+    return d + math.max(-0.04 * el, math.min(0.25 * el, 0.05 * gap))
+end
+-- both, this frame's (the first call in a frame reads the game's numbers)
+local function frame_clocks()
+    local n = app_num("get_FrameCount()")
+    if n == nil then local w = os.clock() return w, w end
+    if n ~= FC.n then
+        local w = os.clock() - (app_num("get_CurrentElapsedTimeMillisecond()") or 0) / 1000   -- this frame's start, by os.clock
+        local t, d = w, w
+        if FC.t and n == FC.n + 1 then
+            local el = app_num("get_ElapsedSecond()")
+            t = coop8_frame_clock_step(FC.t, el or 0, w)
+            d = el and coop8_draw_clock_step(FC.d, el, w, w - FC.w, FC.ds) or t
+        else FC.ds = {} end
+        FC.n, FC.t, FC.d, FC.w = n, t, d, w
+    end
+    return FC.t, FC.d
+end
+function coop8_frame_clock() return (frame_clocks()) end
+function coop8_draw_clock() local _, d = frame_clocks() return d end
+re.on_pre_application_entry("UpdateBehavior", function() if coop8_ghost_gen == GEN then frame_clocks() end end)
 
 -- Clips in Ethan's third-person bank (ch01_1000_Hands, bank 0), listed in game 2026-11-26 (coop8_motions.txt).
 local CLIP = {
@@ -266,7 +327,8 @@ end
 function coop8_ghost_where()
     if coop8_ghost_gen ~= GEN then return nil, nil end
     local S = G.smooth
-    if not (G.shown and S and S.t and os.clock() - S.t < 0.25 and os.clock() >= S.t - 0.05) then return nil, nil end
+    local d = coop8_draw_clock()
+    if not (G.shown and S and S.t and d - S.t < 0.25 and d >= S.t - 0.05) then return nil, nil end
     local head = nil
     if G.rtr then
         local j = safe(G.rtr.call, G.rtr, "getJointByName", "Head")
@@ -999,9 +1061,12 @@ local function fade_upper(now)
     safe(layer.call, layer, "set_BlendRate", cur + 0.0)
     G.upper_w = cur
 end
+-- (by the draw clock, v0.5.8: by os.clock() here - re.on_frame's moment wanders 5-22 ms into the frame, in 1 ms steps -
+-- the weight stepped 0.71-1.48 of the frame's time; by the frame clock it went on by a stall in one frame, then at half
+-- the world's speed: t_upper_fade_even)
 re.on_frame(function()
     if coop8_ghost_gen ~= GEN then return end
-    local ok, err = pcall(fade_upper, os.clock())
+    local ok, err = pcall(fade_upper, coop8_draw_clock())
     if not ok and not G.fade_err then G.fade_err = true log("arm fade error: " .. tostring(err)) end
 end)
 
@@ -1517,10 +1582,10 @@ local function sample_at(t)
     return b.px + (b.px - a.px) / span * dt, b.py, b.pz + (b.pz - a.pz) / span * dt, b.qx, b.qy, b.qz, b.qw, b.flags
 end
 
--- The friend's body is put in place before the game's late update, at this frame's start on the game's clock: it moves
+-- The friend's body is put in place before the game's late update, at this frame's moment on the draw clock: it moves
 -- by what everything else moves by this frame, and is drawn this frame. (Until 2026-12-02 it was placed in re.on_frame,
--- after the frame's drawing was prepared, at os.clock: drawn a frame late, stepping unevenly - t_ghost_smooth.py.)
--- re.on_frame decides whether it is placed (G.place).
+-- after the frame's drawing was prepared, at os.clock: drawn a frame late, stepping unevenly - t_ghost_smooth.py; then
+-- by the frame clock, which jumped at a stall - TGS_STALL=1.) re.on_frame decides whether it is placed (G.place).
 local function place_body(now)
     if G.state ~= "ready" or not G.place or offset == nil or not G.rtr then return end
     local px, py, pz, qx, qy, qz, qw = sample_at(now - offset - DELAY)
@@ -1547,7 +1612,7 @@ re.on_pre_application_entry("LateUpdateBehavior", function()
     if not get_player() or (coop8_in_play and not coop8_in_play()) then return end
     local stm = sdk.get_managed_singleton("app.SceneTransitionManager")
     if stm and safe(stm.call, stm, "get_isRunningTransition") == true then return end
-    local ok, err = pcall(place_body, coop8_frame_clock())
+    local ok, err = pcall(place_body, coop8_draw_clock())
     if not ok and not G.place_err then G.place_err = true log("place error: " .. tostring(err)) end
 end)
 
@@ -1628,18 +1693,19 @@ re.on_frame(function()
         -- looked wrong (owner, 2026-11-27). The friend's body is hidden until the cutscene is over.
         if coop8_cutscene_running and coop8_cutscene_running(now) then set_drawn(false) G.smooth = nil return end
         if coop8_ghost_show == false then set_drawn(false) return end      -- co-op menu: friend's body hidden
-        local px, py, pz, qx, qy, qz, qw, flags = sample_at(now - offset - DELAY)
+        local dnow = coop8_draw_clock()                -- (the moment the body is drawn at: see coop8_draw_clock_step)
+        local px, py, pz, qx, qy, qz, qw, flags = sample_at(dnow - offset - DELAY)
         if not px then return end
         -- ... and while a cutscene runs in the FRIEND's game (owner 2026-11-29: hide the body in scenes so it never
         -- blocks anything; before, it stood frozen in the second before the scene started here too)
         if coop8_ghost_hide_for_scene(flags, false) then set_drawn(false) G.smooth = nil return end
         G.place = true                                  -- placed before the late update from the next frame on
-        if not G.smooth then place_body(now) end        -- (shown again: in place before it is drawn)
+        if not G.smooth then place_body(dnow) end       -- (shown again: in place before it is drawn)
         set_drawn(true)
         -- Clip choice (Molded Together auto_animate), at most every DECIDE_EVERY s.
         if now - (G.decide_t or 0) < DECIDE_EVERY then return end
         G.decide_t = now
-        local rt = now - offset - DELAY
+        local rt = dnow - offset - DELAY
         local ax, _, az = sample_at(rt + LOOKAHEAD)
         local bx, _, bz = sample_at(rt + LOOKAHEAD - 0.12)
         local vx, vz = 0, 0
@@ -2159,7 +2225,9 @@ coop8_snapshot_handlers[#coop8_snapshot_handlers + 1] = function(lines, t, now)
                 local tt, b = t or now, pose_in.buf
                 -- a pose long after the last one kept (a body hidden meanwhile): a new stream, not blended from that
                 if b[#b] and tt > b[#b].t + 1.0 then pose_in.buf = {} end
-                coop8_pose_push(pose_in.buf, tt, v, 6)
+                -- (20 kept, 1.3 s at the friend's 15 a second: the drawn moment is DELAY behind the newest, and up to
+                -- 0.8 s more after a stall here the game makes up - coop8_draw_clock_step; 6 held it still there)
+                coop8_pose_push(pose_in.buf, tt, v, 20)
                 pose_in.vals, pose_in.t = v, now
             end
             return
@@ -2178,19 +2246,22 @@ local function toward(q, x, y, z, w, k)
     if m < 1e-6 then return nil end
     return x / m, y / m, z / m, w / m
 end
+-- By the draw clock, as the body is placed (v0.5.8): by os.clock() here - read just before the drawing, at a moment of
+-- the frame that wanders, in 1 ms steps - the pose stepped 0.85-1.15 of the frame's time; by the frame clock it went on
+-- by a stall in one frame, then at half the world's speed (t_pose_even). The poses' arrivals go by the frame clock.
 local function apply_pose()
-    local now = os.clock()
+    local now, fnow = coop8_draw_clock(), coop8_frame_clock()
     local dt = math.max(0, math.min(0.1, now - (pose_in.wt or now)))
     pose_in.wt = now
     if coop8_ghost_gen ~= GEN then pose_in.w = 0.0 return end
     -- live: a pose is here and the drawn moment isn't past the newest one (+ POSE_HOLD); before the first one, that
     -- first one is held (coop8_pose_at)
     local b, rt = pose_in.buf, coop8_ghost_render_time(now)
-    local live = #b > 0 and now - pose_in.t <= 1.0
+    local live = #b > 0 and fnow - pose_in.t <= 1.0
     if live then
-        if rt then live = rt <= b[#b].t + POSE_HOLD else live = now - pose_in.t < 0.4 end
+        if rt then live = rt <= b[#b].t + POSE_HOLD else live = fnow - pose_in.t < 0.4 end
     end
-    if not live and #b > 0 and now - pose_in.t > 1.0 then pose_in.buf = {} end
+    if not live and #b > 0 and fnow - pose_in.t > 1.0 then pose_in.buf = {} end
     -- not drawn (no body yet, or hidden): nothing seen to blend from - it shows already posed, or not (review
     -- 2026-12-01: a body shown during the friend's interaction morphed into it over 0.2 s)
     if G.state ~= "ready" or not G.shown or not G.rtr then
@@ -2259,9 +2330,9 @@ re.on_pre_application_entry("PrepareRendering", function()
     -- not while loading: the body goes with a load, and posing it then threw (via.Joint.set_LocalPosition, bot B at a
     -- reload, 2026-12-01), as its eyelids' joints did for the blink (see the bend's callback above). The weight's clock
     -- goes on meanwhile (review 2026-12-01: the first frame after took a 0.1 s step, half the blend in one frame).
-    if coop8_in_play and not coop8_in_play() then pose_in.wt = os.clock() return end
+    if coop8_in_play and not coop8_in_play() then pose_in.wt = coop8_draw_clock() return end
     local stm = sdk.get_managed_singleton("app.SceneTransitionManager")
-    if stm and safe(stm.call, stm, "get_isRunningTransition") == true then pose_in.wt = os.clock() return end
+    if stm and safe(stm.call, stm, "get_isRunningTransition") == true then pose_in.wt = coop8_draw_clock() return end
     local ok, err = pcall(apply_pose)
     if not ok and not pose_in.err then pose_in.err = true log("pose error: " .. tostring(err)) end
 end)

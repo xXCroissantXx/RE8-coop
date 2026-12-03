@@ -121,7 +121,9 @@ end
 --                                               extra layers } kept newest last, LINE_KEEP at most; an older time is
 --                                               dropped (false), one more than 1 s back starts the list over
 --   coop8_enemies_line_at(buf, rt)             v at rt, and the newest line at or before rt (the first if none is)
-local LINE_KEEP, EXTRAP, EXTRAP_MAX_V = 8, 0.1, 12.0
+-- (LINE_KEEP 20, 1.3 s at the friend's 15 lines a second: the drawn moment is DELAY behind the newest, and up to 0.8 s
+-- more after a stall here the game makes up - coop8_draw_clock_step; 8 held a copy still there, v0.5.8)
+local LINE_KEEP, EXTRAP, EXTRAP_MAX_V = 20, 0.1, 12.0
 function coop8_enemies_line_push(buf, t, v, f, xl)
     local last = buf[#buf]
     if last and t <= last.t then
@@ -946,12 +948,11 @@ function coop8_enemies_ep_line(id, v)
     end
     return "epc " .. id .. " " .. table.concat(pos, " ") .. " " .. table.concat(q)
 end
--- Whether a puppet is held now, and (want_values) the pose to put on: blended at the friend body's moment when this
--- game knows the friend's clock, else the newest while fresh.
-local function ep_now(pp, now, want_values)
+-- Whether a puppet is held now, and (want_values) the pose to put on: blended at the friend body's moment rt when this
+-- game knows the friend's clock, else the newest while fresh (now: the frame clock, which the poses' arrivals go by).
+local function ep_now(pp, now, want_values, rt)
     local b = pp.ep_buf
     if not b or #b == 0 or now - (pp.ep_t or -100) > 1.0 then return false, nil end
-    local rt = coop8_ghost_render_time and coop8_ghost_render_time(now)
     if not rt then
         if now - pp.ep_t >= EP_FRESH then return false, nil end
         return true, want_values and b[#b].v or nil
@@ -1100,7 +1101,8 @@ coop8_snapshot_handlers[#coop8_snapshot_handlers + 1] = function(lines, t_friend
             local pp = pid and E.puppets[pid]
             if pp and pp.e == E.tracked[pid] then
                 pp.ep_buf = pp.ep_buf or {}
-                if coop8_pose_push then coop8_pose_push(pp.ep_buf, t_friend or now, v, 6)
+                -- (20 kept: see LINE_KEEP)
+                if coop8_pose_push then coop8_pose_push(pp.ep_buf, t_friend or now, v, 20)
                 else pp.ep_buf = { { t = t_friend or now, v = v } } end
                 pp.ep_t = now
                 E.move.ep_recv = (E.move.ep_recv or 0) + 1
@@ -1186,14 +1188,15 @@ end
 local last_frame_t = nil
 -- only_due: no player out (a scene parks ours at the origin; a load's last moments) - the copies aren't moved, but those
 -- due are still given back (review 2026-12-01: a scene starting then left them AI-less, without root motion).
-local function move_puppets(now, only_due)
-    local dt = last_frame_t and math.min(now - last_frame_t, 0.1) or 0.016
-    last_frame_t = now
+local function move_puppets(now, only_due, dnow)
+    dnow = dnow or now
+    local dt = last_frame_t and math.min(dnow - last_frame_t, 0.1) or 0.016
+    last_frame_t = dnow
     if next(E.puppets) ~= nil and coop8_event_running and coop8_event_running(now) then
         for id in pairs(E.puppets) do release(id, "a scene started here") end
         return
     end
-    local rt = coop8_ghost_render_time and coop8_ghost_render_time(now)
+    local rt = coop8_ghost_render_time and coop8_ghost_render_time(dnow)
     for id, pp in pairs(E.puppets) do
         local e = E.tracked[id]
         if e ~= pp.e or not e then E.puppets[id] = nil E.move.released = E.move.released + 1 give_root_back(pp)
@@ -1286,7 +1289,7 @@ local function move_puppets(now, only_due)
             end
             -- held by an event in the friend's game (its pose comes in "ep" lines and is put on before drawing): its own
             -- clips are left as they are - the clip the friend's game names isn't the one it plays here
-            local held = ep_now(pp, now, false)
+            local held = ep_now(pp, now, false, rt)
             if not held and pp.ep_buf then pp.ep_buf = nil end         -- (the hold is over: a later one starts afresh)
             -- the runner's jaw, blended (see coop8_enemies_jaw_token); a held one's comes with its pose
             if v and not held and JAW_I and v[11] and not (v[8] == 0 and v[9] == 0 and v[10] == 0 and v[11] == 0) then
@@ -1369,11 +1372,12 @@ local function free_pool_slots(now)
 end
 
 -- Held poses on our copies (see EP_JOINTS), just before drawing, after move_puppets (an enemy validate confirmed).
-local function put_held_poses(now)
+local function put_held_poses(now, dnow)
+    local rt = coop8_ghost_render_time and coop8_ghost_render_time(dnow or now)
     for id, pp in pairs(E.puppets) do
         local e = E.tracked[id]
         if e and e == pp.e then
-            local held, v = ep_now(pp, now, true)
+            local held, v = ep_now(pp, now, true, rt)
             local js = held and v and ep_joints_of(e)
             if js then
                 for i, j in ipairs(js) do
@@ -1400,23 +1404,30 @@ end
 -- 2026-12-01) - and only enemies it confirmed are touched; not in a scene transition (the enemies go with a load). With
 -- no player out (coop8_in_play false: a scene parks ours at the origin, a load's last moments) the copies aren't moved
 -- or posed, but those due are given back (move_puppets' only_due). Its scan holds for the rest of the frame (P_REUSE).
+-- The moment the copies are drawn at for this frame: the friend's body's, the draw clock (v0.5.8; by os.clock() here -
+-- read at a moment of the frame that wanders, in 1 ms steps - they stepped 0.86-1.19 of the frame's time, up to 21 ms
+-- apart from the body; by the frame clock they went on by a stall in one frame, then at half the world's speed:
+-- t_enemy_draw_clock). Their timeouts go by the frame clock, as the friend's lines' arrivals (book_now).
+local function book_now() return coop8_frame_clock and coop8_frame_clock() or os.clock() end
+local function draw_now() return coop8_draw_clock and coop8_draw_clock() or book_now() end
+coop8_enemies_draw_now = draw_now
 re.on_pre_application_entry("PrepareRendering", function()
     if coop8_enemies_gen ~= GEN then return end
     p_scan_t = -2                                       -- (last frame's scan: not this frame's)
     if next(E.puppets) == nil then return end
     local stm = sdk.get_managed_singleton("app.SceneTransitionManager")
     if stm and safe(stm.call, stm, "get_isRunningTransition") == true then return end
-    local now = os.clock()
+    local now, dnow = book_now(), draw_now()
     valid_t = -1
     local okv, v = pcall(validate, now)
     if not okv then log("validate error: " .. tostring(v)) return end
     if not v then return end
     p_scan_t = valid_t
     local playing = not coop8_in_play or coop8_in_play()
-    local ok, err = pcall(move_puppets, now, not playing)
+    local ok, err = pcall(move_puppets, now, not playing, dnow)
     if not ok then log("puppet error: " .. tostring(err)) end
     if playing then
-        ok, err = pcall(put_held_poses, now)
+        ok, err = pcall(put_held_poses, now, dnow)
         if not ok and not E.ep_err then E.ep_err = true log("held pose error: " .. tostring(err)) end
     end
 end)

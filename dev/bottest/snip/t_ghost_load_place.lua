@@ -4,8 +4,10 @@
 -- parts all wait while "in play" says no or a scene transition runs. Placing it before the late update (place_body,
 -- 2026-12-02) came without that check, and ahead of re.on_frame's own (no player: the body removed) - review 2026-12-02.
 -- How: a late-update callback registered after the ghost's: in each frame the other callbacks skip, was the body placed
--- this frame (its last placing = this frame's clock)? Counted until TGLP is replaced.
+-- this frame (its last placing = this frame's moment on the draw clock, v0.5.8; before it, the frame clock's)? Counted
+-- until TGLP is replaced.
 if not (coop8_ghost_body_state and coop8_frame_clock) then return "FAIL t_ghost_load_place: no body functions" end
+local clock = coop8_draw_clock or coop8_frame_clock
 local ME = { frames = 0, skipped = 0, ready = 0, placed = 0 }
 TGLP = ME
 local function skipped()
@@ -22,6 +24,6 @@ re.on_pre_application_entry("LateUpdateBehavior", function()
     local st = coop8_ghost_body_state()
     if st.state ~= "ready" then return end
     ME.ready = ME.ready + 1
-    if st.placed_t ~= nil and st.placed_t == coop8_frame_clock() then ME.placed = ME.placed + 1 end
+    if st.placed_t ~= nil and st.placed_t == clock() then ME.placed = ME.placed + 1 end
 end)
 return "running: read TGLP (frames, skipped, ready, placed)"

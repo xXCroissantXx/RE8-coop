@@ -80,6 +80,23 @@ TESTS = [
     ("t_enemy_scan_frames", "TESF", 3, None),
     ("t_enemy_unstick", None, 0, None), ("t_enemy_pose_fmt", None, 0, None), ("t_pose_interp", None, 0, None), ("t_enemy_lines", None, 0, None), ("t_puppet_root_restore", None, 0, None), ("t_puppet_offplay", "TPO", 3, None), ("t_enemy_jaw_retry", "TJR", 3, None),
     ("t_ghost_pose_smooth", "TGS", 6, None), ("t_puppet_pose", "TPP", 6, None),
+    # the streamed pose (closets, crawling, ladders, grabs) steps by the game's frame time, as the body does, through
+    # stalls too (v0.5.8: it was put on by os.clock() just before the drawing, 0.87-1.14 of the frame's time; then by
+    # the frame clock, which jumped at a stall)
+    ("t_pose_even", "TPE", 9, None),
+    # the enemy copies drawn at the friend's body's moment, through stalls too (v0.5.8: by os.clock() before the
+    # drawing; then by the frame clock, which jumped at a stall)
+    ("t_enemy_draw_clock", "TEDC", 5, None),
+    # the friend's arms fade in and out by the game's frame time, through stalls too (v0.5.8: by os.clock() in
+    # re.on_frame; then by the frame clock, which jumped at a stall)
+    ("t_upper_fade_even", "TUF", 18, None),
+    # the frame clock never steps back after a hitch the game makes up (v0.5.8: put back on the wall, 5-16 ms back)
+    ("t_frame_clock_step", None, 0, None),
+    # the friend's body, pose, arms and the enemy copies move with the world through a stall the game makes up (up to
+    # 0.78 s), and jump only with it when the game drops the time (v0.5.8: by the frame clock, put on the wall at the
+    # stall - ahead by it in one frame, then at half the world's speed while the game made it up); under long frames
+    # (below ~30 fps the game drops ~0.8 s every few seconds) they keep the wall's pace, with no jump and no lurch
+    ("t_draw_clock_step", None, 0, None),
     # an extra layer the runner stops (a lycan's roar, layer 3) is let go on our copy, its blend the runner's ("the
     # lycan would slide some times tposing in the ground": layer 3 held on a roar's crouched last frame)
     ("t_puppet_layers_release", "TLR", 5, None),

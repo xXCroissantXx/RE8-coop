@@ -53,7 +53,8 @@ re.on_pre_application_entry("PrepareRendering", function()
         local fn, rt, on = -1, -1, -1
         if ME.mode == "ghost" then
             fn = coop8_ghost_friend_clock and coop8_ghost_friend_clock(now) or -1
-            rt = coop8_ghost_render_time and coop8_ghost_render_time(now) or -1
+            local dc = coop8_draw_clock or coop8_frame_clock     -- (the moment the body is drawn at, v0.5.8)
+            rt = coop8_ghost_render_time and coop8_ghost_render_time(dc and dc() or now) or -1
             on = (coop8_ghost_pose_active and coop8_ghost_pose_active()) and 1 or 0
         end
         local jacked = (l0 and l0:call("get_Jacked") == true) and 1 or 0
