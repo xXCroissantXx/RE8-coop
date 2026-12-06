@@ -1148,10 +1148,11 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
                 end)
             end
         end
-        -- (a moving controller - a grab's - is named, not placed, in the body's key)
+        -- (a moving controller - a grab's - is named, not placed, in the body's key; the placed one, jk, goes along for
+        -- the body's same-move rule: hidden while we're in a move the friend has been in, coop8_ghost.lua same_move)
         local body_key = (jk:match("^(.-)@") or jk) .. "#" .. jb
-        if path and coop8_ghost_jack then coop8_ghost_jack(body_key, path, tonumber(jc))
-        elseif not path and not (W.missing_jack or {})[jk] then
+        if coop8_ghost_jack then coop8_ghost_jack(body_key, path, tonumber(jc), jk) end
+        if not path and not (W.missing_jack or {})[jk] then
             W.missing_jack = W.missing_jack or {} W.missing_jack[jk] = true
             log("the friend's " .. jk .. " isn't loaded here: their body keeps walking")
         end

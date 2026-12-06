@@ -9,7 +9,9 @@
 --     DoorRequestStateSubParam{Front, IsOverrideAngle, OverrideAngle}); ChangeStateUpdate(state, forceRequest, type)
 --     let most doors snap back to shut (see apply). Doors close by themselves after a while, in every game.
 --   * Only changes our own player made are sent (the player near the door), plus locks / unlocks: a door that
---     closes by itself here after the friend opened it must not shut the friend's (playtest 2026-11-29).
+--     closes by itself here after the friend opened it must not shut the friend's (playtest 2026-11-29), even with
+--     our player near it (2026-12-05): a door the friend opened is the friend's until our player pushes it or it
+--     is shut here again.
 -- Event (coop8_ghost.lua's reliable channel):
 --   door <id> <state> <front 0|1> <angle> <dest angle> <locked 0|1>
 --
@@ -46,10 +48,13 @@ end
 local CLOSED = 474011919
 local OPEN_ANGLE = 90.0   -- degrees: doors opened in game ended at 92-96 (front, +) or -83..-90 (back), owner's log 2026-11-29
 local OPEN_LIKE = { [3232296810] = true, [887278378] = true, [396010129] = true }   -- open, opening, pushed
-local OPENING, OPEN = 887278378, 3232296810
+local OPENING, OPEN, PUSHED = 887278378, 3232296810, 396010129
 local PUSH_MIN = 60.0     -- degrees: a pushed door swings at least this far here
 local AJAR = { [171654102] = true, [2329368004] = true }
 local SHUT_LIKE = { [474011919] = true, [3360157036] = true }                        -- shut, shutting
+-- what a door does by itself once something opened it: it swings, then shuts when no player is in its keep-open box
+-- (DoorCloseColliderGameObject, 4 x 4 x 4 m around the doorway). Not "pushed": only a player walking into it does that.
+local MOTION = { [OPENING] = true, [OPEN] = true, [171654102] = true, [2329368004] = true, [474011919] = true, [3360157036] = true }
 local REQ = {}
 -- One sub-parameter object per door, made once and kept (the door may still read it after the call; nothing the
 -- game might use is ever thrown away while it runs - the friend's crash, 2026-11-29, came right after objects were).
@@ -133,6 +138,11 @@ local function apply(d, m)
     elseif SHUT_LIKE[m.state] then
         if not SHUT_LIKE[cur.state] then ok = door_request(d, "RequestCloseState", m.front, nil) end
     end
+    -- The friend opened it: how it swings and shuts here from now on is the friend's, not ours, even with our player
+    -- a few m away (playtest 2026-12-05: the friend opened a locked door with his key; the owner's copy shut by
+    -- itself 2.7 s later, the owner 2-4 m from it, past its keep-open box, so his game sent that and it shut on the
+    -- friend). Ours again once our player pushes it or it is shut here (poll).
+    if OPEN_LIKE[m.state] or AJAR[m.state] then d.friend_open = { t = os.clock(), seen_open = not SHUT_LIKE[cur.state] } end
     if ok == false then             -- no request objects here: the old way
         pcall(d.c.call, d.c, "ChangeStateUpdate", m.state, false, 0)
         pcall(d.c.set_field, d.c, "DestAngle", (angle or 0) + 0.0)
@@ -251,6 +261,12 @@ local function poll(now)
                 d.applying = now
             end
         end
+        local fo = d.friend_open
+        if fo then
+            if not SHUT_LIKE[cur.state] then fo.seen_open = true end
+            -- our player walked into it, or something other than a door's own swing (a scene): ours from here
+            if cur.state == PUSHED or (cur.state and not MOTION[cur.state]) then d.friend_open, fo = nil, nil end
+        end
         if d.applying then
             if now - d.applying > APPLY_GUARD then d.applying = nil end
             d.last = cur                    -- what the friend's change did here is the new baseline
@@ -260,8 +276,9 @@ local function poll(now)
                 or math.abs(cur.dest - l.dest) >= ANGLE_STEP
             if cur.locked and not l.locked then lockin_check(id, me, now) end
             -- only what our own player did: near the door, or a lock / unlock (a door closing by itself here after
-            -- the friend opened it shut it on the friend, playtest 2026-11-29); anything else is just the baseline
-            if changed and cur.locked == l.locked and not near_door(id, me) then
+            -- the friend opened it shut it on the friend, playtest 2026-11-29); anything else is just the baseline,
+            -- and so is a door the friend opened swinging and shutting by itself here (fo, above)
+            if changed and cur.locked == l.locked and (fo or not near_door(id, me)) then
                 d.last = cur
             elseif changed and now - d.sent_t >= SEND_EVERY and cur.state then
                 d.sent_t = now
@@ -272,6 +289,8 @@ local function poll(now)
                 end
             end
         end
+        -- shut here again after the friend's opening (or it never opened: 3 s): what comes next is ours again
+        if fo and cur.state == CLOSED and (fo.seen_open or now - fo.t > 3) then d.friend_open = nil end
     end
 end
 

@@ -681,6 +681,14 @@ end
 --    ItemBoxNormal_V_001). Tree + PropsBreakSet + PropsSuccessGimmickSet without the box gave the status, the drop and
 --    the finished spot but no pieces: that is only the fallback for a crate without a breakable box.
 --   crate <name@x,y,z>       one game broke it; the other breaks its own (now, or when that crate is live there)
+-- (playtest 2026-12-05) The crate the knife tutorial asks for ("sm83_015_Tutorial") is each game's own: the friend had
+-- just picked up the knife when the owner's break broke the friend's crate by its box (not by the friend's knife), and
+-- the friend's tutorial, waiting for a knife hit on a crate that was gone (and stays broken in its saves), held its
+-- inventory shut for the rest of the session and after every load. Such a crate is never told to the friend nor broken
+-- for the friend (coop8_items.lua lets go of an inventory that a stuck tutorial still holds).
+function coop8_gimmicks_crate_shared(id)
+    return not tostring(id):match("^[^@]*Tutorial")
+end
 local CRATE_PENDING_FOR = 1800
 G.crate_state, G.crate_pending, G.crate_applying = G.crate_state or {}, G.crate_pending or {}, {}
 G.crate_broken = G.crate_broken or {}      -- id -> true: broken in this game this session (ours or the friend's)
@@ -745,9 +753,13 @@ local function poll_crates(now)
         G.crate_state[id] = c.node
         local mine = not (G.crate_applying[id] and now - G.crate_applying[id] < 5)
         if c.node == "Broken" and was and was ~= "Broken" and mine and coop8_send_event then
-            coop8_send_event("crate " .. id)
-            G.crate_broken[id] = true
-            log("crate " .. id .. " broken here, told the friend")
+            if coop8_gimmicks_crate_shared(id) then
+                coop8_send_event("crate " .. id)
+                G.crate_broken[id] = true
+                log("crate " .. id .. " broken here, told the friend")
+            else
+                log("crate " .. id .. " broken here (the knife tutorial's: each game breaks its own)")
+            end
         end
         local p = G.crate_pending[id]
         if p then
@@ -763,13 +775,19 @@ coop8_resync_providers[#coop8_resync_providers + 1] = function()
     for id, c in pairs(crates_now()) do if c.node == "Broken" then seen[id] = true end end
     for id in pairs(G.crate_broken) do seen[id] = true end
     local out = {}
-    for id in pairs(seen) do out[#out + 1] = "crate " .. id end
+    for id in pairs(seen) do
+        if coop8_gimmicks_crate_shared(id) then out[#out + 1] = "crate " .. id end
+    end
     return out
 end
 coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
     if coop8_gimmicks_gen ~= GEN then return end
     local id = text:match("^crate (%S+)$")
     if not id then return end
+    if not coop8_gimmicks_crate_shared(id) then
+        log("crate " .. id .. ": the friend's tutorial crate, ours stays for our knife")
+        return
+    end
     local c = crates_now()[id]
     if not (c and break_crate(id, c, "friend's")) then G.crate_pending[id] = os.clock() end
 end

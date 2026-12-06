@@ -8,7 +8,7 @@
 -- and 10 in the other. So a placement is named by its folder and object name, never by the item in it.
 -- Rules (Molded Together's, with the owner's "one shared world"):
 --   * key items (app.ItemCategory KeyItem: keys, crests, the chain cutter) go to BOTH players: the friend's pickup
---     takes it out of my world and puts it in my inventory, unless I had it before (InventoryManager histories);
+--     takes it out of my world, and what it put in their inventory comes into mine (their key-item look, "ikey");
 --     weapons, maps, upgrade parts, recipes and hints outside the ResourceItem folders stay each your own (v0.5.3,
 --     see handover below);
 --   * supplies (ResourceItem folders): with "Supplies: One shared world" (F9, the default) the friend's pickup takes
@@ -96,11 +96,6 @@ local function give_now(item, count)
     if ok then I.given = I.given + 1 end
     return ok
 end
-local function give(item, count)
-    if inventory_has(item) then return false end
-    queue_inv("ever", item, count, "picked up by the friend")
-    return true
-end
 
 -- Lei and treasures (app.ItemCategory Money 8, Treasure 12): each player's own wherever they lie
 local OWN_CATS = { [8] = true, [12] = true }
@@ -130,6 +125,25 @@ local function handover(item)           -- true / false, nil when its kind can't
     return v == KEY_CAT
 end
 coop8_items_handover = handover      -- (for the tests)
+-- Our player examining an item (playtest 2026-12-05). The truck key (st10_ItemSet_KeyItem/
+-- SpawnInfo_VillageTrackKeyAndDriver_006) is looked at close up in its drawer before it's taken (GUIManager
+-- DetailSearch flow). Both players opened the drawer; the friend took the key while the owner still examined it, and the
+-- friend's pick-up took the key out of the owner's world under the examine and put key items in the owner's bag: the
+-- owner's game hung in the examine for good. So while our player examines an item, and EXAMINE_GRACE s after (the
+-- game finishing its own pick-up), the friend's pick-ups and the changes to our inventory wait.
+-- E: the examines' record (last: when one was last seen).
+local EXAMINE_GRACE = 2.0
+function coop8_items_examine_busy(E, now, examining)
+    if examining then E.last = now return true end
+    return E.last ~= nil and now - E.last < EXAMINE_GRACE
+end
+local function examining_now()
+    if coop8_items_test_examining ~= nil then return coop8_items_test_examining == true end    -- (for the tests)
+    local gm = sdk.get_managed_singleton("app.GUIManager")
+    return gm ~= nil and safe(gm.call, gm, "get_isEnableDetailSearchFlow") == true
+end
+I.examine = {}
+local function hands_off(now) return coop8_items_examine_busy(I.examine, now, examining_now()) end
 -- The friend picked up placement `id` (item, count). Returns true when it's settled here.
 local function apply(id, item, count, c)
     if not c then return false end
@@ -139,13 +153,15 @@ local function apply(id, item, count, c)
     -- the friend's game in the middle of their own pick-up). Done once nothing runs (pending, retried); not even the
     -- key item given meanwhile, so a retry never queues it twice.
     if coop8_event_running and coop8_event_running(os.clock()) then return false end
+    if hands_off(os.clock()) then return false end           -- our player examining an item (above): after it
     local key = not is_supply(id)
     local ho = key and handover(item)
     if key and ho == nil then return false end               -- its kind not readable now: again later
     if key and not ho then return true end                   -- a weapon, map, part...: each their own
-    if key and item and item ~= 0 then
-        if give(item, count or 1) then log("friend's key item " .. id .. " (" .. item .. "): queued for my inventory") end
-    elseif not coop8_share_supplies then
+    -- A key item comes into our bag with the friend's key-item look ("ikey +", below: what their bag gained), not from
+    -- here: the placement's item can be a bundle the game opens on pick-up (2026-12-05: the truck key's 2328275556 gave
+    -- the friend 3219462766 and 13690783; put in the owner's bag as it was, it lay there unopened next to those two).
+    if not key and not coop8_share_supplies then
         return true                          -- each their own: nothing to do
     end
     if safe(c.call, c, "get_isCompleted") == true then return true end
@@ -162,6 +178,7 @@ re.on_frame(function()
     local now = os.clock()
     if now - last_poll < POLL_EVERY then return end
     last_poll = now
+    pcall(hands_off, now)                    -- (keeps the examine record fresh: its grace counts from the examine's end)
     pcall(function()
         local all = placements()
         for id, c in pairs(all) do
@@ -376,7 +393,7 @@ re.on_pre_application_entry("UpdateBehavior", function()
     local okm, ready = pcall(function()
         -- settled (coop8_story.lua: in play 6 s, no chapter change for 10 s), no scene running
         local ok_play = coop8_settled ~= nil and coop8_settled(now) or (coop8_settled == nil and (coop8_in_play == nil or coop8_in_play()))
-        return ok_play and not (coop8_event_running and coop8_event_running(now))
+        return ok_play and not (coop8_event_running and coop8_event_running(now)) and not hands_off(now)
     end)
     if not (okm and ready) then return end
     inv_t = now
@@ -552,9 +569,11 @@ local function inv_diag(now)
     end
     local name = im and safe(im.call, im, "getActiveInventoryName")
     if type(name) == "userdata" then name = safe(name.get_field, name, "V") end   -- (an app.InventoryName.Value: V 0 = Ethan's)
-    return string.format("restraints %s [%s]; flows on: %s; open screen %s; inventory %s, tab change forbidden %s; ours: scene %s, settled %s, join %s, key items waiting %d",
+    local held, lock = coop8_items_inv_hold_state()
+    return string.format("restraints %s [%s]; flows on: %s; open screen %s; inventory %s, tab change forbidden %s; player's hold %s/%s; ours: scene %s, settled %s, join %s, key items waiting %d",
         tostring(lr and safe(lr.call, lr, "get_Count")), table.concat(rs, " "), table.concat(flows, ","),
         tostring(gm and safe(gm.call, gm, "get_isOpen")), tostring(name), tostring(im and safe(im.call, im, "get_isForbidInventoryTabChange")),
+        tostring(held), tostring(lock),
         tostring(coop8_event_running and coop8_event_running(now)), tostring(coop8_settled and coop8_settled(now)),
         tostring(coop8_join_role and coop8_join_role()), #(I.inv_queue or {}))
 end
@@ -582,6 +601,76 @@ re.on_frame(function()
                 log("Tab pressed in play, no inventory 1.5 s later: " .. I.inv_diag_last)
             end
         end
+    end
+end)
+-- (playtest 2026-12-05) The game can hold the inventory shut through the player's restraint (app.PlayerCoreBase:
+-- restrainInventoryCounter, raised by requestForbidOpenInventory and lowered by requestAcceptOpenInventory, or its
+-- lockRestrainInventory). The friend's knife tutorial did, for good: the mod had broken its crate before the friend's
+-- knife could (coop8_gimmicks_crate_shared), and the game puts the hold back at every load. So in the village
+-- (Chapter2_1, the knife tutorial's chapter), once the knife is ours, a hold that has lasted INV_HELD_FOR s of plain
+-- play is let go, once per hold (a tutorial that ends later only finds the count at 0 already).
+local INV_HELD_FOR, KNIFE_ID = 20, 2292458104
+local function player_core()
+    local pm = sdk.get_managed_singleton("app.PropsManager")
+    local p = pm and safe(pm.get_field, pm, "<Player>k__BackingField")
+    local cs = p and safe(p.call, p, "get_Components")
+    for i = 0, (cs and safe(cs.call, cs, "get_Count") or 0) - 1 do
+        local c = safe(cs.call, cs, "get_Item", i)
+        local td = c and safe(c.get_type_definition, c)
+        if td and td:get_method("get_characterCore") then return safe(c.call, c, "get_characterCore") end
+    end
+    return nil
+end
+-- the player's hold on the inventory: the restraint count and the lock (nil, nil with no player)
+function coop8_items_inv_hold_state()
+    local core = player_core()
+    if not core then return nil, nil end
+    return safe(core.call, core, "get_restrainInventoryCounter"), safe(core.call, core, "get_lockRestrainInventory") == true
+end
+-- H: this hold's record. True once, when the hold (held) has lasted INV_HELD_FOR s of plain play where it's ours to
+-- let go (ok); time out of plain play doesn't count.
+function coop8_items_inv_hold_due(H, now, held, plain, ok)
+    if not held then H.since, H.done = nil, nil return false end
+    if not (plain and ok) then H.since = nil return false end
+    if H.done then return false end
+    H.since = H.since or now
+    if now - H.since < INV_HELD_FOR then return false end
+    H.done = true
+    return true
+end
+local function plain_play(now)
+    if coop8_in_play and not coop8_in_play() then return false end
+    if coop8_settled and not coop8_settled(now) then return false end
+    if coop8_event_running and coop8_event_running(now) then return false end
+    local gm = sdk.get_managed_singleton("app.GUIManager")
+    if not gm or safe(gm.call, gm, "get_isOpen") == true or safe(gm.call, gm, "get_isEnableInGameFlow") ~= true then return false end
+    for _, f in ipairs({ "Event", "Grapple", "GameIntent", "ConsecutiveEvent", "DetailSearch", "ShopEvent", "Ending", "Fade" }) do
+        if safe(gm.call, gm, "get_isEnable" .. f .. "Flow") == true then return false end
+    end
+    return true
+end
+I.inv_hold = I.inv_hold or {}
+local hold_t = 0
+re.on_frame(function()
+    if coop8_items_gen ~= GEN then return end
+    local now = os.clock()
+    if now - hold_t < 1 then return end
+    hold_t = now
+    -- (only once the game has settled after a load: for its first ~5 s the player's core isn't set, and asking for it
+    -- put a NullReferenceException in the log every second, bot A 2026-12-05; the hold only counts in plain play anyway)
+    if coop8_settled and not coop8_settled(now) then return end
+    local core = player_core()
+    if not core then return end
+    local n = safe(core.call, core, "get_restrainInventoryCounter") or 0
+    local lock = safe(core.call, core, "get_lockRestrainInventory") == true
+    local held = n > 0 or lock
+    local plain = held and plain_play(now)
+    local ok = held and chapter() == "Chapter2_1" and (total_of(KNIFE_ID) or 0) > 0
+    if coop8_items_inv_hold_due(I.inv_hold, now, held, plain, ok) then
+        for _ = 1, n do safe(core.call, core, "requestAcceptOpenInventory") end
+        if lock then safe(core.call, core, "disableLockRestrainInventory") end
+        log(string.format("the game held the inventory shut for %d s of play (restraint %d, lock %s): let go", INV_HELD_FOR, n,
+            tostring(lock)))
     end
 end)
 local function bag_entries()

@@ -490,6 +490,24 @@ function coop8_story_step_action(ahead, behind, ours, theirs)
     if o and t and t > o then return "jump" end
     return "drop"               -- not provably forward: our story stays (review 2026-11-30)
 end
+-- Which waiting step goes next (playtest 2026-12-05, the farmhouse): the index in the list. Some story nodes move
+-- another flow (an AdvanceProgressiveNumberTarget: c02_1_Main 600 and 900, c02_1_BarnMain 270 and 280 in Chapter2_1,
+-- all in "...Main" flows). The friend walked into c02_1_Main 800's trigger: Main went 800 -> 1000 through 900, whose
+-- target moved c02_1_CultHouse 0 -> 50, and the two steps came over together, the farmhouse's first. The owner's game
+-- moved CultHouse 0 -> 50 on the friend's word, then Main 800 -> 900 - and node 900 moved CultHouse again, 50 -> 100,
+-- 0.8 s later: node 50, where the villagers come out, was cut short; Elena never came out there and the next cutscene
+-- waited for her. So a waiting "...Main" step that came within STEP_BATCH s of the first waiting step (of another flow)
+-- goes first; the other is then usually already where the friend is.
+local STEP_BATCH = 2.0
+function coop8_story_pick_pending(list)
+    local h = list[1]
+    if not h or h.name:find("Main$") then return 1 end
+    for i = 2, #list do
+        local q = list[i]
+        if q.name ~= h.name and q.name:find("Main$") and math.abs((q.t0 or q.t) - (h.t0 or h.t)) <= STEP_BATCH then return i end
+    end
+    return 1
+end
 local function poll_flow(now)
     if now - flow_t < 0.25 then return end
     flow_t = now
@@ -511,6 +529,12 @@ local function poll_flow(now)
     end
     flow_known = {}
     for name, f in pairs(cur) do flow_known[name] = f.node end
+    local first = coop8_story_pick_pending(flow_pending)
+    if first > 1 then
+        local q = table.remove(flow_pending, first)
+        table.insert(flow_pending, 1, q)
+        log("flow " .. q.name .. " " .. q.node .. " first (it came with " .. flow_pending[2].name .. " " .. flow_pending[2].node .. ", which its nodes may move)")
+    end
     local p = flow_pending[1]
     if not p then return end
     local f = cur[p.name]
@@ -664,6 +688,33 @@ end
 -- Story steps from the friend still waiting here (0 = caught up).
 function coop8_story_pending_count() return #flow_pending + (pending_chapter and 1 or 0) end
 
+-- A guest keeping up with the host (coop8_join.lua, owner 2026-12-05): its "storyask" is answered with our chapter
+-- and the nodes of that chapter's story flows ("storyat"); the guest hands back to its story module only the steps it
+-- is behind on (coop8_story_take).
+local function chapter_of_flow(name)
+    local a, b = tostring(name):match("^c0?(%d+)_(%d)_")
+    if not a then a = tostring(name):match("^c0?(%d+)_") end
+    return a and ("Chapter" .. a .. (b and ("_" .. b) or "")) or nil
+end
+function coop8_story_sync_lines()
+    local ch = coop8_current_chapter()
+    if not ch then return {} end
+    local out = { "chapternow " .. ch }
+    for name, node in pairs(coop8_story_flows and coop8_story_flows() or {}) do
+        if tostring(node) ~= "0" and chapter_of_flow(name) == ch then out[#out + 1] = "storyat " .. name .. " " .. tostring(node) end
+    end
+    return out
+end
+-- The host's step `node` of flow `name`, for a guest behind on it: queued like a re-sync line (forward only), once.
+-- Returns whether it was queued.
+function coop8_story_take(name, node)
+    if coop8_story_gen ~= GEN then return false end
+    for _, q in ipairs(flow_pending) do if q.name == name and q.node == tostring(node) then return false end end
+    flow_pending[#flow_pending + 1] = { name = name, node = tostring(node), t = os.clock(), t0 = os.clock(), ahead_only = true }
+    log("flow " .. name .. ": the host is on " .. tostring(node) .. ", taking its steps")
+    return true
+end
+
 -- Re-sync: every story flow that has started here (coop8_ghost.lua asks after a link restart).
 coop8_resync_providers = coop8_resync_providers or {}
 coop8_resync_providers[#coop8_resync_providers + 1] = function()
@@ -684,10 +735,15 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
     local from, to = text:match("^chapter (%S+) (%S+)$")
     if to then log("friend went to " .. to) pending_chapter = { from = from, to = to, t = os.clock() } return end
     if text == "skip" then skip_wanted_t = os.clock() return end       -- applied in the frame callback
+    if text == "storyask" then                                        -- a guest keeping up (above)
+        local lines = coop8_story_sync_lines()
+        if #lines > 0 and coop8_send_events then coop8_send_events(lines, "the guest's story check") end
+        return
+    end
     local fnm, fnode = text:match("^flow (%S+) (%S+)$")
-    if fnm then flow_pending[#flow_pending + 1] = { name = fnm, node = fnode, t = os.clock() } return end
+    if fnm then flow_pending[#flow_pending + 1] = { name = fnm, node = fnode, t = os.clock(), t0 = os.clock() } return end
     local snm, snode = text:match("^flowsync (%S+) (%S+)$")
-    if snm then flow_pending[#flow_pending + 1] = { name = snm, node = snode, t = os.clock(), ahead_only = true } return end
+    if snm then flow_pending[#flow_pending + 1] = { name = snm, node = snode, t = os.clock(), t0 = os.clock(), ahead_only = true } return end
     local name = text:match("^scene (%S+)$")
     if not name then return end
     -- Since story steps are shared (flow ...), each game starts a step's scenes itself. Playing the friend's scene

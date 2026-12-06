@@ -17,6 +17,11 @@
 --      both games share both ways.
 -- Dropping out needs nothing here: the friend's body hides after 3 s, enemies they ran come back after 2 s
 -- (coop8_ghost.lua, coop8_enemies.lua), and the next hello starts the above again.
+-- After the join (owner 2026-12-05: "an auto catch up feature so the friend is always on the same page as the host"):
+--   * the guest asks the host where its story is ("storyask") every STORY_ASK_EVERY s while nothing is going on, and
+--     takes the steps it is missing (coop8_story.lua: the answer is the host's chapter and story steps, forward only);
+--     while an answer leaves it behind on the same steps, it asks less and less often (up to STORY_ASK_MAX s);
+--   * "Catch up to the host" (the co-op menus) runs the join's catch-up again: steps 2 and 3 above.
 
 local GEN = (coop8_join_gen or 0) + 1
 coop8_join_gen = GEN
@@ -35,6 +40,10 @@ local ASK_AGAIN, ASK_LIMIT = 10, 60   -- s: ask the host for its state again / g
 local LEAVE_AFTER = 30        -- s without the friend: they left, the roles end
 local STEP_EVERY = 0.5        -- s between joiner steps (each reads our chapter: a scene-wide search; review 2026-11-29)
 local WHERE_EVERY = 20        -- s: a joiner behind / ahead asks the host which chapter it is in now ("joinwhere")
+local STORY_ASK_EVERY = 90    -- s: a guest asks the host where its story is ("storyask")
+local STORY_ASK_MAX = 720     -- s: ... at most this far apart while the answers leave it behind on the same steps
+local STORY_HOLD_NOTE = 60    -- s: an ask that has been due this long says in the log what holds it
+local STORY_HOLD_GAP = 5      -- s: not checked for longer (not a guest, or not due): a new hold
 
 local J = coop8_join_state or { alone = 0, together = 0, role = nil, phase = nil }
 coop8_join_state = J
@@ -134,6 +143,19 @@ local function on_event(text)
     if coop8_join_gen ~= GEN then return end
     local fname, fnode = text:match("^flowsync (%S+) (%S+)$")
     if fname then J.host_flows = J.host_flows or {} J.host_flows[fname] = fnode return end
+    -- The host's answer to our "storyask" (a guest keeping up, see the header): a step we are behind on goes to the story
+    -- module (forward only); a flow not loaded here, or one we are on or past, is left alone (the host's old chapters'
+    -- flows held the story's queue up to 60 s each).
+    local aname, anode = text:match("^storyat (%S+) (%S+)$")
+    if aname then
+        J.host_flows = J.host_flows or {}
+        J.host_flows[aname] = anode
+        if J.role == "guest" then
+            local mine, theirs = tonumber((coop8_story_flows and coop8_story_flows() or {})[aname]), tonumber(anode)
+            if mine and theirs and mine < theirs and coop8_story_take then coop8_story_take(aname, anode) end
+        end
+        return
+    end
     local ch = text:match("^chapternow (%S+)$")
     if ch then
         J.host_chapter = ch
@@ -165,8 +187,9 @@ local function on_event(text)
         return
     end
     if text == "joindone" then
+        local again = J.role == "host"
         J.role = "host"
-        say("Your friend has joined you and follows your objectives")
+        say(again and "Your friend caught up with you" or "Your friend has joined you and follows your objectives")
     end
 end
 coop8_event_handlers[#coop8_event_handlers + 1] = on_event
@@ -277,6 +300,94 @@ local function joiner_step(now)
 end
 coop8_join_step = joiner_step            -- (for the bot tests)
 
+-- "Catch up to the host" (the co-op menus): a guest is a joiner again, from the host's chapter on (joiner_step), and
+-- the host answers with everything it has. Only a guest: a host has nobody to catch up to, and a game without roles
+-- shares both ways. Returns whether it started.
+function coop8_join_catch_up(now)
+    if coop8_join_gen ~= GEN or J.role ~= "guest" then return false end
+    now = now or os.clock()
+    J.role, J.phase, J.t = "joiner", "wait_chapter", now
+    J.host_chapter, J.host_flows, J.rounds, J.ask_t = nil, nil, 0, now
+    if coop8_send_event then coop8_send_event("joinsync") end
+    say("Catching up to the host...", "asked from the co-op menu")
+    J.msg_force = true
+    return true
+end
+-- Is a guest's "storyask" due? R: the join state (role, story_ask_t: the last ask, story_every: s between asks now);
+-- quiet: in play, settled, no story step waiting, no cutscene. Pure.
+function coop8_join_story_due(R, now, quiet)
+    if R.role ~= "guest" or not quiet then return false end
+    local last = R.story_ask_t
+    return last == nil or now < last or now - last >= (R.story_every or STORY_ASK_EVERY)
+end
+-- A guest asks now: what the last answer left it behind on (R.host_flows against `mine`, our flows' nodes) decides
+-- the time to the next ask: the same steps as at the last ask, twice as long (STORY_ASK_MAX at most); else
+-- STORY_ASK_EVERY. Pure (on R).
+function coop8_join_story_asked(R, now, mine)
+    local behind = {}
+    for name, hn in pairs(R.host_flows or {}) do
+        local a, b = tonumber((mine or {})[name]), tonumber(hn)
+        if a and b and a < b then behind[#behind + 1] = name .. " " .. a .. "<" .. b end
+    end
+    table.sort(behind)
+    local sig = table.concat(behind, ",")
+    if sig ~= "" and sig == R.story_behind then
+        R.story_every = math.min(STORY_ASK_MAX, 2 * (R.story_every or STORY_ASK_EVERY))
+    else
+        R.story_every = STORY_ASK_EVERY
+    end
+    if sig ~= "" and sig ~= R.story_behind then log("behind the host on " .. sig .. ": asked for its story again") end
+    R.story_behind, R.story_ask_t = sig, now
+end
+-- What holds a due ask (for the log: the first live run on the bots, 2026-12-05, asked 4 min after the host's step
+-- instead of within 90 s, and nothing said why): the first of here / play / settled / pending (a number) / event that
+-- stops it, in the order guest_step checks them; nil = nothing. Pure.
+function coop8_join_story_hold(c)
+    if not c.here then return "the host's game isn't sending" end
+    if not c.play then return "not in play" end
+    if not c.settled then return "settling after a load" end
+    if (c.pending or 0) > 0 then return c.pending .. " story steps waiting" end
+    if c.event then return "a scene is running" end
+    return nil
+end
+-- What to log about a due ask (reason: coop8_join_story_hold's; nil = it goes now): each reason once, after
+-- STORY_HOLD_NOTE s of waiting, and once that it is free again if anything was said. Called every frame while an ask
+-- is due; a gap over STORY_HOLD_GAP s starts a new hold. Pure (on R).
+function coop8_join_story_hold_note(R, now, reason)
+    if R.story_hold_t and (now - R.story_hold_t > STORY_HOLD_GAP or now < R.story_hold_t) then
+        R.story_hold_since, R.story_hold_said = nil, nil
+    end
+    R.story_hold_t = now
+    if reason == nil then
+        local said, since = R.story_hold_said, R.story_hold_since
+        R.story_hold_since, R.story_hold_said = nil, nil
+        if not said then return nil end
+        return string.format("story check free again after %.0f s (held by: %s)", now - since, table.concat(said, ", "))
+    end
+    R.story_hold_since = R.story_hold_since or now
+    if now - R.story_hold_since < STORY_HOLD_NOTE then return nil end
+    R.story_hold_said = R.story_hold_said or {}
+    for _, r in ipairs(R.story_hold_said) do if r == reason then return nil end end
+    R.story_hold_said[#R.story_hold_said + 1] = reason
+    return string.format("story check held %.0f s: %s", now - R.story_hold_since, reason)
+end
+-- here: the host's samples are arriving. Only once an ask is due by time is anything else looked at, and only as far
+-- as needed (coop8_event_running scans the scene's event managers).
+local function guest_step(now, here)
+    if not coop8_join_story_due(J, now, true) then return end
+    local c = { here = here }
+    c.play = here and (coop8_in_play and coop8_in_play()) or false
+    c.settled = c.play and not (coop8_settled and not coop8_settled(now)) or false
+    c.pending = c.settled and (coop8_story_pending_count and coop8_story_pending_count() or 0) or 0
+    c.event = (c.settled and c.pending == 0 and coop8_event_running and coop8_event_running(now)) or false
+    local reason = coop8_join_story_hold(c)
+    local note = coop8_join_story_hold_note(J, now, reason)
+    if note then log(note) end
+    if reason then return end
+    coop8_join_story_asked(J, now, coop8_story_flows and coop8_story_flows() or {})
+    if coop8_send_event then coop8_send_event("storyask", true) end
+end
+
 local last_t = nil
 re.on_frame(function()
     if coop8_join_gen ~= GEN then return end
@@ -304,6 +415,7 @@ re.on_frame(function()
             if playing then J.alone = J.alone + dt end
         end
         if J.role == "joiner" and here then joiner_step(now) end
+        if J.role == "guest" then guest_step(now, here) end
     end)
     if not ok then log("frame error: " .. tostring(err)) end
     pcall(function()

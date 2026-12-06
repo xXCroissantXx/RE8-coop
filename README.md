@@ -1,4 +1,4 @@
-# village-coop v0.5.8 (test build): play Resident Evil Village together
+# village-coop v0.5.9 (test build): play Resident Evil Village together
 
 An online co-op prototype for **Resident Evil Village on Steam**, over Steam (no port forwarding). You and one
 friend each run your own game; the mod keeps the two games one world.
@@ -19,7 +19,8 @@ What is shared:
   (scenes you can skip) pull your friend in: a scene you play in or look at something in (a book, Rose's crib,
   carrying her) stays yours. The story only ever moves forward: a step your game is already past is left alone. A
   chapter change isn't forced on the other game (that loaded the story without the map): whoever is behind is told
-  and plays on to it.
+  and plays on to it. The guest checks with the host every 90 s while nothing is going on and takes any story step
+  it missed; **Catch up to the host** (F9, or the pause menu's Session page) does it at once.
 - **The world**: doors and their locks, closets, drawers, cabinets and story props (one of you opens or shuts one and
   it's open or shut in both games, prompt included), key items placed in puzzles (the crests in the village gate),
   breakable crates and barricades (kicked in by one of you, gone in both), hanging item cages (one shot down comes
@@ -112,8 +113,8 @@ Works on **Windows** and on **Linux / SteamOS (Steam Deck)** through Proton. A W
 can play together: the connection goes through Steam either way.
 
 > **This is a test build.** Everything above has been tested with two copies of the game on one PC (a bot as the
-> friend), and in one playtest by two real players (2026-11-29, one in first person, one in third), whose fixes are
-> in this build. Sessions (v0.4) were tested on one Steam account: hosting each kind, Steam's public list, the pages,
+> friend), and in playtests by two real players (the latest on 2026-12-05, one in first person, one in third), whose
+> fixes are in this build. Sessions (v0.4) were tested on one Steam account: hosting each kind, Steam's public list, the pages,
 > both games starting together (over the test link). A second player joining a session through Steam needs two
 > accounts and is the next thing to try. Not shared yet: bosses' fights checked by eye, the merchant and upgrades (each your own), saving
 > (each game saves its own). A first-person player doesn't get the third-person-only cutscenes.
@@ -132,9 +133,9 @@ can play together: the connection goes through Steam either way.
 ## Install or update on Windows
 
 1. Close the game.
-2. Download **village-coop-v0.5.8.zip** from the release page, right-click it > **Extract All...** > Extract.
+2. Download **village-coop-v0.5.9.zip** from the release page, right-click it > **Extract All...** > Extract.
    (Install.cmd doesn't work from inside the zip: it says so if you try.)
-3. In the window that opens, open the **village-coop-v0.5.8** folder and double-click **Install.cmd**. It:
+3. In the window that opens, open the **village-coop-v0.5.9** folder and double-click **Install.cmd**. It:
    - finds Resident Evil Village in your Steam libraries;
    - installs **REFramework** (the tested nightly-01433 build, in the zip's `bundled` folder; each file's SHA-256 is
      checked before use);
@@ -150,7 +151,7 @@ can play together: the connection goes through Steam either way.
 4. Start the game from Steam. **The first start takes a few minutes longer** while REFramework sets itself up.
 
 **Updating:** download the new version's zip and do the same (Extract All, then Install.cmd). It shows
-"Updating village-coop v0.5.7 -> v0.5.8", replaces the old files and keeps your settings. You both need the same
+"Updating village-coop v0.5.8 -> v0.5.9", replaces the old files and keeps your settings. You both need the same
 version.
 
 ## Install or update on Linux / SteamOS (Steam Deck)
@@ -158,7 +159,7 @@ version.
 1. Close the game. On a Steam Deck, switch to **Desktop Mode** (Steam button > Power > Switch to Desktop).
 2. Start the game once from Steam and quit at the title screen if you never played it on this machine (this makes
    the game's Proton folder).
-3. Download **village-coop-v0.5.8-linux.tar.gz** from the release page, extract it anywhere (on the Deck:
+3. Download **village-coop-v0.5.9-linux.tar.gz** from the release page, extract it anywhere (on the Deck:
    right-click > Extract > Extract archive here), open a terminal in the extracted folder (Konsole: right-click in
    the folder > Open Terminal Here) and run:
 

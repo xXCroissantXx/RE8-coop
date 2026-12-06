@@ -467,6 +467,16 @@ function coop8_lobby_session_lines(menu)
         lines[#lines + 1] = { label = "Leave session", hint = "Leaves the session. Your game keeps going.",
             run = function() coop8_net_command("session leave") say("You left the session") end }
     end
+    -- a guest in play: "Catch up to the host" first (coop8_menu.lua), the page still within the list's rows (a failure's
+    -- note gives way)
+    if menu ~= "main" and coop8_menu_guest_now and coop8_menu_guest_now() and coop8_menu_catch_line then
+        local c = coop8_menu_catch_line
+        table.insert(lines, 1, { label = c.label(), hint = c.hint, run = c.run })
+        for i = #lines, 2, -1 do
+            if #lines <= max - 1 then break end
+            if lines[i].note then table.remove(lines, i) end
+        end
+    end
     return lines
 end
 

@@ -1,26 +1,25 @@
 -- t_hello_retry.lua (dev test, review M11 2026-11-29): our link "restarts" twice, 3 s apart; the second restart's
 -- hello, held back by the 10 s limit between hellos, still goes out once the limit has passed (before, it was lost).
--- A restart is stood in for by coopnet_status.txt reading "evRecv=0" (fs.read, for this test only) while our ack is
--- above 10; the ack is put back right after each one. Hellos are counted through coop8_send_event (wrapped, put back
--- after). Needs a connected session that has handled more than 11 events. Answers "running", then THR.result (~30 s).
+-- A restart is stood in for by our record of CoopNet's start stamp (coop8_ev_run, "@R <run>" in coopnet_rx.txt) set to
+-- one no CoopNet has, "0", while our ack is above 10 (until 2026-12-05: coopnet_status.txt read as "evRecv=0"); the
+-- ack is put back right after each one. Hellos are counted through coop8_send_event (wrapped, put back after). Needs
+-- a connected session that has handled more than 11 events. Answers "running", then THR.result (~30 s).
 local ack0 = coop8_ev_ack
 if not ack0 or ack0 < 12 then return "SKIP our ack is " .. tostring(ack0) .. " (needs more than 11 handled events)" end
 if THR_SEND and coop8_send_event == THR_SEND then coop8_send_event = THR.real_send end      -- an earlier run's wrapper
-if THR_READ and fs.read == THR_READ then fs.read = THR.real_read end
-local ME = { t0 = os.clock(), n = 0, fake = false, step = 0, real_send = coop8_send_event, real_read = fs.read, ack0 = ack0 }
+if THR_READ and fs.read == THR_READ then fs.read = THR.real_read end                        -- (an older version's)
+local ME = { t0 = os.clock(), n = 0, fake = false, step = 0, real_send = coop8_send_event, ack0 = ack0 }
 THR = ME
 THR_SEND = function(text, ...)
     if type(text) == "string" and text:match("^hello") then ME.n = ME.n + 1 ME.last_hello = os.clock() end
     return ME.real_send(text, ...)
 end
-THR_READ = function(name, ...)
-    if ME.fake and name == "coopnet_status.txt" then return "evRecv=0\n" end
-    return ME.real_read(name, ...)
-end
-coop8_send_event, fs.read = THR_SEND, THR_READ
+coop8_send_event = THR_SEND
 local function put_back()
     if coop8_send_event == THR_SEND then coop8_send_event = ME.real_send end
-    if fs.read == THR_READ then fs.read = ME.real_read end
+end
+local function fake_restart()
+    ME.fake, coop8_ev_run = true, "0"
 end
 re.on_frame(function()
     if THR ~= ME or ME.result then return end
@@ -33,10 +32,12 @@ re.on_frame(function()
     local quiet = os.clock() - (ME.last_hello or (ME.t0 - 100))
     if ME.step == 0 and t > 2 and quiet > 11 then  -- no hello in the last 11 s: none is held back from before
         ME.base, ME.t1 = ME.n, os.clock()
-        ME.fake, ME.step = true, 1
+        ME.step = 1
+        fake_restart()
     elseif ME.step == 1 and os.clock() - ME.t1 > 3.5 then
         ME.after1 = ME.n - ME.base
-        ME.fake, ME.step = true, 2
+        ME.step = 2
+        fake_restart()
     elseif ME.step == 0 and t > 40 then
         put_back()
         ME.result = "SKIP hellos kept going out for 40 s (no quiet 11 s to start from)"

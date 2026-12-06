@@ -28,6 +28,9 @@ PASS:
   - no snap from 1 s before the interaction to 1.5 s after it: in no frame a drawn joint turns 15 degrees more than
     the actor's own joint over the same moment (stream on or off)
   - the drawn pose is the actor's: the median of the worst joint's angle to the actor's within 20 degrees
+  - the drawn body is where the actor's is (playtest 2026-12-05: the friend, in first person, saw the owner looking at
+    the cellar's album crouched in the air, sm80_336): while jacked, the drawn hip within 0.15 m of the actor's (the
+    median), and within 0.10 m in height
 
     python -I t_jack_smooth.py                 ACTOR (env, default A) does PROP (env, default the shelf you push
                                                aside, sm83_219_Shelf_00_MoveBreak; it can be pushed back and forth)
@@ -213,6 +216,18 @@ def analyse(A, Bt, verbose=True, action="jack", stall=False):
     p95 = jack_err[int(len(jack_err) * 0.95)] if jack_err else 180.0
     if verbose: print("while jacked: %d frames, worst-joint angle to the actor's p50 %.1f p95 %.1f max %.1f" % (
         len(jack_err), jack_err[len(jack_err) // 2] if jack_err else 0, p95, jack_err[-1] if jack_err else 0))
+    # where the drawn hip is against the actor's, while jacked
+    hip_d, hip_dy = [], []
+    for r in A:
+        if r["rt"] > 0 and jks[0] <= r["rt"] - L <= jks[-1]:
+            hb = Bt.at(r["rt"] - L)[1]
+            hip_d.append(dist(r["hipw"], hb))
+            hip_dy.append(abs(r["hipw"][1] - hb[1]))
+    hip_d.sort(); hip_dy.sort()
+    hip_med = hip_d[len(hip_d) // 2] if hip_d else 99.0
+    hip_med_dy = hip_dy[len(hip_dy) // 2] if hip_dy else 99.0
+    if verbose: print("while jacked: the drawn hip from the actor's: median %.3f m (height %.3f m), p95 %.3f m" % (
+        hip_med, hip_med_dy, hip_d[int(len(hip_d) * 0.95)] if hip_d else 99.0))
     rows = [("the viewer drew 30+ frames with the pose stream on (%d)" % len(on), True),
             ("the actor's joints moved in 100+ joint-frames (%d)" % moving, moving >= 100),
             ("stalls in at most 10%% (%.1f%%)" % (100.0 * stalls / max(1, moving)), stalls <= 0.10 * max(1, moving)),
@@ -220,7 +235,9 @@ def analyse(A, Bt, verbose=True, action="jack", stall=False):
             ("hip place spikes in at most 3%% of frames (%d of %d)" % (hip_spikes, hip_frames), hip_spikes <= 0.03 * max(1, hip_frames)),
             ("no snap around the interaction: no frame %.0f degrees over the actor's (%d; worst %.1f)" % (SNAP_DEG, len(snaps), worst_snap[0]),
              win_frames >= 60 and not snaps),
-            ("worst joint's angle to the actor's: median within 20 degrees (%.1f)" % med, med <= 20.0)]
+            ("worst joint's angle to the actor's: median within 20 degrees (%.1f)" % med, med <= 20.0),
+            ("the drawn hip where the actor's is while jacked: median within 0.15 m (%.3f), height within 0.10 m (%.3f)" % (
+                hip_med, hip_med_dy), hip_med <= 0.15 and hip_med_dy <= 0.10)]
     if stall:
         rows.append(("snapshots held back: while jacked, the worst joint's angle to the actor's p95 within %.0f degrees "
                      "(%.1f)" % (STALL_P95, p95), p95 <= STALL_P95))

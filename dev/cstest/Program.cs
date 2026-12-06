@@ -671,9 +671,230 @@ static class Tests
             Expect(bad, got != null && got.Length == 6000, "the biggest snapshot (6000 bytes, 6 parts) dropped");
             return bad;
         });
+        // Events in quick packets (playtest 2026-12-05). For the friend's whole first session nothing its game sent
+        // reliably reached the owner's (its look, its knife, its joins) while its quick packets kept coming. Events now go
+        // as quick packets ("R8E2") that the friend's plugin answers ("R8A2"); one not answered is sent again, and the
+        // friend's plugin hands them on in order, once each (EvSend / EvTake).
+        Run("ev_bad_link_all_in_order_once", () =>
+        {
+            // 30% of packets lost each way, delays that swap them, now and then one twice; 500 events of 5 to 600 bytes
+            // and every 50th of 1500 to 3000 (in pieces), added over 10 s
+            var bad = new List<string>();
+            var rng = new Random(7);
+            var send = new EvSend(1, 0);
+            var take = new EvTake();
+            var sent = new List<string>();
+            var got = new List<string>();
+            var data = new List<(long at, byte[] pkt)>();
+            var acks = new List<(long at, byte[] pkt)>();
+            const uint run = 0x1234567;
+            long now = 0;
+            int added = 0, big = 0;
+            for (int tick = 0; tick < 5000 && (added < 500 || got.Count < sent.Count || send.Waiting > 0); tick++)
+            {
+                now += 20;
+                for (int k = 0; k < 3 && added < 500 && tick % 2 == 0; k++)
+                {
+                    int n = added % 50 == 7 ? 1500 + rng.Next(1500) : 5 + rng.Next(595);
+                    if (n > 1200) big++;
+                    var text = "ev" + added + " " + new string((char)('a' + added % 26), n);
+                    sent.Add(text);
+                    send.Add(U(text), now);
+                    added++;
+                }
+                foreach (var p in send.Due(run, now))
+                {
+                    if (p.Length > 1200) bad.Add("a packet of " + p.Length + " bytes");
+                    if (rng.NextDouble() < 0.3) continue;
+                    data.Add((now + 40 + rng.Next(80), p));
+                    if (rng.NextDouble() < 0.05) data.Add((now + 200, p));
+                }
+                foreach (var d in data.Where(x => x.at <= now).ToList())
+                {
+                    data.Remove(d);
+                    var list = take.Take(d.pkt, out var r, out var g);
+                    if (list == null) { bad.Add("a good packet not taken"); continue; }
+                    got.AddRange(list);
+                    if (rng.NextDouble() < 0.3) continue;
+                    acks.Add((now + 40 + rng.Next(80), CoopNet.EvAckPacket(r, g)));
+                }
+                foreach (var a in acks.Where(x => x.at <= now).ToList())
+                {
+                    acks.Remove(a);
+                    if (CoopNet.EvAckRead(a.pkt, out var r, out var g) && r == run) send.Ack(g, now);
+                }
+            }
+            Expect(bad, big >= 5, "only " + big + " events over a packet");
+            Expect(bad, got.Count == sent.Count, "got " + got.Count + " of " + sent.Count);
+            int first = -1;
+            for (int i = 0; i < Math.Min(got.Count, sent.Count); i++) if (got[i] != sent[i]) { first = i; break; }
+            Expect(bad, first < 0, "event " + first + " came in wrong or out of order");
+            Expect(bad, send.Waiting == 0, send.Waiting + " still waiting for an answer");
+            Expect(bad, send.Expired == 0, send.Expired + " given up");
+            Expect(bad, take.Dup > 0, "no event came twice (the test's link should send some twice)");
+            return bad;
+        });
+        Run("ev_big_event_in_pieces", () =>
+        {
+            // 1500 two-byte letters (3000 bytes): pieces cut through letters, put back whole, even when they come backwards
+            var bad = new List<string>();
+            var send = new EvSend(1, 0);
+            var take = new EvTake();
+            var text = new string('é', 1500) + "end";
+            send.Add(U(text), 0);
+            send.Add(U("next"), 0);
+            var ps = send.Due(5, 0);
+            Expect(bad, ps.Count >= 3 && ps.All(p => p.Length <= 1200), ps.Count + " packets: " + string.Join(",", ps.Select(p => p.Length)));
+            var got = new List<string>();
+            for (int i = ps.Count - 1; i >= 0; i--) got.AddRange(TakeAll(take, ps[i]) ?? new List<string>());
+            Expect(bad, got.Count == 2 && got[0] == text && got[1] == "next", "got " + got.Count + ": " + string.Join(",", got.Select(g => g.Length)));
+            return bad;
+        });
+        Run("ev_sender_restarted", () =>
+        {
+            // the friend's plugin started again (a game restart, a plugin reload): a new run, its events from 1 again;
+            // a late packet of its old run after that is dropped
+            var bad = new List<string>();
+            var take = new EvTake();
+            var a = new EvSend(1, 0);
+            for (int i = 0; i < 10; i++) a.Add(U("a" + i), 0);
+            var pa = a.Due(1, 0);
+            int n = 0;
+            foreach (var p in pa) n += TakeAll(take, p).Count;
+            Expect(bad, n == 10, "run 1: " + n + " of 10");
+            var b = new EvSend(1, 0);
+            b.Add(U("b0"), 0);
+            var got = take.Take(b.Due(2, 0)[0], out var r, out var g);
+            Expect(bad, got != null && got.Count == 1 && got[0] == "b0" && r == 2 && g == 1,
+                "the new run's first event: " + (got == null ? "null" : string.Join(",", got)) + " (run " + r + ", got " + g + ")");
+            var late = TakeAll(take, pa[0]);
+            Expect(bad, late == null || late.Count == 0, "a late packet of the old run handed on");
+            b.Add(U("b1"), 1000);
+            var got2 = new List<string>();
+            foreach (var p in b.Due(2, 1000)) got2.AddRange(TakeAll(take, p) ?? new List<string>());
+            Expect(bad, got2.Count == 1 && got2[0] == "b1", "after the late packet: " + string.Join(",", got2));
+            return bad;
+        });
+        Run("ev_receiver_restarted", () =>
+        {
+            // our friend's plugin started again: it takes our events from the oldest it hasn't answered, not from 1
+            var bad = new List<string>();
+            var s = new EvSend(1, 0);
+            var t1 = new EvTake();
+            for (int i = 0; i < 5; i++) s.Add(U("e" + i), 0);
+            foreach (var p in s.Due(9, 0)) { t1.Take(p, out var r1, out var g); s.Ack(g, 10); }
+            Expect(bad, s.Waiting == 0, "5 answered, " + s.Waiting + " waiting");
+            var t2 = new EvTake();
+            s.Add(U("e5"), 100);
+            var got = t2.Take(s.Due(9, 100)[0], out var r2, out var g2);
+            Expect(bad, got != null && got.Count == 1 && got[0] == "e5" && g2 == 6,
+                "the new plugin got " + (got == null ? "nothing" : string.Join(",", got)) + " (got " + g2 + ")");
+            return bad;
+        });
+        Run("ev_give_up_after_silence", () =>
+        {
+            // no answer for 30 s: the friend is gone; what waited is dropped, and the next events go through
+            var bad = new List<string>();
+            var s = new EvSend(1, 0);
+            var t = new EvTake();
+            s.Add(U("x0"), 0);
+            t.Take(s.Due(3, 0)[0], out var r0, out var g0);
+            s.Ack(g0, 0);
+            for (int i = 1; i <= 4; i++) s.Add(U("x" + i), 1000);
+            long now = 1000;
+            for (; now < 40000; now += 100) s.Due(3, now);
+            Expect(bad, s.Expired == 4 && s.Waiting == 0, "given up " + s.Expired + ", waiting " + s.Waiting);
+            s.Add(U("y"), now);
+            var got = TakeAll(t, s.Due(3, now)[0]);
+            Expect(bad, got != null && got.Count == 1 && got[0] == "y", "after giving up, got " + (got == null ? "nothing" : string.Join(",", got)));
+            Expect(bad, t.Skipped == 4, "skipped " + t.Skipped + " (want 4)");
+            return bad;
+        });
+        Run("ev_bad_packets", () =>
+        {
+            // a cut-off packet hands nothing on and throws nothing; the answer packet reads back
+            var bad = new List<string>();
+            var s = new EvSend(1, 0);
+            s.Add(U("hello"), 0);
+            var p = s.Due(4, 0)[0];
+            for (int cut = 0; cut < p.Length; cut++)
+            {
+                var q = new byte[cut];
+                Buffer.BlockCopy(p, 0, q, 0, cut);
+                List<string> r;
+                try { r = TakeAll(new EvTake(), q); }
+                catch (Exception e) { bad.Add("cut at " + cut + " threw " + e.GetType().Name); break; }
+                if (r != null && r.Count > 0) { bad.Add("cut at " + cut + " handed on '" + r[0] + "'"); break; }
+            }
+            Expect(bad, CoopNet.EvAckRead(CoopNet.EvAckPacket(0xDEADBEEF, 77), out var rr, out var gg) && rr == 0xDEADBEEF && gg == 77, "the answer packet doesn't read back");
+            Expect(bad, !CoopNet.EvAckRead(new byte[11], out uint ar, out uint ag), "an 11-byte answer read");
+            return bad;
+        });
+        Run("ev_resend_backoff", () =>
+        {
+            // an event the friend doesn't answer goes again after 0.25 s, 0.5 s, 1 s, then every 2 s: not every pass
+            var bad = new List<string>();
+            var s = new EvSend(1, 0);
+            s.Add(U("z"), 0);
+            var at = new List<long>();
+            for (long now = 0; now <= 8000; now += 10) if (s.Due(1, now).Count > 0) at.Add(now);
+            var want = new long[] { 0, 250, 750, 1750, 3750, 5750, 7750 };
+            Expect(bad, at.SequenceEqual(want), "sent at " + string.Join(",", at) + " (want " + string.Join(",", want) + ")");
+            return bad;
+        });
+        Run("ev_window", () =>
+        {
+            // 1000 events at once (a join's catch-up): 256 go out, the rest as the friend answers
+            var bad = new List<string>();
+            var s = new EvSend(1, 0);
+            for (int i = 0; i < 1000; i++) s.Add(U("w" + i), 0);
+            var t = new EvTake();
+            int n = 0;
+            foreach (var p in s.Due(1, 0)) n += TakeAll(t, p).Count;
+            Expect(bad, n == 256, n + " events in the first send (want 256)");
+            return bad;
+        });
+        Run("ev_old_friend_whole", () =>
+        {
+            // a friend whose plugin never says it takes quick-packet events gets each one whole ("R8E1"), as before
+            var bad = new List<string>();
+            var s = new EvSend(1, 0);
+            var big = new string('q', 2500);
+            s.Add(U("a"), 0);
+            s.Add(U(big), 0);
+            var w = s.TakeWhole();
+            Expect(bad, w.Count == 2 && w[0] == "a" && w[1] == big && s.Waiting == 0, "whole: " + string.Join(",", w.Select(x => x.Length)));
+            return bad;
+        });
+        Run("ev_quick_in_sim", () =>
+        {
+            // on the bots' test link the new packets are quick ones (lost at its loss rate), not Steam's reliable kind
+            var bad = new List<string>();
+            byte[] Pkt(string magic, int n) { var b = new byte[n]; System.Text.Encoding.ASCII.GetBytes(magic).CopyTo(b, 0); return b; }
+            Expect(bad, !CoopNet.SimReliable(Pkt("R8E2", 1200)), "\"R8E2\" is reliable");
+            Expect(bad, !CoopNet.SimReliable(Pkt("R8A2", 12)), "\"R8A2\" is reliable");
+            Expect(bad, !CoopNet.SimReliable(Pkt("R8K2", 4)), "\"R8K2\" is reliable");
+            return bad;
+        });
+        Run("ev_quick_to_expires", () =>
+        {
+            // quick-packet events go to a friend while its plugin keeps saying (every 2 s, "R8K2") that it takes them: one
+            // that stops (another plugin took its place) gets them the old way 10 s after it last said so, as with parts
+            // (bots, 2026-12-05: a friend's plugin swapped for v0.5.8's kept getting quick packets it dropped)
+            var bad = new List<string>();
+            long now = 100000;
+            ulong[] said = { 0, 1, 0, 0 };
+            Expect(bad, CoopNet.EvQuickTo(said, new long[] { 0, now - 3000, 0, 0 }, 1, 1, now), "not to a friend that said so 3 s ago");
+            Expect(bad, !CoopNet.EvQuickTo(said, new long[] { 0, now - 11000, 0, 0 }, 1, 1, now), "to a friend that last said so 11 s ago");
+            Expect(bad, !CoopNet.EvQuickTo(said, new long[] { 0, now, 0, 0 }, 2, 1, now), "to a friend who took the slot after another said so");
+            Expect(bad, !CoopNet.EvQuickTo(new ulong[4], new long[4], 1, 1, now), "to a slot nobody said it for");
+            return bad;
+        });
         Console.WriteLine(s_failed == 0 ? "ALL PASS" : s_failed + " FAILED");
         return s_failed == 0 ? 0 : 1;
     }
+    static byte[] U(string s) => System.Text.Encoding.UTF8.GetBytes(s);
+    static List<string> TakeAll(EvTake t, byte[] p) => t.Take(p, out var run, out var got);   // ("_" is a namespace here)
     // n bytes of text, its pattern shifting along (a part put back in the wrong place shows)
     static byte[] Bytes(int n) { var b = new byte[n]; for (int i = 0; i < n; i++) b[i] = (byte)('a' + (i + i / 997) % 26); return b; }
     static string Ascii(byte[] b, int o, int n) => System.Text.Encoding.ASCII.GetString(b, o, n);

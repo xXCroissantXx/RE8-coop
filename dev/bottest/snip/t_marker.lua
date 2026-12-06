@@ -35,7 +35,9 @@ local ok, err = pcall(function()
     local function stand(at) coop8_ghost_where = function() return { x = at.x, y = at.y, z = at.z }, nil end end
     local fwd = cam_dir(0, 0, -1)
     local flat = math.sqrt(fwd.x * fwd.x + fwd.z * fwd.z)
-    local function ahead_by(m) return Vector3f.new(cp.x + fwd.x / flat * m, me.y, cp.z + fwd.z / flat * m) end
+    -- along the camera's look, the head there, so it is on the screen whatever the pitch (3 m ahead on the ground
+    -- went under the screen's bottom edge with bot B's first-person camera 34 degrees up, 2026-12-05)
+    local function ahead_by(m) return Vector3f.new(cp.x + fwd.x * m, cp.y + fwd.y * m - 1.95, cp.z + fwd.z * m) end
     -- M2 beside us; 3 m ahead with Always; 3 m ahead and down
     stand(me)
     if coop8_marker_place(now, W, H) ~= nil then bad[#bad + 1] = "M2 a marker with the friend beside us" end
@@ -50,8 +52,9 @@ local ok, err = pcall(function()
         if not (p and p.down) then bad[#bad + 1] = "M2 no 'down' marker 3 m ahead" end
         coop8_revive.friend_down = real.down
     end
-    -- M3 ahead (level with the camera's look, on the ground under it)
-    stand(ahead_by(30))
+    -- M3 ahead: 30 m along the camera's look, its head there (on the ground under a level look put it under the
+    -- screen's bottom edge when the camera was tilted: bot B's first-person camera looked 25 degrees up, 2026-12-05)
+    stand(Vector3f.new(cp.x + fwd.x * 30, cp.y + fwd.y * 30 - 1.95, cp.z + fwd.z * 30))
     local p = coop8_marker_place(now, W, H)
     if not p then bad[#bad + 1] = "M3 ahead: none"
     else

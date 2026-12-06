@@ -1,4 +1,5 @@
--- coop8_menu.lua: village-coop's in-game co-op menu. Open and close with F9.
+-- coop8_menu.lua: village-coop's in-game co-op menu. Open and close with F9, in play. Over the game's pause menu or
+-- main menu F9 opens their own Co-op page instead, and over the game's other screens nothing (see game_screen).
 -- Keys: Up / Down choose, Enter (or Right) does it, Backspace or F9 closes. Mouse isn't used.
 -- Controller (Steam Deck and pads): press both sticks in (L3 + R3) to open or close; D-pad Up / Down choose,
 -- A (the game's confirm button) does it, B closes.
@@ -13,7 +14,7 @@ local function safe(f, ...) local ok, r = pcall(f, ...) if ok then return r end 
 local ref_log = log
 local function log(msg) if ref_log then pcall(ref_log.info, "[coop8_menu] " .. tostring(msg)) end end
 
-local VERSION = "0.5.8"
+local VERSION = "0.5.9"
 local OPEN_KEY = 0x78     -- F9
 local SETTINGS_FILE = "coop8_menu.json"
 
@@ -61,6 +62,68 @@ end
 local function friend(now) return coop8_friend_pos and coop8_friend_pos(now) or nil end
 local function in_scene(now) return coop8_cutscene_running and coop8_cutscene_running(now) or false end
 local function say(text) M.msg, M.msg_t = text, os.clock() end
+
+-- The game's own screens. They read the same keys as this menu (Enter, the arrows; the pad's A, B, D-pad), and this
+-- menu lets every key through (it never holds the game). Playtest 2026-12-05: opened over the game's pause menu, the
+-- Enter that ran "Go to my friend" also decided the pause menu's line under its cursor, Restart, and its question box
+-- ("Restart from previous save?") took the next keys: the friend's game restarted (the owner's too, 2026-11-30). So
+-- this menu opens only in plain play: F9 (or both sticks in) over the pause menu or the main menu opens that menu's own
+-- Co-op page (coop8_pausemenu.lua, coop8_gamemenu.lua), over any other screen it does nothing, and this menu shuts
+-- the moment one of the game's screens shows.
+-- game_screen(now): "pause" (the pause menu's list, nothing over it), "main" (the main menu, nothing over it),
+-- "other" (any other screen: a question box, Options, the inventory, the map, a shop, the save screen...) or nil.
+-- Read from the GUIs holding the game's input (GUIManager.exclusiveArray, its first exclusiveArrayLastIndex entries):
+-- the pause menu alone is [GUIPauseMenu], with its Options screen over it [GUIPauseMenu, GUIOption] (bot B
+-- 2026-12-05), the typewriter's save screen [GUISaveLoad] (2026-11-30), plain play [] - and the screens over the main
+-- menu by name. (Not the scene's component list: it reads empty now and then, bots 2026-11-29 and 12-05.)
+local SCREEN = { t = -100, v = nil }
+local OVER = { "GUIOption", "GUIDifficulty", "GUIPlayerCameraType", "GUISaveLoad", "GUISceneLoading", "GUIBonusMenuGE", "GUIBonusMenu" }
+local function drawn_go(sc, name)
+    local go = safe(sc.call, sc, "findGameObject(System.String)", name)
+    return go ~= nil and safe(go.call, go, "get_DrawSelf") == true, go
+end
+local function holding(gm)                -- the type names of the GUIs holding the input, in order
+    local n = gm and safe(gm.get_field, gm, "exclusiveArrayLastIndex")
+    local arr = gm and safe(gm.get_field, gm, "exclusiveArray")
+    local out = {}
+    if type(n) ~= "number" or not arr then return out end
+    for i = 0, math.min(n, 16) - 1 do
+        local e = safe(arr.call, arr, "get_Item", i)
+        out[#out + 1] = e and safe(function() return e:get_type_definition():get_name() end) or "?"
+    end
+    return out
+end
+local function look_screen()
+    local sc = safe(sdk.call_native_func, sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene")
+    if not sc then return "other" end
+    local gm = sdk.get_managed_singleton("app.GUIManager")
+    local held = holding(gm)
+    local paused, pgo = drawn_go(sc, "GUIPause")
+    if paused then
+        local pm = safe(pgo.call, pgo, "getComponent(System.Type)", sdk.typeof("app.GUIPauseMenu"))
+        if #held > 1 or (held[1] and held[1] ~= "GUIPauseMenu") then return "other" end
+        if pm and safe(pm.call, pm, "get_isShowingKeyHelp") == true then return "other" end
+        return "pause"
+    end
+    local over = false
+    for _, name in ipairs(OVER) do if drawn_go(sc, name) then over = true break end end
+    if drawn_go(sc, "GUIMainMenu") then
+        if over or #held > 1 or (held[1] and held[1] ~= "GUIMainMenu") then return "other" end
+        return "main"
+    end
+    if over or #held > 0 then return "other" end
+    if gm and (safe(gm.call, gm, "isShowingGUIInventory") == true or safe(gm.call, gm, "isShowingGUIShop") == true) then return "other" end
+    if drawn_go(sc, "GUIMap") then return "other" end
+    return nil
+end
+local function game_screen(now)
+    if now - SCREEN.t < 0.05 and now >= SCREEN.t then return SCREEN.v end
+    SCREEN.t = now
+    local ok, v = pcall(look_screen)
+    SCREEN.v = (ok and v) or (not ok and "other") or nil
+    return SCREEN.v
+end
+coop8_menu_game_screen = game_screen         -- (for the tests)
 
 local function chapter_name()
     local stm = sdk.get_managed_singleton("app.SceneTransitionManager")
@@ -262,6 +325,16 @@ end
 -- Items ------------------------------------------------------------------------------------------------------------
 local GO = { label = function() return "Go to my friend" end, hint = "Puts you just behind your friend. Not during a cutscene.",
     run = function(now) go_to_friend(now) end }
+-- "Catch up to the host" (owner 2026-12-05: the friend always on the same page as the host): a guest takes the host's
+-- story again as when it joined (coop8_join_catch_up: the host's chapter, every story step, then the host's side).
+-- On this menu and the Session page (coop8_lobby.lua), for a guest in play only.
+local CATCH = { label = function() return "Catch up to the host" end,
+    hint = "Takes every story step the host has and your game is missing, then puts you at their side.",
+    run = function(now) if coop8_join_catch_up then coop8_join_catch_up(now) end end }
+coop8_menu_catch_line = CATCH
+function coop8_menu_guest_now()
+    return coop8_join_role ~= nil and coop8_join_role() == "guest" and (coop8_in_play == nil or coop8_in_play() == true)
+end
 local BODY = { label = function() return "Friend's body", S.show_body and "Shown" or "Hidden" end,
     hint = "Their character in your world. It's always hidden in cutscenes.",
     run = function() S.show_body = not S.show_body apply() save() end }
@@ -383,6 +456,11 @@ end
 local function current_items()
     if M.stack and #M.stack > 0 then return page_items(M.stack[#M.stack]) end
     if M.page == "join" then return join_items() end
+    if coop8_menu_guest_now() then                    -- a guest: Catch up to the host after Go to my friend
+        local t = { MAIN_ITEMS[1], CATCH }
+        for i = 2, #MAIN_ITEMS do t[#t + 1] = MAIN_ITEMS[i] end
+        return t
+    end
     return MAIN_ITEMS
 end
 -- (bot tests) the lines as they are now: { label, value, run }
@@ -563,7 +641,22 @@ re.on_frame(function()
     local now = os.clock()
     local ok, err = pcall(function()
         local p = pad_edges()
-        if pressed(OPEN_KEY) or p.toggle then M.open = not M.open M.sel = 1 M.page = nil M.stack = nil end
+        local toggle = pressed(OPEN_KEY) or p.toggle
+        local screen = (toggle or M.open) and game_screen(now) or nil
+        if screen and M.open then                -- one of the game's screens showed: this menu shuts (see game_screen)
+            M.open = false
+            log("closed: one of the game's screens showed (" .. screen .. ")")
+        end
+        if toggle then
+            if screen == "pause" and coop8_pausemenu_open and coop8_pausemenu_state and coop8_pausemenu_state() == "game" then
+                coop8_pausemenu_open(coop8_menu_pause_page())
+            elseif screen == "main" and coop8_gamemenu_open and coop8_lobby_root_page and coop8_gamemenu_state
+                and coop8_gamemenu_state("main") == "game" then
+                coop8_gamemenu_open("main", coop8_lobby_root_page())
+            elseif not screen then
+                M.open = not M.open M.sel = 1 M.page = nil M.stack = nil
+            end
+        end
         if not M.open then return end
         if pressed(0x08) or p.back then
             if M.stack and #M.stack > 0 then coop8_menu_back_page()

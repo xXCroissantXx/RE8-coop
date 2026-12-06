@@ -7,7 +7,8 @@
     python -I botkeys.py B seq click:0.5:0.83 wait:1.5 esc wait:1.5 clickhere
                                                  steps in one go (one idle check, the window kept in front): click /
                                                  rclick / hover:x:y, clickhere (no move), wait:s, a key (pointer stays),
-                                                 hold:w:3 (a key held 3 s: w a s d shift), aimhold:w:3 (aiming too)
+                                                 hold:w:3 (a key held 3 s: w a s d shift; several: hold:w+shift:3),
+                                                 aimhold:w:3 (aiming too)
 
 Waits until the owner has been idle IDLE_NEEDED s, brings that copy's window to the front, checks it really is in
 front right before sending, sends, then gives the front back to the window that had it and puts the mouse back.
@@ -29,7 +30,8 @@ KEYS = {"up": (0x48, True), "down": (0x50, True), "enter": (0x1C, False), "esc":
         "tab": (0x0F, False),     # Tab: the game's inventory
         "m": (0x32, False),       # M: the game's map (2026-11-30, the friend on the map)
         "w": (0x11, False), "a": (0x1E, False), "s": (0x1F, False), "d": (0x20, False),   # walking (2026-12-01)
-        "shift": (0x2A, False)}
+        "shift": (0x2A, False),
+        "f9": (0x43, False)}      # F9: the mod's drawn co-op menu (2026-12-05, t_f9_pause.py)
 
 
 def usable(hwnd):
@@ -93,12 +95,12 @@ def send(c, action, args, deadline=None):
                         time.sleep(0.5)
                     elif k == "wait":
                         time.sleep(float(a[0]))
-                    elif k in ("hold", "aimhold"):                   # hold:<key>:<s> (aimhold: the right mouse button
-                        sc, ext = KEYS[a[0]]                         # held too, the game's aim), let go at once if
-                        flags = 8 | (1 if ext else 0)                # the front is lost. KEYEVENTF_SCANCODE (| EXTENDEDKEY)
-                        if k == "aimhold":                           # (the pointer isn't moved: that turns the camera)
-                            user32.mouse_event(0x0008, 0, 0, 0, 0); time.sleep(0.4)     # right button down: aim first
-                        user32.keybd_event(0, sc, flags, 0)
+                    elif k in ("hold", "aimhold"):                   # hold:<key>[+<key>]:<s> (aimhold: the right
+                        held = [KEYS[n] for n in a[0].split("+")]    # mouse button held too, the game's aim), let go
+                        if k == "aimhold":                           # at once if the front is lost (the pointer isn't
+                            user32.mouse_event(0x0008, 0, 0, 0, 0); time.sleep(0.4)     # moved: that turns the camera)
+                        for sc, ext in held:                         # KEYEVENTF_SCANCODE (| EXTENDEDKEY)
+                            user32.keybd_event(0, sc, 8 | (1 if ext else 0), 0)
                         try:
                             end = time.time() + float(a[1])
                             while time.time() < end:
@@ -106,7 +108,8 @@ def send(c, action, args, deadline=None):
                                     print(f"copy {c}: let go of {a[0]} early (another window in front)"); break
                                 time.sleep(0.05)
                         finally:
-                            user32.keybd_event(0, sc, flags | 2, 0)  # KEYEVENTF_KEYUP
+                            for sc, ext in reversed(held):
+                                user32.keybd_event(0, sc, 8 | (1 if ext else 0) | 2, 0)  # KEYEVENTF_KEYUP
                             if k == "aimhold":
                                 user32.mouse_event(0x0010, 0, 0, 0, 0)                 # right button up
                             time.sleep(0.3)

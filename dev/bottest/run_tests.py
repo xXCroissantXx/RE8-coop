@@ -24,7 +24,8 @@ TESTS = [
     ("t_puppet_anim", "TPA", 10, None), ("t_puppet_layers", "TPL", 10, None), ("t_gun_cache", "TGC", 12, None),
     ("t_fp_live", None, 0, SPAWN), ("t_crouch_live", None, 0, None), ("t_ghost_parts", None, 0, None),
     ("t_long_action", "TLA2", 14, None), ("t_blink", "TBL", 14, None),
-    ("t_door_near", "TDN", 16, SPAWN), ("t_door_noecho", "TNE", 12, None), ("t_door_openzero", "TDO2", 10, None),
+    ("t_door_near", "TDN", 16, SPAWN), ("t_door_noecho", "TNE", 12, None), ("t_door_noecho_near", "TNN", 44, SPAWN),
+    ("t_door_openzero", "TDO2", 10, None),
     # (t_lockin from the house: our player must be over LOCKIN_ME, 12 m, from its door - left where the door tests put
     # it, it was 6 m away once, 2026-12-02, and rightly not moved)
     ("t_door_push", "TDP2", 12, None), ("t_lockin", "TLI", 8, SPAWN),
@@ -55,7 +56,11 @@ TESTS = [
     ("t_look_hair", "TLH", 66, None),
     # a character's body under a weapon type its own clips haven't (Rose with the knife) plays Ethan's and shows
     # (suite 2026-12-02: never ready, built again every 20 s)
-    ("t_look_knife", "TLK", 20, None),
+    ("t_look_knife", "TLK", 20, None), ("t_look_knife_hold", "TKH", 20, None), ("t_look_knife_rebuild", "TKR", 60, None), ("t_ghost_half_build", "TGH", 25, None),
+    # Heisenberg's and Chris's coats move with their chain (owner 2026-12-05, the friend's video), on the friend's body
+    # and our own, and hold still while paused: t_coat_follow.py [look] [self] and t_coat_pause.py [look] (two bots);
+    # paused, the bones the coat turns grew without end (Heisenberg's coat 10^38 m away, then NaN, in 4 s)
+    ("t_coat_still", None, 0, None),
     # a body built again starts with no stance of its own (review 2026-12-02: "jog" kept, it jogged on as the friend walked)
     ("t_ghost_rebuild_stance", "TGRS", 32, None),
     # v0.5.3 (playtest 2026-11-30): only key items handed over; our scenes shared only when they can be skipped;
@@ -124,15 +129,39 @@ TESTS = [
     # Tab in play with no inventory 1.5 s later logs what the game is blocking on (an inventory that wouldn't open after
     # rejoining, playtest 2026-11-30, never reproduced)
     ("t_inv_diag", "TID", 5, None),
+    # playtest 2026-12-05: Chris's coat flare turned further every paused frame; joints looked up in an enemy's first
+    # moments went stale (26550 game exceptions); a farmhouse step taken before the village's step that moves it
+    # (Elena never came out); the friend's barn crash (the rallying lycan forced out, made a copy at once, pool asks)
+    ("t_flare_pause", None, 0, None), ("t_ep_joint_stale", "TEJS", 3, None), ("t_flow_order", None, 0, None),
+    ("t_crash_guards", None, 0, None), ("t_ev_restart", None, 0, None), ("t_tutorial_hold", None, 0, None),
+    ("t_key_bundle", None, 0, None), ("t_pick_examine", "TPX2", 8, None),
+    # the friend's body too close to see, hidden (owner 2026-12-05; dev/bottest/snip/t_ghost_close.lua)
+    ("t_ghost_close", "TGC2", 4, None),
+    # ... and while both players are in the same scripted move (the cellar's crawl, playtest 2026-12-05; two bots on
+    # one lever: t_same_move_live.py)
+    ("t_same_move", None, 0, None),
+    # a game slower than real time is logged (owner 2026-12-05: first person faster than third; on the bots the two
+    # keep the same pace, x_pace3): under 30 fps or with long stalls everything there goes slower than real time
+    ("t_slow_game", None, 0, None),
+    # the friend's samples across a pause in their sending (their load): no restart, each sample taken once (playtest
+    # 2026-12-05: 26 "friend restarted" in a second after the friend loaded)
+    ("t_rx_gap", None, 0, None),
+    # the guest keeps up with the host's story: a button, and asking on its own (owner 2026-12-05)
+    ("t_catch_up", None, 0, None),
 ]
 
 
 # the doors some tests take (globals they read), for slot 3's house (2026-11-30): next to the bot, > 4 m from it, and
-# 13-40 m from it for the lock-in pull (it needs our player > 12 m away)
+# 13-40 m from it for the lock-in pull (it needs our player > 12 m away). The bot's walker is off for the two that
+# place our player: with the friend bot out of the house it warped ours behind the friend (no progress toward it for a
+# few seconds), 38 m from the lock-in door before the test and, now and then, 21 m from the near door mid-test (2026-12-05)
 SETUP = {
-    "t_door_near": 'NEAR_DOOR = "sm81_133_WoodDoor_00_Door_Dynamic@25.5,-34.3,91.9"',
+    "t_door_near": 'if BOT_WALK then BOT_WALK.follow2 = false end '
+                   'NEAR_DOOR = "sm81_133_WoodDoor_00_Door_Dynamic@25.5,-34.3,91.9"',
     "t_door_noecho": 'NOECHO_DOOR = "sm81_133_WoodDoor_00_Door_Dynamic@19.1,-34.4,88.0"',
-    "t_lockin": 'LOCKIN_DOOR = "Door@11.7,-35.1,87.1"',
+    "t_door_noecho_near": 'if BOT_WALK then BOT_WALK.follow2 = false end '
+                          'NEAR_DOOR = "sm81_133_WoodDoor_00_Door_Dynamic@25.5,-34.3,91.9"',
+    "t_lockin": 'if BOT_WALK then BOT_WALK.follow2 = false end LOCKIN_DOOR = "Door@11.7,-35.1,87.1"',
     # far warps: the bot's walker takes it back to its friend (> 30 m) before the test runs (BOT_WALK.follow2 off;
     # 2026-11-30, t_plank_break found no barricade with it on)
     "t_plank_break": 'if BOT_WALK then BOT_WALK.follow2 = false end',

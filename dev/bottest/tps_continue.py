@@ -2,6 +2,8 @@
 
     python -I tps_continue.py A            (third person, the latest save)
     python -I tps_continue.py A 3          (third person, then save slot 3, loaded from inside the game)
+    VIEW=fps python -I tps_continue.py B 3 (the same way back to FIRST person: load_slot.py's "fps" leaves a game
+                                            that is in third person there, bot B 2026-12-05)
 
 Found 2026-11-29: StartLoadAuto from the main menu ignores the third-person flags (load_nokeys.lua with LOAD_TPS came
 in first person: the boot flag was reset). The main menu's own Continue reads them: set
@@ -35,7 +37,8 @@ def main(c, slot=None):
         sp.gui_call(c, "app.GUITitle", "onMainMenu")
         if sp.wait_gui(c, "GUIMainMenu", 15):
             break
-    sp.log(f"{c}: {sp.lua(c, MODE_LUA % 'true')}")
+    tps = 'false' if os.environ.get('VIEW') == 'fps' else 'true'
+    sp.log(f"{c}: {sp.lua(c, MODE_LUA % tps)}")
     for _ in range(6):
         sp.gui_call(c, "app.GUIMainMenu", "onContinue")
         if sp.wait_gui(c, "GUIDialog", 12):
@@ -51,7 +54,7 @@ def main(c, slot=None):
     sp.log(f"{c}: {sp.v8bots.lua(c, CLOSE_DIALOG, 10)}")
     sp.log(f"{c}: third person = {sp.v8bots.lua(c, IS_TPS, 10)}; {sp.where(c)}")
     if slot is not None:
-        sp.v8bots.lua(c, f"LOAD_TPS = true LOAD_SLOT = {int(slot)} return 1")
+        sp.v8bots.lua(c, f"LOAD_TPS = {tps} LOAD_SLOT = {int(slot)} return 1")
         sp.v8bots.lua(c, open(os.path.join(HERE, "snip", "load_nokeys.lua"), encoding="utf-8").read(), 20)
         path = os.path.join(sp.v8bots.COPIES[c], "reframework", "data", "coop8_load.txt")
         end = time.time() + 240

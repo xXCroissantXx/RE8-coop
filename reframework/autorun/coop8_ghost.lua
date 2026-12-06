@@ -129,6 +129,24 @@ function coop8_draw_clock_step(prev, el, wall, wall_step, st)
     end
     return d + math.max(-0.04 * el, math.min(0.25 * el, 0.05 * gap))
 end
+-- A game slower than real time (owner 2026-12-05: "the first person player is still faster than the third person"):
+-- the engine moves its world at most 33.3 ms a frame and drops a stall of 0.8 s or more, so under 30 fps, or with long
+-- stalls, everything in that game - its player too - goes slower than real time, while the friend's body keeps the
+-- friend's real pace. On the bots both modes kept the same pace (x_pace3: sprint 4.18 / 4.15 m/s, walk 2.64 / 2.65,
+-- diagonals and a 90 deg camera turn alike) and the same scripted moves took the same real time in both players' games
+-- (within 2%), so this game's own steps and the wall's are added up (a freeze over 2 s - a load, the window left - not
+-- counted; paused, the game's step is the wall's) and a 30 s window ending under 95% of real time is logged.
+-- acc: the caller's table; el: the game's step; wall_step: the wall's. Returns share (0-1), fps when a window ends
+-- slow, else nil (t_slow_game).
+function coop8_slow_game_step(acc, el, wall_step)
+    if wall_step > 2.0 or wall_step <= 0 then return nil end
+    acc.g, acc.w, acc.n = (acc.g or 0) + el, (acc.w or 0) + wall_step, (acc.n or 0) + 1
+    if acc.w < 30 then return nil end
+    local share, fps = acc.g / acc.w, acc.n / acc.w
+    acc.g, acc.w, acc.n = 0, 0, 0
+    if share < 0.95 then return share, fps end
+    return nil
+end
 -- both, this frame's (the first call in a frame reads the game's numbers)
 local function frame_clocks()
     local n = app_num("get_FrameCount()")
@@ -140,6 +158,13 @@ local function frame_clocks()
             local el = app_num("get_ElapsedSecond()")
             t = coop8_frame_clock_step(FC.t, el or 0, w)
             d = el and coop8_draw_clock_step(FC.d, el, w, w - FC.w, FC.ds) or t
+            FC.slow = FC.slow or {}
+            local share, fps
+            if el then share, fps = coop8_slow_game_step(FC.slow, el, w - FC.w) end
+            if share then
+                log(string.format("this game ran at %d%% of real time over the last 30 s (%.0f fps): everything here, "
+                    .. "our player too, went that much slower than in the friend's game", math.floor(share * 100 + 0.5), fps))
+            end
         else FC.ds = {} end
         FC.n, FC.t, FC.d, FC.w = n, t, d, w
     end
@@ -184,7 +209,8 @@ local PARTS = {   -- root first; the others follow its joints (SameJointsConstra
 -- Found on bot B 2026-11-30 (dev/bottest/snip/_lookrig.lua, _chainscan.lua, _chainmeasure.lua):
 --   chain    the root's via.motion.Chain (each character's own: Chris's and Heisenberg's hair, Rose's jacket, hair and
 --            hood); part_chain[i] one on part i. The coats are GPU cloth in the game, whose asset a script can't set:
---            Moreau's coat chain from the game's model gallery drives their coat_N_2..4 bones (16-47 degrees on a turn)
+--            Moreau's coat chain from the game's model gallery drives their coat_N_2..4 bones (16-47 degrees on a turn),
+--            and the body's same bones take its turns before drawing (coat.apply: the coat part follows the body's)
 --   jcns     constraint files besides the common twist and muscle ones (the game's player has those three layers)
 --   facial   { part, bank }: that part plays the character's own facial idle clip (the bank's FacialBasic list,
 --            clip 0: blinks, eyelids moving 26-29 degrees). Heisenberg has none (his facial bank holds only his
@@ -210,29 +236,37 @@ local PARTS = {   -- root first; the others follow its joints (SameJointsConstra
 --            crouch 12 and 40-43 by name in all three, bots 2026-11-30) and the same weapon bank types (knife 30,
 --            handgun 100, shotgun 115, machinegun 120...); bank_types = those it has. For any other type the body
 --            plays Ethan's bank (use_bank_for). Heisenberg's (Mercenaries) bank is first-person arms: he keeps Ethan's
+--   hold     { type, list }: with that weapon type in hand and not aimed or swung - the arms' plain poses, ReadyStart
+--            to SprintEnd, 2000-2036 - the arms play Ethan's third-person clips from that list (what the player sees
+--            themselves do in third person) instead of the character's own. Chris's own knife idle is his fighting
+--            guard, both fists up at the chest (owner 2026-12-05, from the friend's video: "my character is always in a
+--            fighting stance when he has the knife out"; bots: his left hand 1.40 m up, the player's own 0.90); his
+--            aim and slashes stay his own (bank, above). The list goes in the body's second DynamicMotionBank, bank id
+--            HOLD_BANK (arms_bank)
 --   group / short   the menu page the character is on (Chris's outfits) and its name there
 local GALLERY_COAT = "character/ch/prefab/gallery/ch04_0000/ch04_0001.chain"
 local CHRIS_BANK = "_ge/character/ch/animation/ch01_1000/motbank/ch01_2100bank.motbank"
 local CHRIS_BANK_TYPES = { [0] = true, [1] = true, [30] = true, [100] = true, [101] = true, [102] = true, [115] = true, [120] = true,
     [150] = true, [200] = true, [220] = true, [230] = true, [260] = true, [300] = true, [400] = true }
+local CHRIS_HOLD = { type = 30, list = "_GE/Character/Ch/Animation/ch01_1000/motlist/ch01_1000_Knife.motlist" }
 COOP8_LOOKS = {
     { key = "ethan", name = "Ethan" },
     { key = "chris_coat", name = "Chris (coat)", group = "Chris", short = "Coat", dir = "character/ch/ch09/3000/",
       parts = { "3000/ch09_3000_body", "3001/ch09_3001_gpucloth", "3020/ch09_3020_face", "3030/ch09_3030_eyes", "3040/ch09_3040_hair" },
       chain = "character/ch/ch09/3000/3000/ch09_3000.chain", part_chain = { [2] = GALLERY_COAT }, flare = { 1, 8 },
       facial = { 3, "character/ch/animation/ch09_3000/motbank/ch09_3000_facial.motbank" }, lift = 0.053,
-      bank = CHRIS_BANK, bank_types = CHRIS_BANK_TYPES },
+      bank = CHRIS_BANK, bank_types = CHRIS_BANK_TYPES, hold = CHRIS_HOLD },
     -- (his eyes: the coat's; the tactical gear's own folder has none, and he had none, owner 2026-11-30)
     { key = "chris_gear", name = "Chris (tactical gear)", group = "Chris", short = "Tactical gear", dir = "character/ch/ch09/",
       parts = { "3200/3200/ch09_3200_body", "3200/3220/ch09_3220_face", "3000/3030/ch09_3030_eyes", "3200/3240/ch09_3240_hair" },
       facial = { 2, "character/ch/animation/ch09_3000/motbank/ch09_3000_facial.motbank" }, lift = 0.053,
-      bank = CHRIS_BANK, bank_types = CHRIS_BANK_TYPES },
+      bank = CHRIS_BANK, bank_types = CHRIS_BANK_TYPES, hold = CHRIS_HOLD },
     { key = "chris_nv", name = "Chris (night vision)", group = "Chris", short = "Night vision", dir = "_ge/character/ch/ch01/2100/",
       parts = { "2101/ch01_2101_upperbody", "2102/ch01_2102_lowerbody", "2120/ch01_2120_head", "2140/ch01_2140_hair",
           "2150/ch01_2150_rhand", "2160/ch01_2160_lhand", "2180/ch01_2180_nightvision" },
       chain = "_ge/character/ch/ch01/2100/2100/ch01_2100.chain", jcns = { "character/ch/ch01/0000/ch01_0000.jcns" },
       facial = { 3, "_ge/character/ch/animation/ch01_2100/motbank/ch01_2000_facial.motbank" }, lift = 0,
-      bank = CHRIS_BANK, bank_types = CHRIS_BANK_TYPES },
+      bank = CHRIS_BANK, bank_types = CHRIS_BANK_TYPES, hold = CHRIS_HOLD },
     { key = "rose", name = "Rose", dir = "_ge/character/ch/ch01/6000/",
       parts = { "6000/ch01_6000_body", "6001/ch01_6001_jacket", "6004/ch01_6004_slingbelt", "6020/ch01_6020_rose_face",
           "6030/ch01_6030_rose_eyes", "6040/ch01_6040_hair", "6050/ch01_6050_hand_r", "6060/ch01_6060_hand_l" },
@@ -313,7 +347,7 @@ local function destroy_ghost()
     -- walked, and took its first clip as a change of direction (review 2026-12-02, t_ghost_rebuild_stance)
     G.stance, G.walk_t = nil, nil
     G.state, G.shown, G.look_key, G.lift, G.face, G.flare, G.hair = "none", false, nil, 0, nil, nil, nil
-    G.banks, G.bank_types, G.bank_kind = nil, nil, nil
+    G.banks, G.bank_types, G.bank_kind, G.hold, G.hold_wait = nil, nil, nil, nil, nil
 end
 coop8_ghost_destroy = destroy_ghost
 -- For coop8_weapons.lua: the friend's body (root object) and whether it is shown right now.
@@ -469,6 +503,36 @@ local function file_holder(rtype, htype, path)
     if h then h:add_ref() end
     return h
 end
+-- A character's plain weapon poses (COOP8_LOOKS hold): Ethan's list for that weapon, loaded by path (as an event's,
+-- put_list), in a DynamicMotionBank of its own as bank id HOLD_BANK, type 0 (found under any weapon's type). The list's
+-- holder is made once and kept for good (add_ref_permanent; the resource has no such method): with add_ref,
+-- REFramework let it go within a second of the first body built with it (its count 1 -> 0; two add_refs went as
+-- quickly), the holder went with that body, and every body built after it had an empty list - the character's own
+-- guard again (bots 2026-12-05)
+local HOLD_BANK = 903
+local HOLD_LISTS = {}
+local function hold_bank(path)
+    local h = HOLD_LISTS[path]
+    if not h then
+        local r = safe(sdk.create_resource, "via.motion.MotionListResource", path)
+        if not r then log("couldn't load " .. path) return nil end
+        r:add_ref()
+        h = safe(r.create_holder, r, "via.motion.MotionListResourceHolder")
+        if not h then return nil end
+        h:add_ref_permanent()
+        HOLD_LISTS[path] = h
+    end
+    local db = sdk.create_instance("via.motion.DynamicMotionBank")
+    if not db then return nil end
+    db = db:add_ref()
+    safe(db.call, db, ".ctor")
+    safe(db.call, db, "set_MotionList", h)
+    safe(db.call, db, "set_OverwriteBankID", true)
+    safe(db.call, db, "set_BankID", HOLD_BANK)
+    safe(db.call, db, "set_OverwriteBankType", true)
+    safe(db.call, db, "set_BankType", 0)
+    return db
+end
 local function add_chain(go, holder)
     local c = holder and add(go, "via.motion.Chain")
     if c then safe(holder.add_ref, holder); safe(c.call, c, "set_ChainAsset", holder) end
@@ -601,6 +665,14 @@ end
 
 -- The friend's body: Ethan's third-person meshes, or the friend's character's (its first mesh the animated root).
 local function build_ghost(player)
+    -- What a build that stopped halfway made (an error after its first object) goes before this one. Kept, every try
+    -- added its objects to the scene, and the next body built took them all on as its own (bot A 2026-12-05: a build
+    -- error 24 times a second, 2436 parts, and the game crashed a moment later; t_ghost_half_build). Said once a second.
+    if #G.objs > 0 then
+        local t = math.floor(os.clock())
+        if G.half_t ~= t then G.half_t = t log("build: the last build stopped halfway; its " .. #G.objs .. " objects removed") end
+        destroy_ghost()
+    end
     local folder = player:call("get_Folder")
     local create = sdk.find_type_definition("via.GameObject"):get_method("create(System.String, via.Folder)")
     local c = LOOK.ready and LOOK.ready == LOOK.key and coop8_look_by_key(LOOK.ready) or nil
@@ -648,8 +720,16 @@ local function build_ghost(player)
     mo:call("setLayer", 1, tl2)
     safe(tl2.call, tl2, "set_JointMaskID", 50); safe(tl2.call, tl2, "set_BaseLayerNo", 0); safe(tl2.call, tl2, "set_BlendRate", 0.0)
     G.upper_clip, G.upper_w, G.upper_want, G.upper_rebank, G.upper_req, G.upper_off_clip = nil, 0.0, nil, nil, nil, nil
+    G.upper_bank, G.hold_wait = nil, nil
+    -- slot 0: an event's or an object's list (put_list); slot 1: the character's plain weapon poses (hold_bank)
     local db = sdk.create_instance("via.motion.DynamicMotionBank")
-    if db then db = db:add_ref(); safe(db.call, db, ".ctor"); safe(mo.call, mo, "setDynamicMotionBankCount", 1); safe(mo.call, mo, "setDynamicMotionBank", 0, db) end
+    -- (a hold that can't be set up only means the character's own clips: it must not stop the build halfway)
+    local hok, hdb = true, nil
+    if db and c and c.hold then hok, hdb = pcall(hold_bank, c.hold.list) end
+    if not hok then log("build: " .. tostring(c.name) .. "'s held-weapon clips couldn't be set up: " .. tostring(hdb)) hdb = nil end
+    if db then db = db:add_ref(); safe(db.call, db, ".ctor"); safe(mo.call, mo, "setDynamicMotionBankCount", hdb and 2 or 1); safe(mo.call, mo, "setDynamicMotionBank", 0, db) end
+    if hdb then safe(mo.call, mo, "setDynamicMotionBank", 1, hdb) end
+    G.hold = hdb and { type = c.hold.type, db = hdb } or nil
     -- An empty DynamicMotionBank: the list the old body had in its own is gone with it (an action in progress comes
     -- back with the friend's next change or re-sync).
     G.slot0, G.ext, G.ext_playing = nil, nil, nil
@@ -767,7 +847,7 @@ end
 -- for the bot tests: the body's state, the legs' clip memory and when it was last placed (the frame clock's reading;
 -- t_ghost_rebuild_stance, t_ghost_load_place)
 function coop8_ghost_body_state()
-    return { state = G.state, stance = G.stance, walk_t = G.walk_t, placed_t = G.smooth and G.smooth.t }
+    return { state = G.state, stance = G.stance, walk_t = G.walk_t, placed_t = G.smooth and G.smooth.t, objs = #G.objs }
 end
 
 -- Our own character in third person (2026-11-30, owner: "even though he showed up for the bot the friend bot the
@@ -842,6 +922,37 @@ local function camera_at_head(player, hidden)
     return (cp.x - hp.x) ^ 2 + (cp.y - hp.y) ^ 2 + (cp.z - hp.z) ^ 2 < near * near
 end
 coop8_ghost_is_head_part = is_head_part
+-- The friend's body too close to see (owner 2026-12-05: crawling under the cabinet together, the two characters
+-- overlapped): hidden within CLOSE_NEAR m of our body (across, on the same floor: CLOSE_FLOOR) or of our camera (to
+-- the body's height, BODY_TOP), and drawn again a step away, past CLOSE_FAR. Its held and back items follow it (drawn
+-- with coop8_ghost_body()'s shown flag), and it is still placed and animated meanwhile.
+-- C: the rule's record (C.hidden); me, cam: {x, y, z} (our player's feet, our camera) or nil; fx, fy, fz: the friend's
+-- feet. Returns whether the body is too close to see.
+local CLOSE_NEAR, CLOSE_FAR, CLOSE_FLOOR, BODY_TOP = 0.5, 0.8, 1.2, 1.7
+function coop8_ghost_too_close(C, me, cam, fx, fy, fz)
+    local lim = coop8_test_close_near or (C.hidden and CLOSE_FAR or CLOSE_NEAR)     -- (coop8_test_close_near: bot tests)
+    local close = false
+    if me then
+        local dx, dz = fx - me.x, fz - me.z
+        close = dx * dx + dz * dz < lim * lim and math.abs(fy - me.y) < CLOSE_FLOOR
+    end
+    if not close and cam then
+        local hy = math.max(fy, math.min(fy + BODY_TOP, cam.y))        -- the body's height nearest the camera
+        local dx, dy, dz = fx - cam.x, hy - cam.y, fz - cam.z
+        close = dx * dx + dy * dy + dz * dz < lim * lim
+    end
+    C.hidden = close
+    return close
+end
+local CLOSE = {}
+local function xyz(v) return v and { x = v.x, y = v.y, z = v.z } or nil end
+local function too_close_now(player, fx, fy, fz)
+    local tr = safe(player.call, player, "get_Transform")
+    local me = tr and xyz(safe(tr.call, tr, "get_Position"))
+    local cam = sdk.get_primary_camera()
+    local cp = cam and safe(function() return cam:call("get_GameObject"):call("get_Transform"):call("get_Position") end)
+    return coop8_ghost_too_close(CLOSE, me, xyz(cp), fx, fy, fz)
+end
 local function self_build(c, player, folder)
     local ptr = player:call("get_Transform")
     SELF.head, SELF.head_hidden = {}, false
@@ -996,6 +1107,17 @@ end
 -- clips are), G.upper_off_clip = the one going out after "wpose -" (the aim bend follows it out, apply_bend).
 local UPPER_FADE = 0.3
 local UPPER_FADE_IN = 0.15
+-- Which bank the arms' clip plays from: a plain pose (2000-2036) of the weapon type the character holds as Ethan does
+-- (COOP8_LOOKS hold), while the body is on the character's own bank, from Ethan's list (HOLD_BANK) once it's in;
+-- anything else from the body's bank (0). Also returns whether it waits for the list (the character's own clip until
+-- then; asked again, hold_retry).
+local function arms_bank(clip, bank_type)
+    local h = G.hold
+    if not (h and G.bank_kind == "own" and clip and clip >= 2000 and clip <= 2036) then return 0, false end
+    if (bank_type or safe(G.motion.call, G.motion, "get_TargetBankType")) ~= h.type then return 0, false end
+    if safe(h.db.call, h.db, "hasDynamicMotion", HOLD_BANK, clip, 0) == true then return HOLD_BANK, false end
+    return 0, true
+end
 function coop8_ghost_upper(clip, bank_type)
     if coop8_ghost_gen ~= GEN or not G.motion or not G.change then return false end
     local layer = safe(G.motion.call, G.motion, "getLayer", 1)
@@ -1020,15 +1142,17 @@ function coop8_ghost_upper(clip, bank_type)
         return true
     end
     G.upper_fade, G.upper_off_clip = UPPER_FADE_IN, nil
-    if G.upper_clip ~= clip then
+    local bank, wait = arms_bank(clip, bank_type)
+    G.hold_wait = wait and (G.hold_wait or os.clock()) or nil
+    if G.upper_clip ~= clip or G.upper_bank ~= bank then
         -- blended from the clip on the layer while the layer shows; at once while it doesn't, or when the clips were
         -- just set up again (nothing to blend from)
         local blend = ((G.upper_w or 0) > 0.01 and not G.upper_rebank) and 8.0 or 0.0
-        local ok = pcall(G.change.call, G.change, layer, 0, clip, 0.0, blend, 2, 0)
+        local ok = pcall(G.change.call, G.change, layer, bank, clip, 0.0, blend, 2, 0)
         if not ok then return false end
         safe(layer.call, layer, "set_Speed", 1.0)
         safe(layer.call, layer, "set_BlendRate", (G.upper_w or 0) + 0.0)
-        G.upper_clip, G.upper_rebank = clip, nil
+        G.upper_clip, G.upper_bank, G.upper_rebank = clip, bank, nil
     end
     -- Some ids don't play here (2000-2036 under some weapon types: MotionID stayed 4294967295, 2026-11-27; 2001 with
     -- the knife's type 30 does, 2026-12-01). Anything that didn't take: the layer goes off at once (nothing on it to
@@ -1064,10 +1188,20 @@ end
 -- (by the draw clock, v0.5.8: by os.clock() here - re.on_frame's moment wanders 5-22 ms into the frame, in 1 ms steps -
 -- the weight stepped 0.71-1.48 of the frame's time; by the frame clock it went on by a stall in one frame, then at half
 -- the world's speed: t_upper_fade_even)
+-- The arms' plain pose asked for again while Ethan's list for it isn't in yet (arms_bank; the friend's game sends a pose
+-- only when it changes): every 0.5 s, for 10 s at most
+local function hold_retry(now)
+    if not (G.hold_wait and G.upper_req) or now - (G.hold_ask or 0) < 0.5 then return end
+    G.hold_ask = now
+    if now - G.hold_wait > 10 then G.hold_wait = nil return end
+    coop8_ghost_upper(G.upper_req)
+end
 re.on_frame(function()
     if coop8_ghost_gen ~= GEN then return end
     local ok, err = pcall(fade_upper, coop8_draw_clock())
     if not ok and not G.fade_err then G.fade_err = true log("arm fade error: " .. tostring(err)) end
+    ok, err = pcall(hold_retry, os.clock())
+    if not ok and not G.hold_err then G.hold_err = true log("arm pose retry error: " .. tostring(err)) end
 end)
 
 -- A short gesture on the friend's upper body when their own game sent no arm pose for it: the hand on a door they
@@ -1086,7 +1220,7 @@ function coop8_ghost_gesture(clip, seconds)
     -- off left the flag set through the gesture, and the arms popped as a door reach ended)
     G.upper_rebank, G.upper_off_clip = nil, nil
     G.upper_want, G.upper_fade = 1.0, 0.15      -- in quickly when the layer was off: the gesture is short
-    G.gesture_prev, G.upper_clip = G.upper_clip, clip
+    G.gesture_prev, G.upper_clip, G.upper_bank = G.upper_clip, clip, 0
     G.gesture_until = os.clock() + (seconds or 1.2)
     return true
 end
@@ -1155,10 +1289,15 @@ end
 
 -- An event's motion jack on the friend's body (crawls, closets, shelves, ladders, grabs): the event's list, by the path
 -- the friend's game sends, under bank id 902 (the event's own bank id is 0, which is our main bank's). key: which
--- event (for the log); nil ("wjack -"): the event is over (only an event's clip ends here; an outside clip ends with
--- "wext -").
-function coop8_ghost_jack(key, path, clip)
-    if coop8_ghost_gen ~= GEN or not G.motion then return false end
+-- event, for the body's clip ("name#bank": a grab's controller moves with its enemy); nil ("wjack -"): the event is over
+-- (only an event's clip ends here; an outside clip ends with "wext -"). move: its controller where it stands
+-- ("name@x,y,z", as jack_key_for gives our own), for same_move below; recorded even when the list can't be had.
+function coop8_ghost_jack(key, path, clip, move)
+    if coop8_ghost_gen ~= GEN then return false end
+    -- the friend's move, for same_move (below): which controller, and whether the friend is in it or when they left it
+    if key ~= nil then G.fmove = { key = move or key, on = true, t = os.clock() }
+    elseif G.fmove and G.fmove.on then G.fmove.on, G.fmove.t = false, os.clock() end
+    if not G.motion then return false end
     if key == nil then
         if G.ext and G.ext.bank == JACK_BANK then G.ext, G.ext_playing = nil, nil end
         return true
@@ -1166,6 +1305,40 @@ function coop8_ghost_jack(key, path, clip)
     if type(path) ~= "string" or not put_list(path, JACK_BANK) then return false end
     G.ext, G.ext_t = { bank = JACK_BANK, clip = clip, key = key }, os.clock()
     return true
+end
+
+-- Two players in one scripted move. A passage is made for one: the friend, in first person, crawled through the
+-- cellar's closet passage (sm80_397_Closet_00_GoThrough) 4.4 s behind the owner and saw him crouched in the air above
+-- him - ahead in the same crawl, then crouched at its way out - and crawling under the cabinet together the owner saw
+-- the two bodies overlap (playtest 2026-12-05; the friend's crawl was his own press: a prop's state sent from the
+-- other game takes no player, bot B on the elevator lever). Our player's body and the friend's are drawn where they
+-- are (t_jack_smooth: the drawn hip within 0.00-0.05 m in an event). So while our player's move runs, the friend's
+-- body is hidden if the friend has been in that same move (the same controller, "name@x,y,z" as "wjack" sends it)
+-- within same_move.FOR s: ahead of us in it, or just out of it.
+--   coop8_ghost_same_move(ours, theirs, theirs_t, now)   ours: our move's controller (nil: none); theirs, theirs_t:
+--       the friend's last move's controller and when the friend was last seen in it (nil: never)
+local same_move = { FOR = 60, was = false }
+function coop8_ghost_same_move(ours, theirs, theirs_t, now)
+    return ours ~= nil and ours == theirs and theirs_t ~= nil and now - theirs_t <= same_move.FOR
+end
+-- whether the friend's body is hidden for it now (our move: coop8_weapons' jack_key_for, looked at only while our
+-- layer 0 is jacked; os.clock, as coop8_ghost_jack's times)
+function same_move.now(player)
+    local f = G.fmove
+    local hide = false
+    if f then
+        local mo = safe(player.call, player, "getComponent(System.Type)", sdk.typeof("via.motion.Motion"))
+        local l0 = mo and safe(mo.call, mo, "getLayer", 0)
+        if l0 and safe(l0.call, l0, "get_Jacked") == true and jack_key_for then
+            local now = os.clock()
+            hide = coop8_ghost_same_move(safe(jack_key_for, player), f.key, f.on and now or f.t, now)
+        end
+    end
+    if hide ~= same_move.was then
+        same_move.was = hide
+        log(hide and ("the friend's body hidden: both in " .. tostring(f and f.key)) or "the friend's body shown again (out of the move)")
+    end
+    return hide
 end
 
 -- Weaponless (type 0) ids that some weapons' lists have clips of their own under (animation catalogue,
@@ -1338,8 +1511,7 @@ local function send_state(player, now)
 end
 
 local buf = {}          -- friend samples, oldest first: {seq, t, px..qw, flags, recv}
-local last_seq = -1
-local last_t = -1e9
+local rx_st = { seq = -1, t = -1e9 }     -- the friend's last sample taken (coop8_ghost_s1_take)
 local offset = nil      -- local clock minus friend clock (smallest seen = least delayed)
 local last_rx_text = nil
 local last_arrival = -1e9
@@ -1354,6 +1526,36 @@ function coop8_snap_take(st, seq, t)
     return true
 end
 local snap_taken = {}
+-- The friend's samples from one read of coopnet_rx.txt ("@S1": CoopNet keeps their last 32, in the order they came;
+-- rows: each one's numbers, oldest first). st = { seq, t }: the last one taken (seq -1: none yet). take(f) for each
+-- sample newer than the last one taken, in order; restart() first when the friend's game or scripts started again -
+-- their counter starts from 0 again (2026-11-27: after a script reload every sample was dropped as "old" and the body
+-- froze, hidden): a big step back in the counter, or in their clock. Only the rows after the last one taken are looked
+-- at: the rest were, in an earlier read. (Playtest 2026-12-05: 26 restarts in one second after the friend loaded a save,
+-- in your log; bots: their game sends nothing for ~4 s while it loads, and the samples from before it, still among
+-- the 32 for another second and over 5 s older than the newest, were taken for a restart on every read - the friend's
+-- whole sample history thrown away each time. t_rx_gap.)
+function coop8_ghost_s1_take(st, rows, restart, take)
+    local first = 1
+    if st.seq >= 0 then
+        for i = #rows, 1, -1 do
+            if rows[i][1] == st.seq and rows[i][2] == st.t then first = i + 1 break end
+        end
+    end
+    for i = first, #rows do
+        local f = rows[i]
+        if #f >= 14 then
+            if st.seq >= 0 and (f[1] < st.seq - 300 or f[2] < st.t - 5) then
+                st.seq, st.t = -1, -1e9
+                restart()
+            end
+            if f[1] > st.seq then
+                st.seq, st.t = f[1], f[2]
+                take(f)
+            end
+        end
+    end
+end
 coop8_snapshot_providers = coop8_snapshot_providers or {}
 coop8_snapshot_handlers = coop8_snapshot_handlers or {}
 -- The friend's newest sample (for the other scripts: who is nearer to an enemy...), or nil when the link is quiet.
@@ -1365,7 +1567,9 @@ end
 -- Re-sync (2026-11-27). Events sent while a game's CoopNet was restarting were lost for good: the plugin restarts its
 -- event count at 1 while our "A <n>" still said 50, so it threw every new event away as handled (the bot's story
 -- stopped at c02_1_Main 300 while the owner went on to 700, and doors / animals stayed behind). So:
---   * coopnet_status.txt's evRecv lower than our ack = our CoopNet restarted: the ack starts again from 0;
+--   * a new stamp on coopnet_rx.txt ("@R <run>", one per start of our CoopNet) = it restarted: the ack starts again
+--     from 0 (coop8_ev_restarted; until 2026-12-05 coopnet_status.txt's evRecv lower than our ack was taken for one:
+--     written once a second, it lagged a burst of events, and every event still in coopnet_rx.txt was handled again);
 --   * after that, and whenever the friend's samples start arriving again after a quiet spell, we send "hello";
 --   * a "hello" from the friend is answered with our whole shared state, through every script's
 --     coop8_resync_providers (each returns event lines in its usual format; their handlers only move forward).
@@ -1405,15 +1609,7 @@ local our_load = false
 local function watch_link(now)
     if now - status_t2 < 2 then return end
     status_t2 = now
-    local st = fs.read("coopnet_status.txt")
-    local recv = st and tonumber(st:match("evRecv=(%d+)"))
-    -- (the status file is written now and then, so it can be a few events behind our ack: only a big drop is a
-    --  restart; two false alarms at 48 < 51 and 73 < 74 on 2026-11-27)
-    if recv and coop8_ev_ack and coop8_ev_ack - recv > 10 and recv < coop8_ev_ack / 2 then
-        log("CoopNet restarted (evRecv " .. recv .. " < our ack " .. coop8_ev_ack .. "): ack starts again")
-        coop8_ev_ack = 0
-        hello_due = "our link restarted"
-    end
+    -- (a restart of our CoopNet is seen in read_rx: coop8_ev_restarted)
     if hello_due then say_hello(hello_due) end
     local here = coop8_friend_pos and coop8_friend_pos(now) ~= nil
     if here and not friend_was_here then
@@ -1496,6 +1692,20 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
         log("look: the friend picked " .. c.name)
     end
 end
+-- Did our CoopNet start over since we last read coopnet_rx.txt (2026-12-05)? seen: the stamp ("@R <run>") of the
+-- CoopNet we go by; run: this file's (nil from an older CoopNet, which writes none); ack: the newest event we've
+-- handled; top: the newest event in this file (nil = none). Returns that, and the stamp to go by from now on. A new
+-- stamp is a restart once we've handled any event; with no stamp to go by, a file whose events all lie below our ack
+-- is one (its count started at 1 again). So a first stamp is taken only with events to judge it by, or with nothing
+-- handled yet: one taken from a file with none, right after an older CoopNet restarted, made a bot miss every event
+-- until the new count passed its old ack.
+function coop8_ev_restarted(seen, run, ack, top)
+    ack = ack or 0
+    if run and seen then return run ~= seen and ack > 0, run end
+    local restarted = top ~= nil and top < ack
+    if run and (top ~= nil or ack == 0) then return restarted, run end
+    return restarted, seen
+end
 local function read_rx(now)
     pcall(watch_link, now)
     local text = fs.read("coopnet_rx.txt")
@@ -1503,9 +1713,30 @@ local function read_rx(now)
     last_rx_text = text
     local in_s1, in_v, in_e = false, false, false
     local snap_lines, snap_seq, snap_time = {}, nil, nil
+    local run, evs, top = nil, {}, nil
+    -- the friend's samples ("@S1"), taken once their block ends (coop8_ghost_s1_take)
+    local s1 = {}
+    local function restart()
+        buf, offset = {}, nil
+        log("friend restarted: sample history cleared")
+    end
+    local function take(f)
+        local s = { seq = f[1], t = f[2], px = f[3], py = f[4], pz = f[5], qx = f[6], qy = f[7], qz = f[8], qw = f[9],
+            yaw = f[13] or 0, pitch = f[14] or 0,
+            flags = math.floor(f[10]) }
+        local o = now - s.t
+        if offset == nil or o < offset then offset = o end
+        buf[#buf + 1] = s
+        s.recv = now
+        coop8_friend_last = s
+        last_arrival = now
+    end
     for line in text:gmatch("[^\n]+") do
-        if line:sub(1, 1) == "@" then in_s1, in_v, in_e = (line == "@S1"), (line == "@V"), (line == "@E1")
+        if line:sub(1, 1) == "@" then
+            if #s1 > 0 then coop8_ghost_s1_take(rx_st, s1, restart, take) s1 = {} end
+            in_s1, in_v, in_e = (line == "@S1"), (line == "@V"), (line == "@E1")
             if in_e then snap_lines = {} end
+            run = run or line:match("^@R (%d+)$")
         elseif in_e then
             -- the friend's newest snapshot: "seq <n>", "t <their clock>", lines, "end"
             if line:sub(1, 4) == "seq " then snap_seq = tonumber(line:sub(5))
@@ -1519,37 +1750,35 @@ local function read_rx(now)
                 end
             else snap_lines[#snap_lines + 1] = line end
         elseif in_v then
-            -- "<n>\t<arrival>\t<text>": a reliable event from the friend (Molded Together's channel)
+            -- "<n>\t<arrival>\t<text>": a reliable event from the friend (Molded Together's channel), handled below
+            -- (the "@V" block is the file's last), once the whole file has said whether our CoopNet started over
             local n, _, ev = line:match("^(%d+)\t([^\t]*)\t(.*)$")
             n = tonumber(n)
-            if n and n > (coop8_ev_ack or 0) then
-                coop8_ev_ack = n
-                for _, h in ipairs(coop8_event_handlers or {}) do
-                    local ok, err = pcall(h, ev)
-                    if not ok then log("event handler error: " .. tostring(err)) end
-                end
+            if n then
+                evs[#evs + 1] = { n = n, text = ev }
+                if not top or n > top then top = n end
             end
         elseif in_s1 then
             local f = {}
             for w in line:gmatch("%S+") do f[#f + 1] = tonumber(w) end
-            -- The friend's counter starts again when their game or script restarts (2026-11-27: after a script
-            -- reload every sample was dropped as "old" and the ghost froze, hidden). A big step back in the
-            -- counter or in their clock is a restart: start over.
-            if #f >= 14 and last_seq >= 0 and (f[1] < last_seq - 300 or f[2] < last_t - 5) then
-                last_seq, last_t, buf, offset = -1, -1e9, {}, nil
-                log("friend restarted: sample history cleared")
-            end
-            if #f >= 14 and f[1] > last_seq then
-                last_seq, last_t = f[1], f[2]
-                local s = { seq = f[1], t = f[2], px = f[3], py = f[4], pz = f[5], qx = f[6], qy = f[7], qz = f[8], qw = f[9],
-                    yaw = f[13] or 0, pitch = f[14] or 0,
-                    flags = math.floor(f[10]) }
-                local o = now - s.t
-                if offset == nil or o < offset then offset = o end
-                buf[#buf + 1] = s
-                s.recv = now
-                coop8_friend_last = s
-                last_arrival = now
+            s1[#s1 + 1] = f
+        end
+    end
+    if #s1 > 0 then coop8_ghost_s1_take(rx_st, s1, restart, take) end
+    local restarted, keep = coop8_ev_restarted(coop8_ev_run, run, coop8_ev_ack, top)
+    if restarted then
+        log("CoopNet restarted (" .. (run and coop8_ev_run and ("its stamp " .. coop8_ev_run .. " -> " .. run)
+            or ("its events end at " .. tostring(top) .. ", below our ack " .. tostring(coop8_ev_ack))) .. "): ack starts again")
+        coop8_ev_ack = 0
+        hello_due = "our link restarted"
+    end
+    coop8_ev_run = keep
+    for _, e in ipairs(evs) do
+        if e.n > (coop8_ev_ack or 0) then
+            coop8_ev_ack = e.n
+            for _, h in ipairs(coop8_event_handlers or {}) do
+                local ok, err = pcall(h, e.text)
+                if not ok then log("event handler error: " .. tostring(err)) end
             end
         end
     end
@@ -1701,7 +1930,8 @@ re.on_frame(function()
         if coop8_ghost_hide_for_scene(flags, false) then set_drawn(false) G.smooth = nil return end
         G.place = true                                  -- placed before the late update from the next frame on
         if not G.smooth then place_body(dnow) end       -- (shown again: in place before it is drawn)
-        set_drawn(true)
+        -- too close to see, or both in one scripted move: hidden, still placed and animated
+        set_drawn(not too_close_now(player, px, py, pz) and not same_move.now(player))
         -- Clip choice (Molded Together auto_animate), at most every DECIDE_EVERY s.
         if now - (G.decide_t or 0) < DECIDE_EVERY then return end
         G.decide_t = now
@@ -1954,14 +2184,22 @@ local function flare_on(st, root, rtr, f)
         local vx, vy, vz = p2.x - p1.x, p2.y - p1.y, p2.z - p1.z
         local ax, ay, az = vy * oz, vz * ox - vx * oz, -vy * ox          -- v x o, o = (ox, 0, oz)
         local al = math.sqrt(ax * ax + ay * ay + az * az)
-        if al > 1e-6 then
+        -- (playtest 2026-12-05, owner: "whenever you're paused as Chris his jacket starts flaring up") the turn goes on
+        -- top of what the animation and the chains left; paused, they leave the joint as we turned it, and turning it
+        -- again every frame flared the coat further and further. A strand whose joint still holds our last turn (its
+        -- local turn: the body may have moved under it) is left alone.
+        local lq, w = al > 1e-6 and e[1]:call("get_LocalRotation"), e.w
+        if lq and not (w and math.abs(lq.w - w.w) + math.abs(lq.x - w.x) + math.abs(lq.y - w.y) + math.abs(lq.z - w.z) < 1e-5) then
             local s = math.sin(half) / al
             local q = e[1]:call("get_Rotation")
             local n = qm({ w = math.cos(half), x = ax * s, y = ay * s, z = az * s }, { w = q.w, x = q.x, y = q.y, z = q.z })
             e[1]:call("set_Rotation", Quaternion.new(n.w, n.x, n.y, n.z))
+            local r = e[1]:call("get_LocalRotation")
+            e.w = r and { w = r.w, x = r.x, y = r.y, z = r.z } or nil
         end
     end
 end
+coop8_ghost_flare_on = flare_on                     -- (dev test t_flare_pause)
 local function apply_flare()
     if coop8_ghost_gen ~= GEN then return end
     if G.state == "ready" and G.shown and G.rtr and G.flare then flare_on(flare.g, G.root, G.rtr, G.flare) end
@@ -1971,6 +2209,126 @@ local function apply_flare()
         -- one via.Joint.get_Position exception): only while the game's player is still the one they were made on
         local p = get_player()
         if p and safe(p.get_address, p) == SELF.player then flare_on(flare.s, SELF.objs[1], SELF.rtr, c.flare) end
+    end
+end
+
+-- A coat on a chain (COOP8_LOOKS part_chain; owner 2026-12-05, from the friend's video: "it looks like cloth physics for
+-- hiesenberg isn't working properly"). The chain moves the coat part's bones, but the body's own mesh has the same
+-- coat bones, and the coat part follows the body's bones (SameJointsConstraint): drawn, the chain's work was gone and
+-- the coat hung stiff from the waist like a tube (bots: the coat part's bones never 1 mm from the body's on a fast
+-- turn; t_coat_follow.py). So just before drawing, the body's coat bones take the chain's turns of the coat part's
+-- coat_N_2..4. The body's own are put back each frame (by its Motion; bots: a 30 degree turn of one gone a frame later),
+-- so this never builds on itself, and paused it writes the same again. The gallery chain has no nodes for the
+-- front-left strands: they stood out stiff in front while the others swung, a flap. They follow the front-right ones,
+-- mirrored across the body. Before the flare (which turns each strand's top bone, and the rest with it). (One local:
+-- this file's main chunk is at Lua's 200.)
+local coat = { err = false, g = {}, s = {}, MIRROR = { { 0, 9 }, { 1, 8 } } }   -- MIRROR: { strand, the strand it mirrors }
+coop8_ghost_coat = coat                             -- (dev test t_coat_still)
+function coat.part_of(c)
+    local best
+    for i in pairs(c and c.part_chain or {}) do if not best or i < best then best = i end end
+    return best
+end
+function coat.setup(st, root, part)
+    local rtr, ctr = root:call("get_Transform"), part:call("get_Transform")
+    st.root, st.part, st.rtr, st.copy, st.mirror = root, part, rtr, {}, {}
+    local function j(tr, s, k) return safe(tr.call, tr, "getJointByName", "coat_" .. s .. "_" .. k) end
+    local mirrored = {}
+    for _, m in ipairs(coat.MIRROR) do mirrored[m[1]] = true end
+    for s = 0, 9 do
+        if not mirrored[s] then
+            for k = 2, 4 do
+                local a, b = j(rtr, s, k), j(ctr, s, k)
+                if a and b then st.copy[#st.copy + 1] = { a, b } end
+            end
+        end
+    end
+    for _, m in ipairs(coat.MIRROR) do
+        -- both strands' joints from the top, as far as both go (Heisenberg's coat_N_1..5, Chris's coat_N_1..4); the
+        -- bones turned are the ones with a joint after them (e.last: 4 for Heisenberg, 3 for Chris)
+        local e, n = { dst = {}, src = {}, sim = {}, dlp = {}, slp = {} }, 0
+        for k = 1, 5 do
+            local a, b = j(rtr, m[1], k), j(rtr, m[2], k)
+            if not (a and b) then break end
+            e.dst[k], e.src[k], n = a, b, k
+        end
+        e.last = n - 1
+        local ok = e.last >= 2
+        for k = 2, e.last do e.sim[k] = j(ctr, m[2], k) ok = ok and e.sim[k] ~= nil end
+        if ok then
+            -- each bone's way and length in its joint's own frame: the next joint's place there
+            for k = 3, n do e.dlp[k], e.slp[k] = e.dst[k]:call("get_LocalPosition"), e.src[k]:call("get_LocalPosition") end
+            st.mirror[#st.mirror + 1] = e
+        end
+    end
+    log(string.format("coat: %d bones follow the chain, %d strands mirrored", #st.copy, #st.mirror))
+end
+-- q at unit length (nil for a turn of no length, or not a number). Paused, nothing puts the coat's bones back between
+-- frames, and the mirror below starts from what it wrote itself: the engine's turns are a hair off unit length (1e-7),
+-- and that grew with every paused frame until Heisenberg's coat was drawn 10^38 m away, then NaN (bots 2026-12-05,
+-- t_coat_pause.py; t_coat_still)
+function coat.unit(q)
+    local n = q and math.sqrt(q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z)
+    if not (n and n > 1e-6 and n < 1e6) then return nil end
+    return Quaternion.new(q.w / n, q.x / n, q.y / n, q.z / n)
+end
+-- the turn taking way a to way b (nil for none, or for opposite ways)
+function coat.arc(a, b)
+    local la, lb = math.sqrt(a.x * a.x + a.y * a.y + a.z * a.z), math.sqrt(b.x * b.x + b.y * b.y + b.z * b.z)
+    if la < 1e-6 or lb < 1e-6 then return nil end
+    local ax, ay, az, bx, by, bz = a.x / la, a.y / la, a.z / la, b.x / lb, b.y / lb, b.z / lb
+    local w = 1 + ax * bx + ay * by + az * bz
+    if w < 1e-4 then return nil end
+    local cx, cy, cz = ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx
+    local n = math.sqrt(w * w + cx * cx + cy * cy + cz * cz)
+    return Quaternion.new(w / n, cx / n, cy / n, cz / n)
+end
+function coat.follow(st)
+    for _, e in ipairs(st.copy) do e[1]:call("set_LocalRotation", e[2]:call("get_LocalRotation")) end
+    if #st.mirror == 0 then return end
+    local qb = st.rtr:call("get_Rotation")
+    local qbi = qb:conjugate()
+    for _, e in ipairs(st.mirror) do
+        -- the strand it mirrors, as the chain turned it (its top bone isn't the chain's: as the body has it); each
+        -- bone's way in the body's frame, across the body
+        local R, want = e.src[1]:call("get_Rotation"), {}
+        for k = 2, e.last do
+            R = R * e.sim[k]:call("get_LocalRotation")
+            local v = qbi * (R * e.slp[k + 1])
+            want[k] = qb * Vector3f.new(-v.x, v.y, v.z)
+        end
+        -- this strand's bones turned to those ways, from the top
+        local P = coat.unit(e.dst[1]:call("get_Rotation"))
+        for k = 2, e.last do
+            if not P then break end
+            local C = P * e.dst[k]:call("get_LocalRotation")
+            local d = coat.arc(C * e.dlp[k + 1], want[k])
+            local N = coat.unit(d and d * C or C)
+            local L = N and coat.unit(P:conjugate() * N)
+            if not L then break end
+            e.dst[k]:call("set_LocalRotation", L)
+            P = N
+        end
+    end
+end
+function coat.apply()
+    if coop8_ghost_gen ~= GEN then return end
+    if G.state == "ready" and G.shown and G.root then
+        local i = coat.part_of(coop8_look_by_key(G.look_key))
+        local part = i and G.objs[i]
+        if part then
+            if coat.g.root ~= G.root or coat.g.part ~= part then coat.setup(coat.g, G.root, part) end
+            coat.follow(coat.g)
+        end
+    end
+    local i = coat.part_of(SELF.key and coop8_look_by_key(SELF.key))
+    if i and SELF.rtr and SELF.objs[i] and not SELF.in_scene then
+        -- (as the flare: only while the game's player is still the one our parts were made on)
+        local p = get_player()
+        if p and safe(p.get_address, p) == SELF.player then
+            if coat.s.root ~= SELF.objs[1] or coat.s.part ~= SELF.objs[i] then coat.setup(coat.s, SELF.objs[1], SELF.objs[i]) end
+            coat.follow(coat.s)
+        end
     end
 end
 
@@ -2032,6 +2390,8 @@ re.on_pre_application_entry("PrepareRendering", function()
     if not ok and not bend.err then bend.err = true log("aim bend error: " .. tostring(err)) end
     ok, err = pcall(apply_blink, os.clock())
     if not ok and not blink.err then blink.err = true log("blink error: " .. tostring(err)) end
+    ok, err = pcall(coat.apply)
+    if not ok and not coat.err then coat.err = true log("coat error: " .. tostring(err)) end
     ok, err = pcall(apply_flare)
     if not ok and not flare.err then flare.err = true log("coat flare error: " .. tostring(err)) end
 end)

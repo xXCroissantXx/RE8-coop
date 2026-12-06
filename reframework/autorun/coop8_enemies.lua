@@ -310,7 +310,7 @@ local function validate(now)
             if not dc then not_ready[l.inst_addr] = now end
             if dc then
                 local e = { id = id, info = l.info, go = l.inst, addr = l.inst_addr, up = up, dc = dc, hp = safe(dc.call, dc, "get_health"),
-                    dead = safe(dc.call, dc, "get_isDead") == true, sent_t = 0 }
+                    dead = safe(dc.call, dc, "get_isDead") == true, sent_t = 0, t0 = os.clock() }
                 E.tracked[id] = e
                 if E.pending_kill[id] and not e.dead then
                     E.pending_kill[id] = nil
@@ -357,8 +357,37 @@ local function spawn_state()
     end
     return SPAWN_STATE
 end
+-- (playtest 2026-12-05) The friend's two crashes in the barn (2026-11-30, 2026-12-05) both came 0.3-0.45 s after the
+-- barn's rallying lycan (c02_1_Barn_01/em1240_SpawnInfo_I_Eat, entrance "Inspire") came out in the friend's game on
+-- the owner's word, after several requests had waited for a pool slot. Later that day the friend's game brought the
+-- same lycan out itself and didn't crash. Only that point and the court's em1240_Court_E_04 have this entrance, so a
+-- spawn point whose entrance is "Inspire" is never brought out on the friend's word: each game's own story does it.
+local NO_FORCE = { Inspire = true }
+function coop8_enemies_force_ok(appear)
+    return not NO_FORCE[appear or ""]
+end
+E.appear = E.appear or {}
+E.no_force = E.no_force or {}
+local function appear_of(info)
+    local ol = safe(function() return info:get_field("Options"):get_field("OptionList") end)
+    local o = ol and safe(ol.call, ol, "get_Item", 0)
+    local s = o and safe(o.get_field, o, "AppearSet")
+    local n = s and safe(s.get_field, s, "Name")
+    return n and tostring(n) or ""
+end
+E.appear_of = appear_of    -- (dev test t_crash_guards)
 local function spawn_here(id, l, why)
     if safe(l.info.call, l.info, "get_isSpawned") == true or safe(l.info.call, l.info, "get_isCompleted") == true then return end
+    local ap = E.appear[id] or appear_of(l.info)
+    if ap ~= "" then E.appear[id] = ap end
+    if not coop8_enemies_force_ok(ap) then
+        E.spawn_retry[id] = nil
+        if not E.no_force[id] then
+            E.no_force[id] = true
+            log("not brought out here (" .. why .. "): " .. id .. " (its entrance, " .. ap .. ", is left to this game's own story)")
+        end
+        return
+    end
     local st = spawn_state()
     if not st then return end
     E.spawn_applying[id] = os.clock()
@@ -992,35 +1021,66 @@ function coop8_enemies_ep_parse(line)
     return id, v
 end
 -- the enemy's EP_JOINTS joints (false where it has none), looked up once per tracked enemy; a lookup that missed some is
--- made again a second later (a body not set up yet finds none: kept for good, a lycan would send no jaw all its life)
+-- made again a second later (a body not set up yet finds none: kept for good, a lycan would send no jaw all its life).
+-- Stale joints (playtest 2026-12-05: 26550 InvalidOperationException from via.Joint get/set_LocalRotation in a few
+-- minutes, in both games): a lycan's joints looked up in its first moments out stopped being valid a moment later (the
+-- floods began 44 ms after WallBreak's lycan came out in the owner's game, 8 ms after F_AddIn_Front_01's copy began
+-- following in the friend's), and every snapshot and drawn frame called all of them again, for minutes. Now none are
+-- looked up in an enemy's first EP_J_SETTLE s here, a call that fails drops the lookup (ep_joint_call), nothing more
+-- is called on those joints, and they are looked up again at most every EP_J_AGAIN s.
+local EP_J_SETTLE, EP_J_AGAIN = 1.0, 0.5
 local function ep_joints_of(e)
-    if not e.ep_j or (e.ep_j_retry and os.clock() >= e.ep_j_retry) then
+    local now = os.clock()
+    if e.ep_j_bad then
+        if now < (e.ep_j_next or 0) then return nil end
+        e.ep_j, e.ep_j_bad = nil, nil
+    end
+    if now - (e.t0 or 0) < EP_J_SETTLE then return nil end
+    if not e.ep_j or (e.ep_j_retry and now >= e.ep_j_retry) then
         local tr = safe(e.go.call, e.go, "get_Transform")
         if not tr then return nil end
-        e.ep_j = {}
+        e.ep_j, e.ep_j_next = {}, now + EP_J_AGAIN
         local found = 0
         for i, n in ipairs(EP_JOINTS) do
             e.ep_j[i] = safe(tr.call, tr, "getJointByName", n) or false
             if e.ep_j[i] then found = found + 1 end
         end
-        e.ep_j_retry = found < #EP_JOINTS and os.clock() + 1.0 or nil
+        e.ep_j_retry = found < #EP_JOINTS and now + 1.0 or nil
     end
     return e.ep_j
+end
+-- a call on one of e's joints: its result and true, or nil and false - and then the lookup is stale (see above)
+local function ep_joint_call(e, j, method, arg)
+    local ok, r
+    if arg == nil then ok, r = pcall(j.call, j, method) else ok, r = pcall(j.call, j, method, arg) end
+    if ok then return r, true end
+    e.ep_j_bad = true
+    e.ep_j_next = math.max(e.ep_j_next or 0, os.clock() + EP_J_AGAIN)
+    return nil, false
 end
 local function ep_values(e)
     local js = ep_joints_of(e)
     if not js then return nil end
     local v = {}
     for i = 1, 2 do
-        local p = js[i] and safe(js[i].call, js[i], "get_LocalPosition")
+        local p = js[i] and ep_joint_call(e, js[i], "get_LocalPosition")
+        if e.ep_j_bad then return nil end
         v[#v + 1], v[#v + 2], v[#v + 3] = p and p.x or 0, p and p.y or 0, p and p.z or 0
     end
     for _, j in ipairs(js) do
-        local q = j and safe(j.call, j, "get_LocalRotation")         -- (none: 0 0 0 0, skipped by the follower)
+        local q = j and ep_joint_call(e, j, "get_LocalRotation")      -- (none: 0 0 0 0, skipped by the follower)
+        if e.ep_j_bad then return nil end
         v[#v + 1], v[#v + 2], v[#v + 3], v[#v + 4] = q and q.x or 0, q and q.y or 0, q and q.z or 0, q and q.w or 0
     end
     return v
 end
+-- the enemy's jaw joint's local turn, or nil
+local function jaw_of(e)
+    local js = JAW_I and ep_joints_of(e)
+    local j = js and js[JAW_I]
+    return j and ep_joint_call(e, j, "get_LocalRotation") or nil
+end
+E.ep_values, E.jaw_of = ep_values, jaw_of            -- (dev test t_ep_joint_stale)
 
 -- A snapshot over CoopNet's 6000 bytes is dropped whole - the friend's body's pose and every enemy line with it (review
 -- 2026-12-01: the jaw, longer layer words and dead enemies' lines made the lines longer, in the village a score of
@@ -1058,8 +1118,7 @@ coop8_snapshot_providers[#coop8_snapshot_providers + 1] = function(now)
                 local bank, mid = l0 and safe(l0.call, l0, "get_MotionBankID") or 0, l0 and safe(l0.call, l0, "get_MotionID") or 0
                 if q then
                     -- (its jaw too, see coop8_enemies_jaw_token)
-                    local js = JAW_I and ep_joints_of(e)
-                    local jaw = js and js[JAW_I] and safe(js[JAW_I].call, js[JAW_I], "get_LocalRotation")
+                    local jaw = jaw_of(e)
                     -- (a dead one's lines end in " D": the friend's copy dies too if it hasn't, see the handler)
                     -- (one our player has claimed goes first: cut, the friend's game would never follow it)
                     local claimed = coop8_enemies_aggro_active(E.aggro[id], now, true)
@@ -1087,6 +1146,13 @@ coop8_snapshot_providers[#coop8_snapshot_providers + 1] = function(now)
     return lines
 end
 
+-- (playtest 2026-12-05) An enemy that just came out here plays its entrance as the game's own for PUPPET_SETTLE s
+-- before it follows the friend's: the barn's rallying lycan was made a copy 0.05 s after it came out, 0.45 s before the
+-- friend's game crashed. (e.t0: when validate first saw it, os.clock)
+local PUPPET_SETTLE = 1.0
+function coop8_enemies_can_follow(e, now)
+    return e.t0 == nil or now - e.t0 >= PUPPET_SETTLE
+end
 coop8_snapshot_handlers = coop8_snapshot_handlers or {}
 coop8_snapshot_handlers[#coop8_snapshot_handlers + 1] = function(lines, t_friend, now)
     if coop8_enemies_gen ~= GEN then return end
@@ -1162,7 +1228,7 @@ coop8_snapshot_handlers[#coop8_snapshot_handlers + 1] = function(lines, t_friend
                 -- none, so the two games settle on one runner.
                 -- (the friend's player hurt it: followed whoever is nearer; ours did: never followed while that holds)
                 -- (nor one an event drives here - it holds our player in a grab: this game must play that grab out)
-                elseif out_here and not e.dead and not coop8_enemies_aggro_active(E.aggro[id], now, true)
+                elseif out_here and not e.dead and coop8_enemies_can_follow(e, os.clock()) and not coop8_enemies_aggro_active(E.aggro[id], now, true)
                     and not (layer0(e.go) and safe(layer0(e.go).call, layer0(e.go), "get_Jacked") == true)
                     and (coop8_enemies_aggro_active(E.aggro[id], now, false) or d_friend + OWN_MARGIN < d_me
                         or (math.abs(d_me - d_friend) <= OWN_MARGIN and not is_host())) then
@@ -1295,7 +1361,7 @@ local function move_puppets(now, only_due, dnow)
             if v and not held and JAW_I and v[11] and not (v[8] == 0 and v[9] == 0 and v[10] == 0 and v[11] == 0) then
                 local js = ep_joints_of(e)
                 local j = js and js[JAW_I]
-                if j then pcall(j.call, j, "set_LocalRotation", Quaternion.new(v[11], v[8], v[9], v[10])) end
+                if j then ep_joint_call(e, j, "set_LocalRotation", Quaternion.new(v[11], v[8], v[9], v[10])) end
             end
             if change_motion and not held then play_extra_layers(pp, e.go, now) end
             local l0 = layer0(e.go)
@@ -1324,7 +1390,14 @@ end
 -- one lycan's order put it back at once and the waiting lycan came out into that slot.
 E.friend_done = E.friend_done or {}
 E.freed = E.freed or {}
-local FREE_EVERY, FREE_DIST, FREE_AGAIN = 2.0, 30.0, 10.0
+local FREE_EVERY, FREE_DIST, FREE_AGAIN, FREE_MAX = 2.0, 30.0, 10.0, 2
+-- (playtest 2026-12-05) A finished lycan is asked back at most FREE_MAX times, FREE_AGAIN s apart: the friend's game
+-- asked the same hidden lycan back every 10 s, nine times in 80 s, the last 0.7 s before the barn's rallying
+-- lycan came out into its slot and the game crashed. (rec: { n = times asked, t = last time }, per lycan and requester)
+function coop8_enemies_free_ok(rec, now)
+    if not rec then return true end
+    return rec.n < FREE_MAX and now - rec.t >= FREE_AGAIN
+end
 local free_t = 0
 local function free_pool_slots(now)
     if now - free_t < FREE_EVERY then return end
@@ -1351,17 +1424,19 @@ local function free_pool_slots(now)
             local s = safe(list.call, list, "get_Item", i)
             local go = s and safe(s.call, s, "get_instance")
             local a = addr(go)
-            if go and a and safe(go.call, go, "get_UpdateSelf") == true and not (E.freed[a] and now - E.freed[a] < FREE_AGAIN) then
+            if go and a and safe(go.call, go, "get_UpdateSelf") == true then
                 local req = s:get_field("LatestRequester")
                 local name = type(req) == "string" and req:match("^(%S+)") or nil
-                if name and fin[name] == true then
+                local key = name and (tostring(a) .. " " .. name)
+                if name and fin[name] == true and coop8_enemies_free_ok(E.freed[key], now) then
                     local drawn = safe(go.call, go, "get_DrawSelf") == true
                     local p = pos_of(go)
                     local far = mp and p and dist(mp, p) > FREE_DIST
                     if not drawn or far then
                         local order = safe(s.call, s, "get_order")
                         local ok = order ~= nil and pcall(order.call, order, "requestKill")
-                        E.freed[a] = now
+                        local rec = E.freed[key]
+                        E.freed[key] = { n = (rec and rec.n or 0) + 1, t = now }
                         log("put back in the pool (its spawn point is finished; a waiting enemy needs the slot): " .. name
                             .. (drawn and "" or " (hidden)") .. " ok=" .. tostring(ok))
                     end
@@ -1384,9 +1459,10 @@ local function put_held_poses(now, dnow)
                     local k = 6 + (i - 1) * 4
                     local x, y, z, w = v[k + 1], v[k + 2], v[k + 3], v[k + 4]
                     if j and x and not (x == 0 and y == 0 and z == 0 and w == 0) then    -- (0 0 0 0: none on the runner's)
-                        if i <= 2 then pcall(j.call, j, "set_LocalPosition", Vector3f.new(v[i * 3 - 2], v[i * 3 - 1], v[i * 3])) end
-                        pcall(j.call, j, "set_LocalRotation", Quaternion.new(w, x, y, z))
+                        if i <= 2 then ep_joint_call(e, j, "set_LocalPosition", Vector3f.new(v[i * 3 - 2], v[i * 3 - 1], v[i * 3])) end
+                        if not e.ep_j_bad then ep_joint_call(e, j, "set_LocalRotation", Quaternion.new(w, x, y, z)) end
                     end
+                    if e.ep_j_bad then break end            -- (stale: no more calls on them, see ep_joints_of)
                 end
             end
         end

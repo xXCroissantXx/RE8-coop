@@ -34,6 +34,9 @@
 //     at most 1200 bytes, unreliable; only to a friend whose plugin sends "R8K1" (2026-12-02).
 //     Put back together by SnapJoin.
 //   "R8K1": "I can put R8S2 parts together", every 2 s, unreliable.
+//   "R8E2" + run + base + events, "R8A2" + run + got: events in quick packets, answered and sent again till they're
+//     in, to a friend whose plugin says "R8K2" (with "R8K1"); "R8E1" only to older plugins (2026-12-05, see
+//     "Events in quick packets").
 
 using System;
 using System.Collections.Generic;
@@ -94,6 +97,9 @@ public class CoopNet
         // village-coop (dev, 2026-11-28): the same trouble on the "udp" link between two test copies, so the real
         // two-game sync can be tested on a bad connection. Off by default; never used in "steam" mode.
         public bool udpSim { get; set; } = false;
+        // (dev, playtest 2026-12-05) with udpSim: every packet Steam would send reliably is lost, as the friend's
+        // reliable stream to the owner was for a whole session while its quick packets kept coming
+        public bool simKillReliable { get; set; } = false;
     }
 
     // Fake remote player ----------------------------------------------------------
@@ -640,8 +646,11 @@ public class CoopNet
             foreach (var p in peers) if (p != 0) want.Add(p);
             if (Legacy)
             {
+                // (playtest 2026-12-05) A friend no longer linked is only no longer sent to; its session isn't closed.
+                // As the lobby formed both games went to "nobody yet" for a moment and closed their sessions, and the
+                // friend's reliable stream to the owner stayed dead for the whole session. An unused session ends by itself.
                 foreach (var old in new List<ulong>(s_p2pPeers))
-                    if (!want.Contains(old)) { SteamAPI_ISteamNetworking_CloseP2PSessionWithUser(s_p2p, old); s_p2pPeers.Remove(old); }
+                    if (!want.Contains(old)) s_p2pPeers.Remove(old);
                 foreach (var p in want)
                 {
                     if (!s_p2pPeers.Add(p)) continue;
@@ -701,6 +710,20 @@ public class CoopNet
             if (s_ids.TryGetValue(peer, out var ident))
                 LastSendResult = SteamAPI_ISteamNetworkingMessages_SendMessageToUser(
                     s_msgs, ident, pkt, (uint)pkt.Length, SendUnreliableNoNagle | SendAutoRestart, s_channel);
+        }
+
+        // To one friend, reliably (an event to a friend whose plugin takes them only so, "R8E1").
+        public static void SendToReliable(ulong peer, byte[] pkt)
+        {
+            if (Legacy)
+            {
+                if (!s_p2pPeers.Contains(peer)) return;
+                LastSendResult = SteamAPI_ISteamNetworking_SendP2PPacket(s_p2p, peer, pkt, (uint)pkt.Length, P2PReliable, s_channel) ? 1 : 0;
+                return;
+            }
+            if (s_ids.TryGetValue(peer, out var ident))
+                LastSendResult = SteamAPI_ISteamNetworkingMessages_SendMessageToUser(
+                    s_msgs, ident, pkt, (uint)pkt.Length, SendFlagReliable | SendNoNagle | SendAutoRestart, s_channel);
         }
 
         // Events (enemy deaths...) must arrive: Steam retransmits and keeps them in order.
@@ -1183,9 +1206,8 @@ public class CoopNet
             if (id <= s_evOutLast) continue;
             s_evOutLast = id;
             var text = line.Substring(tab + 1).TrimEnd('\r');
-            var pkt = EncodeEvent(text);
-            if (IsSteam) { if (Steam.HasPeers) { Steam.SendReliable(pkt); s_evSent++; } }
-            else if (s_sock != null) { s_sock.Send(pkt, pkt.Length, s_peer); s_evSent++; }
+            // to every friend, the way its plugin takes them (EvFlush, see "Events in quick packets")
+            if (IsSteam || s_sock != null) { if (EvQueue(text)) s_evSent++; }
             // The bot copies our moves, so it also holds what we hold.
             else if (s_cfg.mode == "bot" && (text.StartsWith("weapon ") || text.StartsWith("bank ") || text.StartsWith("grip ")
                 || text.StartsWith("talk ") || text.StartsWith("catchup ") || text.StartsWith("hp ")
@@ -1208,6 +1230,198 @@ public class CoopNet
         }
         File.WriteAllText(path + ".tmp", text);
         File.Move(path + ".tmp", path, true);
+    }
+
+    // Events in quick packets (playtest 2026-12-05) -----------------------------------------------------------------
+    // For the friend's whole first session nothing its game sent reliably reached the owner's (its look, its knife, its
+    // joins: ~1900 events) while its quick packets (its moves, its snapshots) kept coming, and the owner's events reached
+    // it: Steam's reliable stream from the friend was dead. Both games had dropped and made again their link to the other
+    // as the lobby formed (Steam.SetPeers closed the session then; it no longer does). Now a friend whose plugin says it
+    // takes them so ("R8K2", sent with "R8K1") gets events as quick packets that its plugin answers; one not answered goes
+    // again, and the friend's plugin hands them on in order and once each (EvSend, EvTake). A friend with an older plugin
+    // gets "R8E1" on Steam's reliable channel, as before. A new friend's first events wait up to EvCapsWaitMs for its
+    // plugin to say which.
+    //   "R8E2" + u32 run + u32 base + u8 count + count x (u32 seq, u8 more, u16 length, text): base = the oldest event the
+    //     friend still has to take; a long event goes in pieces ("more" = 1 on all but the last)
+    //   "R8A2" + u32 run + u32 got: the friend has every event of that run up to got
+    //   "R8K2": "I take R8E2" (every 2 s with "R8K1", when a friend is linked, and in answer to a friend's first)
+    internal static readonly byte[] Ev2Magic = { (byte)'R', (byte)'8', (byte)'E', (byte)'2' };
+    static readonly byte[] EvAckMagic = { (byte)'R', (byte)'8', (byte)'A', (byte)'2' };
+    static readonly byte[] Caps2Magic = { (byte)'R', (byte)'8', (byte)'K', (byte)'2' };
+    internal const int EvMaxPacket = Steam.P2PMaxUnreliable, Ev2Header = 13, Ev2RecHeader = 7;
+    internal const int Ev2Room = EvMaxPacket - Ev2Header - Ev2RecHeader;      // the most text in one piece
+    internal const long EvCapsWaitMs = 3000;
+    static readonly object s_evLock = new object();      // (never held while taking s_lock)
+    static readonly EvSend[] s_evOut = new EvSend[MaxSlots + 1];
+    static readonly EvTake[] s_evTake = new EvTake[MaxSlots + 1];
+    static readonly ulong[] s_caps2Peer = new ulong[MaxSlots + 1];   // who in each slot said "R8K2" (0: nobody yet)
+    static readonly long[] s_caps2At = new long[MaxSlots + 1];       // and when it last did (Environment.TickCount64)
+    static long s_evE1, s_evOldSent, s_evOldResent, s_evOldAcked, s_evOldExpired, s_evOldDup, s_evOldSkipped;
+
+    internal static bool IsEv2(byte[] d) => HasMagic(d, Ev2Magic);
+    static bool HasMagic(byte[] d, byte[] m) => d.Length >= 4 && d[0] == m[0] && d[1] == m[1] && d[2] == m[2] && d[3] == m[3];
+    internal static void PutU32(byte[] b, int at, uint v)
+    {
+        b[at] = (byte)v; b[at + 1] = (byte)(v >> 8); b[at + 2] = (byte)(v >> 16); b[at + 3] = (byte)(v >> 24);
+    }
+    internal static uint GetU32(byte[] b, int at) => (uint)(b[at] | b[at + 1] << 8 | b[at + 2] << 16 | b[at + 3] << 24);
+    internal static byte[] EvAckPacket(uint run, uint got)
+    {
+        var p = new byte[12];
+        Buffer.BlockCopy(EvAckMagic, 0, p, 0, 4);
+        PutU32(p, 4, run);
+        PutU32(p, 8, got);
+        return p;
+    }
+    internal static bool EvAckRead(byte[] d, out uint run, out uint got)
+    {
+        run = got = 0;
+        if (d.Length < 12 || !HasMagic(d, EvAckMagic)) return false;
+        run = GetU32(d, 4);
+        got = GetU32(d, 8);
+        return true;
+    }
+
+    // A slot that has a friend to send events to, and who: over Steam its friend's id; a udp link has one friend.
+    static bool EvSlotLive(int i) => IsSteam ? s_slot[i] != 0 : s_sock != null && i == 1;
+    static ulong EvPeerOf(int i) => IsSteam ? s_slot[i] : 1UL;
+    // Quick-packet events to a slot's friend while its plugin keeps saying it takes them (every 2 s): one that stops
+    // (another plugin took its place) gets them the old way CapsKeepMs after it last said so, as with snapshot parts.
+    internal static bool EvQuickTo(ulong[] saidBy, long[] saidAt, ulong peerNow, int slot, long now) =>
+        saidBy[slot] != 0 && saidBy[slot] == peerNow && saidAt[slot] != 0 && now - saidAt[slot] <= CapsKeepMs;
+    static bool Caps2(int i) => EvQuickTo(s_caps2Peer, s_caps2At, EvPeerOf(i), i, Environment.TickCount64);
+    static uint NewEvRun() => BitConverter.ToUInt32(Guid.NewGuid().ToByteArray(), 8) | 1u;
+    // (with s_evLock held) a slot's link to its friend, or what it took from it, let go; its counts kept for the status
+    static void RetireOut(int i)
+    {
+        var l = s_evOut[i];
+        if (l != null) { s_evOldSent += l.Sent; s_evOldResent += l.Resent; s_evOldAcked += l.Acked; s_evOldExpired += l.Expired; }
+        s_evOut[i] = null;
+    }
+    static void RetireTake(int i)
+    {
+        var t = s_evTake[i];
+        if (t != null) { s_evOldDup += t.Dup; s_evOldSkipped += t.Skipped; }
+        s_evTake[i] = null;
+    }
+
+    // An event from Lua, for every friend; EvFlush sends it the way each friend's plugin takes it.
+    static bool EvQueue(string text)
+    {
+        var body = Encoding.UTF8.GetBytes(text);
+        long now = Environment.TickCount64;
+        bool any = false;
+        lock (s_evLock)
+            for (int i = 1; i <= MaxSlots; i++)
+            {
+                if (!EvSlotLive(i)) continue;
+                var l = s_evOut[i];
+                if (l == null || l.Peer != EvPeerOf(i))
+                {
+                    RetireOut(i);
+                    s_evOut[i] = l = new EvSend(EvPeerOf(i), now) { Run = NewEvRun() };
+                }
+                l.Add(body, now);
+                any = true;
+            }
+        return any;
+    }
+
+    // Each friend's due events: in quick packets to one whose plugin takes them so; to the others, once they've had
+    // EvCapsWaitMs to say so, each one whole on Steam's reliable channel ("R8E1"), as before.
+    static void EvFlush()
+    {
+        long now = Environment.TickCount64;
+        for (int i = 1; i <= MaxSlots; i++)
+        {
+            List<byte[]> quick = null;
+            List<string> whole = null;
+            lock (s_evLock)
+            {
+                var l = s_evOut[i];
+                if (l == null || l.Waiting == 0) continue;
+                if (!EvSlotLive(i) || l.Peer != EvPeerOf(i)) { RetireOut(i); continue; }
+                long expired = l.Expired;
+                if (Caps2(i)) quick = l.Due(l.Run, now);
+                else if (now - l.Made >= EvCapsWaitMs)
+                {
+                    whole = l.TakeWhole();
+                    s_evE1 += whole.Count;
+                    if (!l.SaidOld) { l.SaidOld = true; API.LogInfo($"[CoopNet] events to friend {i} go on the reliable channel: its plugin doesn't say it takes quick ones"); }
+                }
+                if (l.Expired > expired)
+                    API.LogWarning($"[CoopNet] events to friend {i}: no answer for {EvSend.GiveUpMs / 1000} s, {l.Expired - expired} dropped");
+            }
+            if (quick != null) foreach (var p in quick) SendToSlot(i, p, false);
+            if (whole != null) foreach (var t in whole) SendToSlot(i, EncodeEvent(t), true);
+        }
+    }
+
+    static void SendToSlot(int slot, byte[] pkt, bool reliable)
+    {
+        if (IsSteam)
+        {
+            ulong p = s_slot[slot];
+            if (p == 0) return;
+            if (reliable) Steam.SendToReliable(p, pkt); else Steam.SendTo(p, pkt);
+        }
+        else if (s_sock != null && slot == 1) s_sock.Send(pkt, pkt.Length, s_peer);
+    }
+
+    // "R8E2" from a friend: its events handed on in order, and answered.
+    static void OnEv2(byte[] data, int slot)
+    {
+        List<string> texts;
+        uint run, got;
+        lock (s_evLock) texts = (s_evTake[slot] ??= new EvTake()).Take(data, out run, out got);
+        if (texts == null) return;
+        SendToSlot(slot, EvAckPacket(run, got), false);
+        foreach (var t in texts) OnEvent(t, slot);
+    }
+
+    // "R8A2" from a friend: what it has of the events we sent it.
+    static void OnEvAck(byte[] data, int slot)
+    {
+        if (!EvAckRead(data, out var run, out var got)) return;
+        lock (s_evLock)
+        {
+            var l = s_evOut[slot];
+            if (l != null && l.Run == run) l.Ack(got, Environment.TickCount64);
+        }
+    }
+
+    // "R8K2" from a friend: its plugin takes events in quick packets. Said back at once the first time, so both know.
+    static void OnCaps2(int slot)
+    {
+        bool first;
+        lock (s_evLock)
+        {
+            first = !Caps2(slot);
+            s_caps2Peer[slot] = EvPeerOf(slot);
+            s_caps2At[slot] = Environment.TickCount64;
+        }
+        if (!first) return;
+        API.LogInfo($"[CoopNet] friend {slot}'s plugin takes events in quick packets: they go so, answered, sent again till they're in");
+        SendCaps();
+    }
+
+    static string EvStatus()
+    {
+        lock (s_evLock)
+        {
+            long sent = s_evOldSent, resent = s_evOldResent, acked = s_evOldAcked, expired = s_evOldExpired, dup = s_evOldDup,
+                skipped = s_evOldSkipped, waiting = 0, on = 0;
+            for (int i = 1; i <= MaxSlots; i++)
+            {
+                var l = s_evOut[i];
+                if (l != null) { sent += l.Sent; resent += l.Resent; acked += l.Acked; expired += l.Expired; waiting += l.Waiting; }
+                var t = s_evTake[i];
+                if (t != null) { dup += t.Dup; skipped += t.Skipped; }
+                if (EvSlotLive(i) && Caps2(i)) on++;
+            }
+            return $"evE2On={on}\nevE2Sent={sent}\nevResent={resent}\nevAcked={acked}\nevExpired={expired}\nevWaiting={waiting}\n" +
+                   $"evE1Sent={s_evE1}\nevDup={dup}\nevSkipped={skipped}\n";
+        }
     }
 
     // Enemy snapshots ------------------------------------------------------------------
@@ -1297,11 +1511,11 @@ public class CoopNet
         for (int i = 1; i <= MaxSlots; i++) to[i] = PartsTo(IsSteam, s_slot, heard, i, now);
         return to;
     }
-    // "R8K1" to every friend (every 2 s from the IO loop): send me parts.
+    // "R8K1" to every friend (every 2 s from the IO loop): send me parts; and "R8K2": send me events in quick packets.
     static void SendCaps()
     {
-        if (IsSteam) { if (Steam.HasPeers) Steam.Send(CapsMagic); }
-        else if (s_sock != null) s_sock.Send(CapsMagic, CapsMagic.Length, s_peer);
+        if (IsSteam) { if (Steam.HasPeers) { Steam.Send(CapsMagic); Steam.Send(Caps2Magic); } }
+        else if (s_sock != null) { s_sock.Send(CapsMagic, CapsMagic.Length, s_peer); s_sock.Send(Caps2Magic, Caps2Magic.Length, s_peer); }
     }
 
     // Forget what a friend slot received (its friend changed or left). With s_lock held.
@@ -1309,6 +1523,7 @@ public class CoopNet
     {
         s_rx[i].Clear(); s_rxDirty[i] = true; s_snapLast[i] = null;
         s_snapJoin[i] = null; s_capsAt[i] = 0;
+        lock (s_evLock) { RetireOut(i); RetireTake(i); s_caps2Peer[i] = 0; s_caps2At[i] = 0; }
     }
 
     static void PumpSnapshotOut(string path)
@@ -1383,6 +1598,10 @@ public class CoopNet
     // v0.66: and "@V" then the received events Lua hasn't handled yet ("<n>\t<arrival>\t<text>", as coopnet_ev_in.txt
     // had them): those after the newest it reported handling ("A <n>" in coopnet_tx.txt). A report higher than any
     // event here is from before this plugin started (it counts from 1 again): then all of them, and Lua starts over.
+    // 2026-12-05: first of all "@R <run>", this start's stamp: a new one tells Lua its CoopNet started over, so its ack
+    // starts again from 0. Lua used to guess that from coopnet_status.txt's evRecv, written once a second: a burst of
+    // events (a join's catch-up) right after a link started made it guess wrong, and handle every event here again.
+    static readonly int s_rxRun = 1 + (int)(BitConverter.ToUInt32(Guid.NewGuid().ToByteArray(), 4) % 2000000000u);
     static long s_evAck;
     static void WriteRxIfDirty(string path)
     {
@@ -1398,6 +1617,7 @@ public class CoopNet
             }
             if (!dirty) return;
             var sb = new StringBuilder();
+            sb.Append("@R ").Append(s_rxRun.ToString(Inv)).Append('\n');
             for (int k = 1; k <= MaxSlots; k++)
             {
                 if (s_rx[k].Count == 0 && s_snapLast[k] == null) continue;
@@ -1592,6 +1812,9 @@ public class CoopNet
             }
             return;
         }
+        if (IsEv2(data)) { OnEv2(data, slot); return; }                    // (playtest 2026-12-05, see OnEv2)
+        if (HasMagic(data, EvAckMagic)) { OnEvAck(data, slot); return; }
+        if (HasMagic(data, Caps2Magic)) { OnCaps2(slot); return; }
         if (IsCaps(data))   // the friend's plugin can put snapshot parts together: send it parts (SnapPartsTo)
         {
             lock (s_lock) { s_capsAt[slot] = Environment.TickCount64; s_capsId[slot] = s_slot[slot]; }
@@ -1671,6 +1894,7 @@ public class CoopNet
     static readonly Random s_simRng = new Random();
     static readonly Stopwatch s_simClock = Stopwatch.StartNew();
     static double s_simLastReliable;
+    static long s_simKilled;
     static Thread s_simThread;
     internal static bool SimReliable(byte[] data) =>
         IsEvent(data) || data.Length > Steam.P2PMaxUnreliable || (data.Length >= 4 && data[0] == PartyMagic[0]
@@ -1683,6 +1907,7 @@ public class CoopNet
         lock (s_simLock)
         {
             double at;
+            if (reliable && s_cfg.simKillReliable) { s_simKilled++; return; }
             if (reliable)
             {
                 at = now + lat;
@@ -1872,6 +2097,7 @@ public class CoopNet
         }
         var fastStep = TimeSpan.FromMilliseconds(FastStepMs);
         Action<byte[], ulong> onSteam = (data, from) => OnPacket(data, "steam:" + from, SlotOf(from));
+        try { SendCaps(); } catch (Exception) { }      // what we take, said at once (then every 2 s)
 
         while (s_running)
         {
@@ -1889,6 +2115,7 @@ public class CoopNet
                 if (IsSteam) Steam.Poll(onSteam);
                 if (s_cfg.mode == "bot") { Bot.Tick(s_cfg, DeliverBot); s_sent++; }
                 PumpEventsOut(evOutPath);
+                EvFlush();                     // new events, and those due again (even when Lua wrote none)
                 WriteRxIfDirty(rxPath);
                 // v0.66: the received events go to Lua in coopnet_rx.txt ("@V", WriteRxIfDirty)
                 if (lastParty.ElapsedMilliseconds > 3000) { lastParty.Restart(); SendParty(); }
@@ -1918,6 +2145,7 @@ public class CoopNet
                     PumpTx(txPath);
                     if (IsSteam) Steam.Poll(onSteam);
                     PumpEventsOut(evOutPath);
+                    EvFlush();
                     WriteRxIfDirty(rxPath);
                     // (events: in coopnet_rx.txt since v0.66)
                 }
@@ -1983,6 +2211,8 @@ public class CoopNet
                 + $"evPartial={s_evPartial}\nsnapPartial={s_snapPartial}\nsnapTooBig={s_snapTooBig}\n";
             // snapshots in parts (2026-12-02): sent, put together, lost a part; and whether this plugin sends parts now
             text += $"snapParts={s_snapParts}\nsnapJoined={s_snapJoined}\nsnapLost={s_snapLost}\nsnapPartsOn={partsOn}\n";
+            if (s_cfg.udpSim) text += $"simKilled={s_simKilled}\n";
+            text += EvStatus();     // events in quick packets (playtest 2026-12-05)
             text += $"fullModels={FullModels()}\n";
             text += $"modelsMoved={s_modelsMoved}\n";
         }
@@ -2100,6 +2330,7 @@ public class CoopNet
             s_peerSteam = want;
             Steam.SetPeers(new[] { want });
             lock (s_lock) for (int i = 1; i <= MaxSlots; i++) ForgetSlot(i);
+            if (want != 0) SendCaps();      // (so the member's events needn't wait for our next "R8K2")
             API.LogInfo("[CoopNet] session: linked to " + (want == 0 ? "nobody yet" : want.ToString(Inv)));
         }
         else if (s_sessionLinked)
@@ -2317,6 +2548,201 @@ internal sealed class SnapJoin
         if (_any && !_done) Lost++;   // the one being put together never got whole
         _any = true; _run = run; _id = id; _done = false; _have = 0;
         _parts = new byte[count][];
+    }
+}
+
+// Events in quick packets to one friend (playtest 2026-12-05; see CoopNet's "Events in quick packets"). Each event gets
+// the next number (seq) of this link's run; one longer than a packet goes in pieces, each its own seq, "more" set on all
+// but the last. New events go at once; one the friend hasn't answered goes again after 0.25 s, 0.5 s, 1 s, then every
+// 2 s. At most Window are out at a time. With no answer for GiveUpMs the friend is gone: what waited is dropped
+// (Expired), and the next packets' base tells the friend's plugin to skip it.
+internal sealed class EvSend
+{
+    internal const int Window = 256;
+    internal const long GiveUpMs = 30000;
+    sealed class Msg { public uint Seq; public byte More; public byte[] Body; public long SentAt; public int Sends; }
+    public readonly ulong Peer;      // the friend it is for (made again when another friend takes the slot)
+    public readonly long Made;       // when (ms): the friend's plugin has CoopNet.EvCapsWaitMs to say how it takes them
+    public uint Run;                 // this link's run (CoopNet: random, so a late answer meant for another link fits none)
+    public bool SaidOld;             // (CoopNet logged that this friend gets them the old way)
+    uint _next = 1;
+    long _progress;
+    readonly List<Msg> _q = new List<Msg>();
+    public long Sent, Resent, Acked, Expired;
+
+    public EvSend(ulong peer, long now) { Peer = peer; Made = now; _progress = now; }
+    public int Waiting => _q.Count;
+    public uint Base => _q.Count > 0 ? _q[0].Seq : _next;   // the oldest event the friend still has to take
+
+    public void Add(byte[] text, long now)
+    {
+        if (_q.Count == 0) _progress = now;
+        int at = 0;
+        do
+        {
+            int n = Math.Min(CoopNet.Ev2Room, text.Length - at);
+            var body = new byte[n];
+            Buffer.BlockCopy(text, at, body, 0, n);
+            at += n;
+            _q.Add(new Msg { Seq = _next++, More = (byte)(at < text.Length ? 1 : 0), Body = body });
+        } while (at < text.Length);
+    }
+
+    // The friend has every event up to got.
+    public void Ack(uint got, long now)
+    {
+        int k = 0;
+        while (k < _q.Count && _q[k].Seq <= got) k++;
+        if (k == 0) return;
+        _q.RemoveRange(0, k);
+        Acked += k;
+        _progress = now;
+    }
+
+    static long Rto(int sends) => Math.Min(2000L, 250L << Math.Min(3, sends - 1));
+
+    // The packets to send now ("R8E2"): new events and those due again, in seq order, as many to a packet as fit.
+    public List<byte[]> Due(uint run, long now)
+    {
+        var list = new List<byte[]>();
+        if (_q.Count > 0 && now - _progress > GiveUpMs)
+        {
+            Expired += _q.Count;
+            _q.Clear();
+            _progress = now;
+            return list;
+        }
+        uint baseSeq = Base;
+        List<Msg> cur = null;
+        int size = CoopNet.Ev2Header, n = Math.Min(_q.Count, Window);
+        for (int i = 0; i < n; i++)
+        {
+            var m = _q[i];
+            if (m.Sends > 0 && now - m.SentAt < Rto(m.Sends)) continue;
+            int need = CoopNet.Ev2RecHeader + m.Body.Length;
+            if (cur != null && (size + need > CoopNet.EvMaxPacket || cur.Count == 255))
+            {
+                list.Add(Pack(run, baseSeq, cur, size));
+                cur = null;
+                size = CoopNet.Ev2Header;
+            }
+            (cur ??= new List<Msg>()).Add(m);
+            size += need;
+            if (m.Sends > 0) Resent++; else Sent++;
+            m.Sends++;
+            m.SentAt = now;
+        }
+        if (cur != null) list.Add(Pack(run, baseSeq, cur, size));
+        return list;
+    }
+
+    static byte[] Pack(uint run, uint baseSeq, List<Msg> ms, int size)
+    {
+        var p = new byte[size];
+        Buffer.BlockCopy(CoopNet.Ev2Magic, 0, p, 0, 4);
+        CoopNet.PutU32(p, 4, run);
+        CoopNet.PutU32(p, 8, baseSeq);
+        p[12] = (byte)ms.Count;
+        int at = CoopNet.Ev2Header;
+        foreach (var m in ms)
+        {
+            CoopNet.PutU32(p, at, m.Seq);
+            p[at + 4] = m.More;
+            p[at + 5] = (byte)m.Body.Length;
+            p[at + 6] = (byte)(m.Body.Length >> 8);
+            Buffer.BlockCopy(m.Body, 0, p, at + CoopNet.Ev2RecHeader, m.Body.Length);
+            at += CoopNet.Ev2RecHeader + m.Body.Length;
+        }
+        return p;
+    }
+
+    // Everything waiting, each event whole (pieces put back together), for a friend whose plugin takes them only on
+    // Steam's reliable channel ("R8E1").
+    public List<string> TakeWhole()
+    {
+        var list = new List<string>();
+        var buf = new MemoryStream();
+        foreach (var m in _q)
+        {
+            buf.Write(m.Body, 0, m.Body.Length);
+            if (m.More == 0) { list.Add(Encoding.UTF8.GetString(buf.ToArray())); buf.SetLength(0); }
+        }
+        _q.Clear();
+        return list;
+    }
+}
+
+// Events in quick packets from one friend (see EvSend), handed on in order and once each. A packet of a new run (the
+// friend's plugin started again, or made a new link to us) starts over from that packet's base; a late packet of the
+// run before is dropped. A base past what we have means the friend gave up on those (no answer for EvSend.GiveUpMs):
+// they're skipped (Skipped).
+internal sealed class EvTake
+{
+    const int MaxHeld = 4096;
+    uint _run, _oldRun, _next;
+    bool _any;
+    readonly Dictionary<uint, (byte more, byte[] body)> _held = new Dictionary<uint, (byte, byte[])>();
+    MemoryStream _piece;
+    public long Dup, Skipped;
+
+    // One "R8E2" packet in: the events it lets us hand on, in order (maybe none); null when it isn't one to answer (not
+    // whole, or a late one of the friend's earlier run). The answer ("R8A2"): every event of run up to got is here.
+    public List<string> Take(byte[] pkt, out uint run, out uint got)
+    {
+        run = 0;
+        got = 0;
+        if (!CoopNet.IsEv2(pkt) || pkt.Length < CoopNet.Ev2Header) return null;
+        uint r = CoopNet.GetU32(pkt, 4), baseSeq = CoopNet.GetU32(pkt, 8);
+        int count = pkt[12], p = CoopNet.Ev2Header;
+        var recs = new List<(uint seq, byte more, int at, int len)>(count);
+        for (int k = 0; k < count; k++)      // every record read first: a packet that doesn't add up hands nothing on
+        {
+            if (p + CoopNet.Ev2RecHeader > pkt.Length) return null;
+            int len = pkt[p + 5] | pkt[p + 6] << 8;
+            if (p + CoopNet.Ev2RecHeader + len > pkt.Length) return null;
+            recs.Add((CoopNet.GetU32(pkt, p), pkt[p + 4], p + CoopNet.Ev2RecHeader, len));
+            p += CoopNet.Ev2RecHeader + len;
+        }
+        if (p != pkt.Length) return null;
+        if (!_any || r != _run)
+        {
+            if (_any && r == _oldRun) return null;
+            if (_any) _oldRun = _run;
+            _any = true;
+            _run = r;
+            _next = baseSeq;
+            _held.Clear();
+            _piece = null;
+        }
+        if (baseSeq > _next)
+        {
+            Skipped += baseSeq - _next;
+            foreach (var k in new List<uint>(_held.Keys)) if (k < baseSeq) _held.Remove(k);
+            _next = baseSeq;
+            _piece = null;
+        }
+        foreach (var rec in recs)
+        {
+            if (rec.seq < _next || _held.ContainsKey(rec.seq)) { Dup++; continue; }
+            if (_held.Count >= MaxHeld) continue;      // (sent again later)
+            var body = new byte[rec.len];
+            Buffer.BlockCopy(pkt, rec.at, body, 0, rec.len);
+            _held[rec.seq] = (rec.more, body);
+        }
+        var list = new List<string>();
+        while (_held.TryGetValue(_next, out var m))
+        {
+            _held.Remove(_next);
+            _next++;
+            if (m.more != 0) { (_piece ??= new MemoryStream()).Write(m.body, 0, m.body.Length); continue; }
+            if (_piece == null) { list.Add(Encoding.UTF8.GetString(m.body)); continue; }
+            _piece.Write(m.body, 0, m.body.Length);
+            list.Add(Encoding.UTF8.GetString(_piece.ToArray()));
+            _piece = null;
+        }
+        run = r;
+        got = _next - 1;
+        return list;
     }
 }
 
