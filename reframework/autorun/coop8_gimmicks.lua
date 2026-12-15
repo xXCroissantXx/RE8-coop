@@ -597,6 +597,74 @@ local function poll_regs(now)             -- the next turn: the registers, then 
     G.known = known
 end
 
+-- The world check (coop8_check.lua) asks what this driver would send now for a saved prop's component (its
+-- PropsBehaviorTreeSave or PropsConfigure, or a crate box's PhysicsRigidbody): the line ("crate <id>", "fsm <id>
+-- <state>", and a second "fsm <id>#L <state>" for a prop's logic our own player left at rest), false for a prop of
+-- ours that isn't shared (muted, a cutscene actor's, the knife tutorial's crate, a logic tree our player never used
+-- - a passage's -, nothing readable now), nil for an object that is no prop of ours or a crate still whole here.
+-- shared = true: only whether this prop is shared at all (true / false / nil: can't say), whatever its state - the
+-- check asks the loser's own copy when the winner's can't be asked (final review 2026-12-07)
+function coop8_gimmicks_event_for(c, shared)
+    if coop8_gimmicks_gen ~= GEN or not c then return nil end
+    local _, go = owner_addr(c)
+    if not go then return nil end
+    local box = sdk.typeof("app.PropsBreakItemBoxParam")
+    local tn = safe(function() return c:get_type_definition():get_full_name() end)
+    if tn == "app.Spawn.PropsSpawnInfo" then
+        -- a crate's or cage's spawn spot (where the game saves its break): a cage by its spot's id, a crate by the
+        -- live crate standing there now (none: nothing to say)
+        if (safe(go.call, go, "get_Name") or ""):find("HangingCage", 1, true) then
+            local id = coop8_gimmicks_cage_id and safe(coop8_gimmicks_cage_id, go)
+            if not id then return nil end
+            if shared then return true end
+            local done = G.cage_broken[id] or safe(c.get_field, c, "PastSpawnItem") == true
+            return done and ("cage " .. id) or false
+        end
+        local inst = safe(c.call, c, "get_spawnInstance")
+        if not (inst and safe(inst.call, inst, "get_UpdateSelf") == true and safe(inst.call, inst, "getComponent(System.Type)", box)) then
+            return nil
+        end
+        go = inst
+    elseif tn == "app.PhysicsRigidbody" then
+        local g = go                          -- a crate's box: the crate (its set model, up to 3 levels up)
+        for _ = 1, 3 do
+            if safe(g.call, g, "getComponent(System.Type)", box) then break end
+            local tr = safe(g.call, g, "get_Transform")
+            local par = tr and safe(tr.call, tr, "get_Parent")
+            g = par and safe(par.call, par, "get_GameObject")
+            if not g then return nil end
+        end
+        if not safe(g.call, g, "getComponent(System.Type)", box) then return nil end
+        go = g
+    end
+    local name = safe(go.call, go, "get_Name")
+    local p = safe(function() return go:call("get_Transform"):call("get_Position") end)
+    if not (name and p) or not name:match("^sm%d+_") then return nil end
+    local id = string.format("%s@%.1f,%.1f,%.1f", name:gsub("%s", "_"), p.x, p.y, p.z)
+    if safe(go.call, go, "getComponent(System.Type)", box) then
+        if not coop8_gimmicks_crate_shared(id) then return false end
+        if shared then return true end
+        -- "crate <id>" breaks the friend's: only for a crate broken here (final review 2026-12-07); whole: nothing yet
+        local bt = safe(go.call, go, "getComponent(System.Type)", sdk.typeof("via.behaviortree.BehaviorTree"))
+        local node = bt and safe(bt.call, bt, "getCurrentNodeName", 0)
+        if G.crate_broken[id] or node == "Broken" then return "crate " .. id end
+        return nil
+    end
+    if name:match("c%d+e%d+") then return false end
+    if not (G.saved[id] or G.inter[id]) then return nil end
+    if G.muted[id] then return false end
+    if shared then return true end
+    local cur = read_props() or {}
+    local m, l = cur[id], cur[id .. "#L"]
+    local lines = {}
+    if m then lines[#lines + 1] = "fsm " .. id .. " " .. (m.state:gsub("%s", "_")) end
+    if l and G.lsent[id .. "#L"] == (l.state:gsub("%s", "_")) then
+        lines[#lines + 1] = "fsm " .. id .. "#L " .. (l.state:gsub("%s", "_"))
+    end
+    if #lines == 0 then return false end
+    return lines[1], lines[2]
+end
+
 coop8_resync_providers = coop8_resync_providers or {}
 -- A state that looks untouched (closed, initial, default...) versus one that looks done (open, broken, ended...):
 -- after a link restart, each game sends its props in a done-looking state, and the other applies them only where its
@@ -822,6 +890,7 @@ local function cage_id(go)
     return ((chap .. f:call("get_Name") .. "/" .. go:call("get_Name")):gsub("%s", "_"))
 end
 -- every cage spot now: id -> { addr = the spot object, done = its PastSpawnItem, inst = its cage when it hangs here }
+coop8_gimmicks_cage_id = cage_id     -- (for coop8_gimmicks_event_for)
 local function cages_now()
     local out = {}
     for _, s in ipairs(find_all("app.Spawn.PropsSpawnInfo") or {}) do

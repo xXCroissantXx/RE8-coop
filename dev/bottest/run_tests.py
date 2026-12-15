@@ -108,6 +108,10 @@ TESTS = [
     # discarded items go to the friend (2026-11-30): on their ground when their area can drop it, else in their bag
     ("t_drop_rules", None, 0, None), ("t_drop_recv", "TDR", 32, None), ("t_drop_send", "TDS", 6, None),
     ("t_drop_back", "TDB", 10, None), ("t_drop_cancel", "TDC", 10, None),
+    # the world check (2026-12-07): every saved world record compared with the friend's and fixed
+    ("t_check_census", None, 0, None),
+    ("t_check_rules", None, 0, None),
+    ("t_check_menu", None, 0, None),
     # your Lei, weapons and upgrades kept across worlds; Lei and treasures each your own (2026-11-30)
     ("t_kit_rules", None, 0, None),
     # Give an item (2026-11-30): what's offered and refused

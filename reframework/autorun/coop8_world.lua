@@ -238,6 +238,23 @@ local function lockin_check(id, me, now)
         log("door " .. id .. " locked here with the friend at it and us outside: moved to the friend, ok=" .. tostring(ok))
     end
 end
+local function door_line(id, cur)
+    return string.format("door %s %d %d %.1f %.1f %d", id, cur.state, cur.front and 1 or 0, cur.angle, cur.dest, cur.locked and 1 or 0)
+end
+-- The world check (coop8_check.lua) asks for the line this driver would send for a door now (its DoorBehavior
+-- component): the door's own state, nil for a component that is no door we know.
+function coop8_world_event_for(c)
+    if coop8_world_gen ~= GEN or not c then return nil end
+    local a = safe(c.get_address, c)
+    if not a or not validate(os.clock()) then return nil end
+    for id, d in pairs(W.doors) do
+        if safe(d.c.get_address, d.c) == a then
+            local cur = read(d.c)
+            return cur.state and door_line(id, cur) or nil
+        end
+    end
+    return nil
+end
 local poll_t = 0
 local function poll(now)
     if now - poll_t < POLL_EVERY then return end
@@ -284,7 +301,7 @@ local function poll(now)
                 d.sent_t = now
                 d.last = cur
                 if coop8_send_event then
-                    coop8_send_event(string.format("door %s %d %d %.1f %.1f %d", id, cur.state, cur.front and 1 or 0, cur.angle, cur.dest, cur.locked and 1 or 0))
+                    coop8_send_event(door_line(id, cur))
                     W.sent = W.sent + 1
                 end
             end
@@ -301,7 +318,7 @@ coop8_resync_providers[#coop8_resync_providers + 1] = function()
     for id, d in pairs(W.doors) do
         local cur = read(d.c)
         if cur.state and cur.state ~= 474011919 then
-            out[#out + 1] = string.format("door %s %d %d %.1f %.1f %d", id, cur.state, cur.front and 1 or 0, cur.angle, cur.dest, cur.locked and 1 or 0)
+            out[#out + 1] = door_line(id, cur)
         elseif not cur.locked and safe(d.c.call, d.c, "IsInnerLockDoor") == true then
             out[#out + 1] = "doorunlock " .. id
         end

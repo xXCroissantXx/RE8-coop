@@ -31,7 +31,7 @@ coop8_menu_state = M
 M.open = false
 
 -- Settings ---------------------------------------------------------------------------------------------------------
-local S = { show_body = true, messages = true, shared_supplies = true, look = "ethan", marker = "far" }
+local S = { show_body = true, messages = true, shared_supplies = true, look = "ethan", marker = "far", world_check = "fix" }
 pcall(function()
     local raw = fs.read(SETTINGS_FILE)
     if not raw or not raw:find("{") then return end      -- first run: no file (or an empty one) yet; json.load_file would log an error
@@ -47,6 +47,8 @@ local function apply()
     if S.marker ~= "far" and S.marker ~= "always" and S.marker ~= "off" then S.marker = "far" end
     coop8_marker_show = S.marker ~= "off"     -- coop8_marker.lua
     coop8_marker_always = S.marker == "always"
+    if S.world_check ~= "fix" and S.world_check ~= "report" and S.world_check ~= "off" then S.world_check = "fix" end
+    coop8_world_check = S.world_check         -- coop8_check.lua
 end
 apply()
 
@@ -349,6 +351,12 @@ local MSGS = { label = function() return "Co-op messages", S.messages and "On" o
 local SUPPLIES = { label = function() return "Supplies", S.shared_supplies and "One shared world" or "Each your own" end,
     hint = "Ammo, herbs, scrap: picked up once for both, or once by each of you. Key items go to both.",
     run = function() S.shared_supplies = not S.shared_supplies apply() save() end }
+local WORLD_NEXT = { fix = "report", report = "off", off = "fix" }
+local WORLD_TEXT = { fix = "Fix", report = "Report only", off = "Off" }
+local WORLD = { label = function() return "World check", WORLD_TEXT[S.world_check] or "Fix" end,
+    hint = "Finds what differs between your two worlds (doors, crates, items) and fixes it. Report only writes it to the log.",
+    run = function() S.world_check = WORLD_NEXT[S.world_check] or "fix" apply() save() end }
+coop8_menu_world_check_item = WORLD          -- (for the tests)
 local LEAVE = { label = function() return "Leave co-op" end, hint = "Stops sharing (and leaves a session). Your game keeps going.",
     run = function()
         if coop8_join_force then coop8_join_force(nil) end
@@ -358,7 +366,7 @@ local ITEMS = {
     GO,
     -- (F9 builds its page every frame: after "More..." the cursor goes back onto "More...", review 2026-11-30)
     give_item(coop8_menu_open_page, coop8_menu_back_page, function() M.want_label = "More..." end, 9),
-    BODY, MARKER, MSGS, SUPPLIES,
+    BODY, MARKER, MSGS, SUPPLIES, WORLD,
     look_item(coop8_menu_open_page, coop8_menu_back_page),
     { label = function() return "Session", session_value() end, hint = "Host or find a co-op session; invites.",
       run = function() coop8_menu_open_page(session_page()) end },

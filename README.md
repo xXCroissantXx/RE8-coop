@@ -220,6 +220,9 @@ Things to check:
   `-FriendId` / `--friend-id`, check that each of you set the *other's*.
 - **"couldn't load _GE/..."** in the log: the Winters' Expansion files are missing (the Gold Edition or the DLC
   isn't installed), so your friend's character can't be built.
+- **Something differs between your games** (a door open in one, a crate whole in the other): the log's
+  `[coop8_check]` lines say what: `differs ...` (found), `fixed ...`, `left ...` (reported, not fixed) and a
+  `summary` each minute. F9 > **World check**: Report only stops its fixes; Off turns it off.
 - **A console window:** REFramework's C# add-on has one; the installer sets it to stay hidden. It isn't needed to
   play. To see it, press Insert > **REFramework.NET** > **Show Console Window**; don't close it while the game runs
   (that closes the game too), untick the box instead.

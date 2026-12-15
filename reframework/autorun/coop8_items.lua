@@ -204,6 +204,31 @@ re.on_frame(function()
     end)
 end)
 
+-- The world check (coop8_check.lua) asks what this driver would send now for an item placement (its
+-- app.Spawn.ItemSpawnInfo component): "ipick ..." for one taken here and shared, false for one each player keeps
+-- for their own (Lei, treasures, weapons, maps, parts... and supplies when "Supplies: Each your own" is set) or not
+-- taken here, nil for a component that is no placement of ours.
+function coop8_items_event_for(c, shared)
+    if coop8_items_gen ~= GEN or not c then return nil end
+    local id = safe(id_of, c)
+    if not id or not placed(id) then return nil end
+    if shared then                       -- (only whether it is shared at all, whatever its state: the world check)
+        local it = safe(c.call, c, "get_spawnItemId") or 0
+        if each_own(it) then return false end
+        if is_supply(id) then return coop8_share_supplies == true end
+        return handover(it) == true
+    end
+    if safe(c.call, c, "get_isCompleted") ~= true then return false end
+    local item = safe(c.call, c, "get_spawnItemId") or 0
+    if each_own(item) then return false end
+    if is_supply(id) then
+        if not coop8_share_supplies then return false end
+    elseif handover(item) ~= true then
+        return false
+    end
+    return string.format("ipick %s %d %d", id, item, safe(c.call, c, "get_spawnStackNum") or 1)
+end
+
 coop8_resync_providers = coop8_resync_providers or {}
 coop8_resync_providers[#coop8_resync_providers + 1] = function()
     if coop8_items_gen ~= GEN then return nil end

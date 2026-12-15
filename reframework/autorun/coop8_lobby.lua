@@ -467,6 +467,11 @@ function coop8_lobby_session_lines(menu)
         lines[#lines + 1] = { label = "Leave session", hint = "Leaves the session. Your game keeps going.",
             run = function() coop8_net_command("session leave") say("You left the session") end }
     end
+    -- the world check's line (coop8_check.lua) while linked, if the page has a row for it
+    local wl = coop8_check_session_line and coop8_check_session_line()
+    if wl and #lines < max - 1 then
+        lines[#lines + 1] = note(wl, "Doors, crates and items that differ between your two worlds are found and fixed (F9: World check).")
+    end
     -- a guest in play: "Catch up to the host" first (coop8_menu.lua), the page still within the list's rows (a failure's
     -- note gives way)
     if menu ~= "main" and coop8_menu_guest_now and coop8_menu_guest_now() and coop8_menu_catch_line then

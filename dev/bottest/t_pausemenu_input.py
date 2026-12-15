@@ -97,8 +97,12 @@ def main(c):
         # click on Back
         sel = int(s.get("sel", "0")) if s.get("sel", "").isdigit() else 0
         keys = (["up", "wait:0.5"] * (sel - 2)) if sel > 2 else (["down", "wait:0.5"] * (2 - sel))
-        botkeys.send(c, "seq", keys + ["enter", "wait:1.2", "down", "wait:0.5", "down", "wait:0.6", "enter", "wait:1.3",
-                                       f"click:0.5:{ROW_Y[5]}", "wait:1.0", "click:0.5:0.721", "wait:1.0"])
+        # (the Session page's first empty row: none when it is full, e.g. with the "World check" line)
+        ok, n = v8bots.lua(c, 'local l = coop8_lobby_session_lines and coop8_lobby_session_lines("pmenu") or {} return #l + 1', 10)
+        n = int(str(n).strip()) if ok and str(n).strip().isdigit() else 6
+        under = [f"click:0.5:{ROW_Y[n]}", "wait:1.0"] if n < 6 else []
+        botkeys.send(c, "seq", keys + ["enter", "wait:1.2", "down", "wait:0.5", "down", "wait:0.6", "enter", "wait:1.3"]
+                     + under + ["click:0.5:0.721", "wait:1.0"])
         sa = state(c)
         botkeys.send(c, "seq", ["esc", "wait:1.2", f"hover:0.5:{ROW_Y[5]}", "wait:0.6", "dclickhere", "wait:1.5"])
         sb = state(c)
