@@ -12,6 +12,7 @@
 -- Events (coop8_ghost.lua's reliable channel):
 --   ehp <id> <health>     the enemy's health went down to this
 --   ekill <id>            it died
+--   edown <1|0>           our player is down / up again: the other game runs the enemies meanwhile
 -- Snapshot lines (coop8_ghost.lua's unreliable stream, 15 a second), from the game that runs the enemy:
 --   e <id> <x> <y> <z> <qx> <qy> <qz> <qw> <bank> <motion> <frame> <speed> <distance to that game's player>
 --     [L<layer>:<bank>:<clip>:<frame>:<blend>:<joint mask>:<blend mode> for each extra layer] [J:<qx>:<qy>:<qz>:<qw>]
@@ -75,6 +76,21 @@ function coop8_enemies_aggro_may_claim(a, now)
 end
 function coop8_enemies_aggro_accept(a, now, host)
     return not (a and a.mine and now - a.t < AGGRO_MIN and host)
+end
+-- A player who is down (2026-12-15; before, the lycans stayed on the one lying there, and the friend coming to get them
+-- up had a fight nobody's game would hand over): the standing player's game runs the enemies, whoever is nearer and
+-- whoever hurt them last. The downed player's game says so itself ("edown 1", "edown 0" once up or dead, and "edown 1" in
+-- its re-sync), so a friend's game without this rule never loses its enemies to ours. An enemy holding the downed player
+-- in a grab stays with their game until the grab is over. Pure:
+--   coop8_enemies_down_rule(we_down, friend_down)   "take": ours, "follow": the friend's, nil: the usual rules
+--   coop8_enemies_friend_down(said_t, now)          is the friend's "edown 1" still good (DOWN_GOOD: a lost "edown 0")
+local DOWN_GOOD = 100
+function coop8_enemies_down_rule(we_down, friend_down)
+    if we_down == friend_down then return nil end
+    return friend_down and "take" or "follow"
+end
+function coop8_enemies_friend_down(said_t, now)
+    return said_t ~= nil and now - said_t < DOWN_GOOD
 end
 -- our player's hit: the claim renewed; "eaggro" sent again once the last one sent is a second old (review 2026-12-01:
 -- keyed on the claim's own time, renewed by every hit, hits under a second apart sent only the first, and the friend's
@@ -548,11 +564,90 @@ local function poll_presence(now)
     if next(E.recheck) ~= nil then recheck_ours(now, settled) end
 end
 
+-- our player went down / is up again: the friend's game is told once (see coop8_enemies_down_rule)
+local function tell_down()
+    local down = coop8_revive ~= nil and coop8_revive.downed == true
+    if down == (E.down_said == true) or not coop8_send_event then return end
+    E.down_said = down
+    coop8_send_event("edown " .. (down and "1" or "0"))
+end
+
 -- Health and deaths -------------------------------------------------------------------------------------------
+-- Our player grabbed and the friend hits the one holding them: it lets go (2026-12-15; a grab played out for 2.3-7.5 s
+-- whatever the friend did). The grab is the enemy's app.GrappleEventController (one of its ~14 children, the one with a
+-- requester and an opponent). Its interruptGrapple did nothing (isInterruptable is false for a lycan's);
+-- forceEndGrapple freed the player within a frame or two, standing, in every grab tried. Called on the game's own
+-- update, not from the event. Ordinary enemies only: a boss's grab is part of its fight's script and plays out.
+local RESCUE_KINDS = { em1240 = true, em1280 = true, em1250 = true, em1251 = true, em1270 = true, em1030 = true, em1031 = true, em1032 = true }
+function coop8_enemies_rescue_kind(id)
+    return RESCUE_KINDS[id:match("/(em%d+)") or ""] == true
+end
+-- The grab on our player ended (held_by: only that enemy's, its GameObject; nil: whoever's). On the game's update only.
+-- Also for a killing grab once we are got up (coop8_revive.lua). True if there was one.
+function coop8_enemies_end_grab(held_by)
+    local me = player()
+    if not me then return false end
+    local ma, ha = me:get_address(), held_by and held_by:get_address()
+    for _, c in ipairs(find_all("app.GrappleEventController") or {}) do
+        local op = safe(c.get_field, c, "<grappleOpponent>k__BackingField")
+        local rq = op and op:get_address() == ma and safe(c.get_field, c, "<grappleRequester>k__BackingField")
+        if rq and (ha == nil or rq:get_address() == ha) then return pcall(c.call, c, "forceEndGrapple") end
+    end
+    return false
+end
+local function rescue_check(e)
+    if not coop8_enemies_rescue_kind(e.id) or E.puppets[e.id] or (coop8_revive and coop8_revive.downed) then return end
+    local me = player()
+    local mo = me and safe(me.call, me, "getComponent(System.Type)", sdk.typeof("via.motion.Motion"))
+    local l0 = mo and safe(mo.call, mo, "getLayer", 0)
+    if l0 and safe(l0.call, l0, "get_Jacked") == true then E.rescue = { id = e.id, t = os.clock() } end
+end
+re.on_application_entry("UpdateBehavior", function()
+    if coop8_enemies_gen ~= GEN then return end
+    local r = E.rescue
+    if not r then return end
+    E.rescue = nil
+    local ok, err = pcall(function()
+        if not validate(os.clock()) then return end
+        local e = E.tracked[r.id]
+        if e and coop8_enemies_end_grab(e.go) then
+            log("the friend hit " .. r.id .. ", which held us: it lets go")
+            E.rescues = (E.rescues or 0) + 1
+        end
+    end)
+    if not ok then log("rescue: " .. tostring(err)) end
+end)
+
+-- The game can forbid an enemy to die (bosses: held at 1 health until their last phase; each asker is kept on the
+-- enemy's order, app.EnemyOrder.ForbidDieRequester). A boss that has died in the friend's game has had its say there, and
+-- our copy's AI, which would lift it, is off: it stayed at 1 health for good (bot test 2026-12-15, a lycan so held).
+-- So every asker is taken off before the friend's kill lands - on a copy that follows the friend's only: one our own
+-- game runs is in its fight here, and a kill from the friend's early-dead copy must not end it before its last phase.
+local function order_of(e)
+    local comps = safe(e.go.call, e.go, "get_Components")
+    for _, c in ipairs(comps and comps:get_elements() or {}) do
+        local td = c:get_type_definition()
+        if td and td:get_method("get_enemyOrder") then return safe(c.call, c, "get_enemyOrder") end
+    end
+end
+local function allow_death(e)
+    if not E.puppets[e.id] then return end
+    local o = order_of(e)
+    if not o or safe(o.call, o, "get_hasForbidDieRequest") ~= true then return end
+    local l = safe(o.get_field, o, "ForbidDieRequester")
+    local n = l and tonumber(safe(l.call, l, "get_Count")) or 0
+    local who = {}
+    for i = 0, n - 1 do who[#who + 1] = safe(l.call, l, "get_Item", i) end
+    for _, g in ipairs(who) do pcall(o.call, o, "removeForbidDie", g) end
+    log("held alive by the game (" .. n .. " asked for it): lifted, the friend killed it; still held: "
+        .. tostring(safe(o.call, o, "get_hasForbidDieRequest")))
+end
 kill_here = function(e, why)
     if safe(e.dc.call, e.dc, "get_isDead") then return false end
     e.applying = os.clock()
     e.friend_kill_t = e.applying            -- (a death in the next APPLY_GUARD s is the friend's word: not sent back, see poll)
+    allow_death(e)
+    rescue_check(e)
     local hp = safe(e.dc.call, e.dc, "get_health") or 0
     -- the game's own damage path, from our player, for more than it has left: it dies with its normal reaction
     local ok = pcall(e.dc.call, e.dc, "addManualDamage(via.GameObject, System.Single)", player(), hp + 100000.0)
@@ -565,6 +660,7 @@ local poll_t = 0
 local function poll(now)
     if now - poll_t < POLL_EVERY then return end
     poll_t = now
+    tell_down()
     for id, e in pairs(E.tracked) do
         local hp = safe(e.dc.call, e.dc, "get_health")
         local dead = safe(e.dc.call, e.dc, "get_isDead") == true
@@ -639,8 +735,10 @@ coop8_resync_providers[#coop8_resync_providers + 1] = function()
     if coop8_enemies_gen ~= GEN then return nil end
     -- the SAFETY RULE: the re-sync can come at any moment (a hello, a load), so the enemies are confirmed here first
     -- (review 2026-11-29: it read health from enemies a story step may just have destroyed)
-    if not validate(os.clock()) then return { "erank " .. coop8_enemy_rank } end
+    local down = coop8_revive ~= nil and coop8_revive.downed == true
+    if not validate(os.clock()) then return down and { "erank " .. coop8_enemy_rank, "edown 1" } or { "erank " .. coop8_enemy_rank } end
     local out = { "erank " .. coop8_enemy_rank }
+    if down then out[#out + 1] = "edown 1" end
     -- damaged enemies' health too (2026-11-29: damage done before the friend connected stayed missing in their game,
     -- 700 there against 640 here); "ehp" only ever lowers health on the other side
     for id, e in pairs(E.tracked or {}) do
@@ -715,6 +813,12 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
         end
         return
     end
+    local dn = text:match("^edown ([01])$")
+    if dn then                                     -- the friend went down / is up again (see coop8_enemies_down_rule)
+        E.friend_down_t = dn == "1" and os.clock() or nil
+        log("the friend is " .. (dn == "1" and "down: their enemies are ours while we stand" or "up: the usual rules again"))
+        return
+    end
     local aid = text:match("^eaggro (%S+)$")
     if aid then                                    -- the friend's player hurt it: the friend's game runs it now
         local now = os.clock()
@@ -752,6 +856,7 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
             pcall(e.dc.call, e.dc, "addManualDamage(via.GameObject, System.Single)", player(), (mine - hp) + 0.0)
             e.target, e.target_t = hp, os.clock()
             E.applied = E.applied + 1
+            rescue_check(e)
         end
     end
 end
@@ -1161,6 +1266,8 @@ coop8_snapshot_handlers[#coop8_snapshot_handlers + 1] = function(lines, t_friend
     local me = player()
     local mp = me and pos_of(me)
     if not mp then return end
+    -- (one of us down: the standing player's game runs them, see coop8_enemies_down_rule)
+    local rule = coop8_enemies_down_rule(coop8_revive ~= nil and coop8_revive.downed == true, coop8_enemies_friend_down(E.friend_down_t, os.clock()))
     for _, line in ipairs(lines) do
         if line:sub(1, 3) == "ep " or line:sub(1, 4) == "epc " then     -- a held enemy's pose (after the "e" lines)
             local pid, v = coop8_enemies_ep_parse(line)
@@ -1203,7 +1310,9 @@ coop8_snapshot_handlers[#coop8_snapshot_handlers + 1] = function(lines, t_friend
                     take, pp.nearer_since = coop8_enemies_take_back(d_me, d_friend, pp.nearer_since, now)
                     if e.dead then take = false end                      -- (its death stays the runner's)
                     if coop8_enemies_aggro_active(E.aggro[id], now, false) then take = false end     -- (it goes for the friend)
-                    if take then release(id, "we are clearly nearer")      -- the friend then follows ours
+                    if rule == "take" and not e.dead then take = out_here == true and pp.ep_buf == nil      -- (held: their grab plays out there)
+                    elseif rule == "follow" then take = false end
+                    if take then release(id, rule == "take" and "the friend is down" or "we are clearly nearer")      -- the friend then follows ours
                     else
                         -- dead there and not here (its "ekill" lost or not applied): it dies here too, its death played
                         -- from these lines; dead here and still alive there a second on: our "ekill" is sent again
@@ -1228,10 +1337,11 @@ coop8_snapshot_handlers[#coop8_snapshot_handlers + 1] = function(lines, t_friend
                 -- none, so the two games settle on one runner.
                 -- (the friend's player hurt it: followed whoever is nearer; ours did: never followed while that holds)
                 -- (nor one an event drives here - it holds our player in a grab: this game must play that grab out)
-                elseif out_here and not e.dead and coop8_enemies_can_follow(e, os.clock()) and not coop8_enemies_aggro_active(E.aggro[id], now, true)
+                elseif out_here and not e.dead and coop8_enemies_can_follow(e, os.clock())
+                    and (rule == "follow" or not coop8_enemies_aggro_active(E.aggro[id], now, true))
                     and not (layer0(e.go) and safe(layer0(e.go).call, layer0(e.go), "get_Jacked") == true)
-                    and (coop8_enemies_aggro_active(E.aggro[id], now, false) or d_friend + OWN_MARGIN < d_me
-                        or (math.abs(d_me - d_friend) <= OWN_MARGIN and not is_host())) then
+                    and (rule == "follow" or (rule ~= "take" and (coop8_enemies_aggro_active(E.aggro[id], now, false)
+                        or d_friend + OWN_MARGIN < d_me or (math.abs(d_me - d_friend) <= OWN_MARGIN and not is_host())))) then
                     -- The game's own switch (ThinkBase.requestThinkOff / requestThinkOn, keyed by the asker; RE7 has
                     -- the same). Disabling the Think component instead froze the game when the story then removed
                     -- the enemy (scripted lycans at c02_1_Main 1400 and 1500, 2026-11-27).

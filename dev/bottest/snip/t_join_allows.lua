@@ -12,7 +12,7 @@ local bad = {}
 local function want(text, ok) local got = coop8_join_allows(text) if got ~= ok then bad[#bad + 1] = text .. " -> " .. tostring(got) end end
 for _, t in ipairs({ "gparts 1201:3,4", "wequip ri3022_Inventory x", "wres a b", "wpose 2001 30", "wsnd a 1", "wshot a 0 0 0 0",
     "wlegs 2", "wext -", "wjack -", "wpick 1 2 3", "wcarry -", "hello 0", "joinsync", "erank 5", "goalsask",
-    "look heisenberg", "idrop ab12 1179972000 5 1.00 2.00 3.00 Chapter2_1", "idropok ab12 got", "idropok ab12 bag" }) do want(t, true) end
+    "look heisenberg", "idrop ab12 1179972000 5 1.00 2.00 3.00 Chapter2_1", "idropok ab12 got", "idropok ab12 bag", "worldask 900001 1" }) do want(t, true) end
 for _, t in ipairs({ "door x 1 1 0 0 0", "fsm x y", "fsmsync x y", "crate x", "useslot x", "prog x 1", "flow x 1", "chapter x",
     "ipick x 1 1", "ikey x", "espawn x", "edone x", "ekill x", "ehp x 1", "scene x", "skip x", "goals x", "wrong" }) do want(t, false) end
 J.role = saved_role

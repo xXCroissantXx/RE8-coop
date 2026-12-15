@@ -76,14 +76,24 @@ What is shared:
 - **Host a session**: **Public** (anyone with the mod finds it), **Friends only** (your Steam friends find it) or
   **Invite only** (nobody finds it; you invite friends). You're the session's host.
 - **Invites**: sessions your friends invited you to.
-- As the host: **Start: Continue**, **Start: Load Game** or **Start: New Game**. Your friend's game starts too, from
-  their own latest save (a new game asks them first if they have a save), each in their own first or third person.
+- As the host: **Start: Continue**, **Start: Load Game** or **Start: New Game**. Your friend's game starts too, in your
+  world (see below; a new game asks them first if they have a save), each in their own first or third person.
   Then the usual join puts you together. You can also start alone: whoever joins later drops in.
 - **Invite a friend**, **Leave session**, **Join a friend** (as before, without a session).
 
 Joining a session from this page (Quick join, Search sessions, Invites) while its host is already playing starts your
-game from your latest save at once, with no Continue to press; with no save you're asked about a new game. (Joining
-from the F9 or pause menu while you play just puts you together.)
+game at once, with no Continue to press; with no save you're asked about a new game. (Joining from the F9 or pause
+menu while you play just puts you together.)
+
+**In the host's world:** a guest who joins from the main menu gets a copy of the host's world as it is at that moment
+(their chapter, story, doors, items and puzzles) and starts where the host stands. You keep your own weapons, items,
+Lei and files. **Your game isn't saved while you're there**: no autosaves, and the typewriter is off, so your own save
+stays as it was before you joined, and what you did there is kept in the host's save only. If you die or choose
+Restart, you come back in the host's world. If the host leaves, you can play on, but nothing is saved. Loading one of your own saves takes you back to your own. Already playing, or
+in another chapter than the host? **F9** (or the pause menu's Session page) > **Load the host's world** does the same;
+it asks first. If the host's game can't send its world (an older version of the mod, a long cutscene), you're told and
+start from your own latest save. To always start from your own save: **F9 > Settings > Joining**. You need a save of
+your own to start from; for now this works between two players (not for the third and fourth), and not in the DLC.
 
 No SteamID is needed for sessions. A Public session shows your Steam name and chapter to anyone with the mod; Leave
 session ends it. While you host (or are in) a session, only the two of you in it are linked: a friend you entered in
@@ -97,8 +107,8 @@ the mouse, keyboard or controller; Esc, the pad's B or a right click goes back a
 In F9's menu: D-pad or arrow keys choose, A or Enter selects, B or Backspace goes back.
 
 **Drop in, drop out:** either of you can start, quit and come back at any time. The one who comes in later joins
-the other **in the same chapter**: if their save is in an earlier chapter they're asked to play on to yours, if it's
-in a later one to load a save from yours (the join then goes on by itself). In your chapter their game takes your
+the other **in the same chapter**: if their save is in another chapter, they're asked to load the host's world
+(above), which puts them in yours (the join then goes on by itself). In your chapter their game takes your
 story, doors, enemies and key items, and puts them next to you. Nothing from the joiner's save moves your game. If
 either of you loads a save later, the other's world is sent again, so you both stay in the same world.
 

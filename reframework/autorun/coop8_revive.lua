@@ -99,6 +99,10 @@ end
 -- with 350 health, stood on clip 0 with its root motion off and didn't move with the game's Walk input. The game's own
 -- EventActionController.endForceActiveTask() ended it and A walked again. So the action active when we go down is
 -- noted, and ended (on the game's update) when we get up, if it is still the active one.
+-- The grab itself is ended first (2026-12-15): with only our half ended, the lycan that had killed us stayed frozen in
+-- the grab for good, its layer driven by the event, and no enemy could grab us again (bot test; nothing freed it after).
+-- app.GrappleEventController.forceEndGrapple ends both halves; ours is still looked at GRAB_END_WAIT later.
+local GRAB_END_WAIT = 0.5
 local function event_actions()
     local go = player()
     local comps = go and safe(go.call, go, "get_Components")
@@ -364,8 +368,14 @@ end
 -- the kill's event action ended once we're up (see event_actions above): only the one noted when we went down
 re.on_pre_application_entry("UpdateBehavior", function()
     if coop8_revive_gen ~= GEN or not R.end_action then return end
-    local want = R.end_action
-    R.end_action = nil
+    local want, now = R.end_action, os.clock()
+    if not R.end_action_t then                       -- first the grab, both halves
+        local ok, ended = pcall(function() return coop8_enemies_end_grab ~= nil and coop8_enemies_end_grab(nil) end)
+        R.end_action_t = now
+        if ok and ended then log("up: the grab that took us down ended") R.end_action_t = now + GRAB_END_WAIT end
+    end
+    if now < R.end_action_t then return end
+    R.end_action, R.end_action_t = nil, nil
     pcall(function()
         local now_active = active_action()
         if now_active == nil then return end

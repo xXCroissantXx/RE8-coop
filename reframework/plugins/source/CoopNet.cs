@@ -37,6 +37,9 @@
 //   "R8E2" + run + base + events, "R8A2" + run + got: events in quick packets, answered and sent again till they're
 //     in, to a friend whose plugin says "R8K2" (with "R8K1"); "R8E1" only to older plugins (2026-12-05, see
 //     "Events in quick packets").
+//   "R8W2" + u32 id + u32 sum + u16 index + u16 count + bytes, "R8X2" + id + count + bits: one big text (the host's world
+//     for a guest, coop8_hostworld.lua), deflated, in quick packets, answered with what is here and sent again till all
+//     is; only to a friend that asked for it (an event), so never to an older plugin (2026-12-15, WorldLane).
 
 using System;
 using System.Collections.Generic;
@@ -1207,7 +1210,7 @@ public class CoopNet
             s_evOutLast = id;
             var text = line.Substring(tab + 1).TrimEnd('\r');
             // to every friend, the way its plugin takes them (EvFlush, see "Events in quick packets")
-            if (IsSteam || s_sock != null) { if (EvQueue(text)) s_evSent++; }
+            if (IsSteam || s_sock != null) { if (WorldLane.AskedId(text) is var ask && ask != 0) s_worldAsked = ask; if (EvQueue(text)) s_evSent++; }
             // The bot copies our moves, so it also holds what we hold.
             else if (s_cfg.mode == "bot" && (text.StartsWith("weapon ") || text.StartsWith("bank ") || text.StartsWith("grip ")
                 || text.StartsWith("talk ") || text.StartsWith("catchup ") || text.StartsWith("hp ")
@@ -1405,6 +1408,99 @@ public class CoopNet
         SendCaps();
     }
 
+    // The host's world for a guest (2026-12-15) -----------------------------------------------------------------------
+    // Lua -> coopnet_world_out.txt ("world <stamp>", the text, "end <stamp>"; deleted once read) goes to friend 1 in quick
+    // packets of its own (WorldSend); a world that came whole is written to coopnet_world_in.txt the same way. How far both
+    // are is in coopnet_world_state.txt: "out <stamp> going|sent|failed <n>/<m>", "in <stamp> going|ready|bad <n>/<m>".
+    static readonly object s_worldLock = new object();      // (never held while taking another lock)
+    static WorldSend s_worldSend;
+    static WorldTake s_worldTake;
+    static volatile uint s_worldAsked;          // the world our game asked for last: no other is taken
+    static string s_worldOutState = "", s_worldInState = "", s_worldWritten = "";
+    static long s_worldLook, s_worldSay;
+
+    static void OnWorldPart(byte[] data, int slot)
+    {
+        if (slot != 1 || data.Length < WorldLane.Header || GetU32(data, 4) != s_worldAsked) return;
+        byte[] answer, body;
+        lock (s_worldLock)
+        {
+            var t = s_worldTake ??= new WorldTake();
+            answer = t.Add(data, Environment.TickCount64, out body);
+            if (answer != null) s_worldInState = $"in {t.Id} going {t.Have}/{t.Count}";
+        }
+        if (answer == null) return;
+        SendToSlot(slot, answer, false);
+        if (body == null) { if (s_worldTake is { Whole: true } w) lock (s_worldLock) s_worldInState = $"in {w.Id} ready {w.Count}/{w.Count}"; return; }
+        uint id = GetU32(data, 4);
+        var text = WorldLane.Unpack(body);
+        if (text != null)
+        {
+            var path = Path.Combine(s_dataDir, "coopnet_world_in.txt");
+            try { File.WriteAllText(path + ".tmp", "world " + id.ToString(Inv) + "\n" + text + "\nend " + id.ToString(Inv) + "\n"); File.Move(path + ".tmp", path, true); }
+            catch (Exception e) { API.LogWarning("[CoopNet] the host's world couldn't be written: " + e.Message); text = null; }
+        }
+        lock (s_worldLock)
+        {
+            int n = s_worldTake?.Count ?? 0;
+            if (text == null) s_worldTake = new WorldTake();      // (a state "bad" isn't written over by a late packet's "ready")
+            s_worldInState = $"in {id} {(text != null ? "ready" : "bad")} {n}/{n}";
+        }
+        API.LogInfo($"[CoopNet] a world came in: {body.Length} bytes, {(text != null ? text.Length + " unpacked" : "not readable")}");
+    }
+
+    static void OnWorldAck(byte[] data, int slot)
+    {
+        if (slot == 1) lock (s_worldLock) s_worldSend?.Ack(data, Environment.TickCount64);
+    }
+
+    static void PumpWorld()
+    {
+        long now = Environment.TickCount64;
+        if (now - s_worldLook >= 50)
+        {
+            s_worldLook = now;
+            var path = Path.Combine(s_dataDir, "coopnet_world_out.txt");
+            try
+            {
+                if (File.Exists(path) && WorldLane.ReadOut(File.ReadAllText(path), out var stamp, out var text))
+                {
+                    File.Delete(path);
+                    var body = EvSlotLive(1) ? WorldLane.Pack(text) : null;
+                    lock (s_worldLock)
+                    {
+                        s_worldSend = body != null && body.Length <= WorldLane.Room * WorldLane.MaxParts ? new WorldSend(stamp, body) : null;
+                        s_worldOutState = s_worldSend == null ? $"out {stamp} failed 0/0" : $"out {stamp} going 0/{s_worldSend.Count}";
+                    }
+                    API.LogInfo($"[CoopNet] a world to send: {text.Length} characters, {(body == null ? "no friend or not packed" : body.Length + " bytes")}");
+                }
+            }
+            catch (IOException) { }                     // Lua is writing it: next time
+            catch (UnauthorizedAccessException) { }
+        }
+        List<byte[]> due = null;
+        lock (s_worldLock)
+        {
+            var w = s_worldSend;
+            if (w != null)
+            {
+                if (w.Done) { s_worldOutState = $"out {w.Id} sent {w.Count}/{w.Count}"; s_worldSend = null; }
+                else if (w.GaveUp(now)) { s_worldOutState = $"out {w.Id} failed {w.Acked}/{w.Count}"; s_worldSend = null; }
+                else { due = w.Due(now); s_worldOutState = $"out {w.Id} going {w.Acked}/{w.Count}"; }
+            }
+        }
+        if (due != null) foreach (var p in due) SendToSlot(1, p, false);
+        if (now - s_worldSay < 100) return;
+        s_worldSay = now;
+        string state;
+        lock (s_worldLock) state = s_worldOutState + "\n" + s_worldInState + "\n";
+        if (state == s_worldWritten || state == "\n\n") return;
+        var sp = Path.Combine(s_dataDir, "coopnet_world_state.txt");
+        try { File.WriteAllText(sp + ".tmp", state); File.Move(sp + ".tmp", sp, true); s_worldWritten = state; }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
     static string EvStatus()
     {
         lock (s_evLock)
@@ -1524,6 +1620,7 @@ public class CoopNet
         s_rx[i].Clear(); s_rxDirty[i] = true; s_snapLast[i] = null;
         s_snapJoin[i] = null; s_capsAt[i] = 0;
         lock (s_evLock) { RetireOut(i); RetireTake(i); s_caps2Peer[i] = 0; s_caps2At[i] = 0; }
+        if (i == 1) lock (s_worldLock) { s_worldTake = null; s_worldSend = null; }
     }
 
     static void PumpSnapshotOut(string path)
@@ -1815,6 +1912,8 @@ public class CoopNet
         if (IsEv2(data)) { OnEv2(data, slot); return; }                    // (playtest 2026-12-05, see OnEv2)
         if (HasMagic(data, EvAckMagic)) { OnEvAck(data, slot); return; }
         if (HasMagic(data, Caps2Magic)) { OnCaps2(slot); return; }
+        if (HasMagic(data, WorldLane.Magic)) { OnWorldPart(data, slot); return; }          // (2026-12-15, see WorldLane)
+        if (HasMagic(data, WorldLane.AckMagic)) { OnWorldAck(data, slot); return; }
         if (IsCaps(data))   // the friend's plugin can put snapshot parts together: send it parts (SnapPartsTo)
         {
             lock (s_lock) { s_capsAt[slot] = Environment.TickCount64; s_capsId[slot] = s_slot[slot]; }
@@ -2077,6 +2176,8 @@ public class CoopNet
         var rxPath = Path.Combine(s_dataDir, "coopnet_rx.txt");   // v0.65: everything received for Lua (WriteRxIfDirty)
         try { File.Delete(txPath); } catch (IOException) { }
         try { File.Delete(rxPath); } catch (IOException) { }
+        foreach (var f in new[] { "coopnet_world_out.txt", "coopnet_world_in.txt", "coopnet_world_state.txt" })
+            try { File.Delete(Path.Combine(s_dataDir, f)); } catch (IOException) { }
         var period = TimeSpan.FromMilliseconds(1000.0 / Math.Max(1, s_cfg.sendHz));
         var lastStatus = Stopwatch.StartNew();
         var lastFriends = Stopwatch.StartNew();
@@ -2116,6 +2217,7 @@ public class CoopNet
                 if (s_cfg.mode == "bot") { Bot.Tick(s_cfg, DeliverBot); s_sent++; }
                 PumpEventsOut(evOutPath);
                 EvFlush();                     // new events, and those due again (even when Lua wrote none)
+                PumpWorld();                   // the host's world for a guest that asked (2026-12-15)
                 WriteRxIfDirty(rxPath);
                 // v0.66: the received events go to Lua in coopnet_rx.txt ("@V", WriteRxIfDirty)
                 if (lastParty.ElapsedMilliseconds > 3000) { lastParty.Restart(); SendParty(); }
@@ -2548,6 +2650,203 @@ internal sealed class SnapJoin
         if (_any && !_done) Lost++;   // the one being put together never got whole
         _any = true; _run = run; _id = id; _done = false; _have = 0;
         _parts = new byte[count][];
+    }
+}
+
+// One big text to one friend (2026-12-15: the host's world, coop8_hostworld.lua): deflated, in parts of one quick packet
+// each. Its own lane: through the events it would have held back every door and item behind it, and been rewritten with
+// them in coopnet_rx.txt. "R8W2" + u32 id + u32 sum of the whole + u16 index + u16 count + bytes; the answer "R8X2" + u32
+// id + u16 count + a bit per part here.
+internal static class WorldLane
+{
+    internal static readonly byte[] Magic = { (byte)'R', (byte)'8', (byte)'W', (byte)'2' };
+    internal static readonly byte[] AckMagic = { (byte)'R', (byte)'8', (byte)'X', (byte)'2' };
+    internal const int Header = 16, AckHeader = 10, Room = CoopNet.EvMaxPacket - Header, MaxParts = 1024;
+    internal const int MaxText = 16 * 1024 * 1024;      // bytes unpacked: the text comes from another PC (a real one is ~0.6 MB)
+
+    // The stamp in our game's "worldask <stamp> <format>" (0: another event).
+    internal static uint AskedId(string ev)
+    {
+        if (!ev.StartsWith("worldask ", StringComparison.Ordinal)) return 0;
+        var p = ev.Split(' ');
+        return p.Length == 3 && uint.TryParse(p[1], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var id) ? id : 0;
+    }
+
+    // (System.IO.Compression isn't among the assemblies REFramework compiles plugins against: found at run time, as
+    // ZipFile is for the save backups)
+    static Stream Deflate(Stream inner, bool pack)
+    {
+        var t = Type.GetType("System.IO.Compression.DeflateStream, System.IO.Compression", true);
+        var mode = Type.GetType("System.IO.Compression.CompressionMode, System.IO.Compression", true);
+        return (Stream)Activator.CreateInstance(t, inner, Enum.Parse(mode, pack ? "Compress" : "Decompress"), true);
+    }
+    internal static byte[] Pack(string text)
+    {
+        try
+        {
+            var ms = new MemoryStream();
+            using (var d = Deflate(ms, true)) { var b = Encoding.UTF8.GetBytes(text); d.Write(b, 0, b.Length); }
+            return ms.ToArray();
+        }
+        catch (Exception) { return null; }
+    }
+    // null: not readable, or more than MaxText
+    internal static string Unpack(byte[] body)
+    {
+        try
+        {
+            var ms = new MemoryStream();
+            using (var d = Deflate(new MemoryStream(body), false))
+            {
+                var b = new byte[65536];
+                int n;
+                while ((n = d.Read(b, 0, b.Length)) > 0)
+                {
+                    if (ms.Length + n > MaxText) return null;
+                    ms.Write(b, 0, n);
+                }
+            }
+            return ms.Length == 0 ? null : Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
+        }
+        catch (Exception) { return null; }
+    }
+    // Lua's file: "world <stamp>", the text, "end <stamp>"; false while it is half-written.
+    internal static bool ReadOut(string all, out uint stamp, out string text)
+    {
+        stamp = 0; text = null;
+        all = all.Replace("\r", "").TrimEnd('\n');
+        int a = all.IndexOf('\n'), z = all.LastIndexOf('\n');
+        if (a <= 0 || z <= a || !all.StartsWith("world ")) return false;
+        var st = all.Substring(6, a - 6);
+        if (all.Substring(z + 1) != "end " + st || !uint.TryParse(st, out stamp)) return false;
+        text = all.Substring(a + 1, z - a - 1);
+        return true;
+    }
+    internal static uint Sum(byte[] b)
+    {
+        uint h = 2166136261;
+        foreach (var x in b) h = (h ^ x) * 16777619;
+        return h;
+    }
+}
+
+internal sealed class WorldSend
+{
+    internal const int Burst = 4;             // packets at once,
+    internal const long EveryMs = 20;         // this often: ~240 KB a second at most (a world is ~65 KB)
+    internal const long ResendMs = 400, GiveUpMs = 30000;
+    public readonly uint Id;
+    readonly byte[] _body;
+    readonly uint _sum;
+    readonly long[] _at;      // when each part last went (0: never)
+    readonly bool[] _got;
+    long _last = long.MinValue / 2, _progress = -1;
+    int _next;
+    public int Count => _at.Length;
+    public int Acked { get; private set; }
+    public bool Done => Acked == Count;
+
+    public WorldSend(uint id, byte[] body)
+    {
+        Id = id; _body = body; _sum = WorldLane.Sum(body);
+        int n = Math.Max(1, (body.Length + WorldLane.Room - 1) / WorldLane.Room);
+        _at = new long[n]; _got = new bool[n];
+        for (int i = 0; i < n; i++) _at[i] = long.MinValue / 2;
+    }
+    public bool GaveUp(long now) => !Done && _progress >= 0 && now - _progress > GiveUpMs;
+
+    public List<byte[]> Due(long now)
+    {
+        var list = new List<byte[]>();
+        if (_progress < 0) _progress = now;
+        if (Done || now - _last < EveryMs) return list;
+        for (int k = 0; k < Count && list.Count < Burst; k++)
+        {
+            int i = (_next + k) % Count;
+            if (_got[i] || now - _at[i] < ResendMs) continue;
+            _at[i] = now;
+            list.Add(Part(i));
+            if (list.Count == Burst) { _next = (i + 1) % Count; break; }
+        }
+        if (list.Count > 0) _last = now;
+        return list;
+    }
+    byte[] Part(int i)
+    {
+        int at = i * WorldLane.Room, n = Math.Min(WorldLane.Room, _body.Length - at);
+        var p = new byte[WorldLane.Header + n];
+        Buffer.BlockCopy(WorldLane.Magic, 0, p, 0, 4);
+        CoopNet.PutU32(p, 4, Id);
+        CoopNet.PutU32(p, 8, _sum);
+        p[12] = (byte)i; p[13] = (byte)(i >> 8);
+        p[14] = (byte)Count; p[15] = (byte)(Count >> 8);
+        Buffer.BlockCopy(_body, at, p, WorldLane.Header, n);
+        return p;
+    }
+    public void Ack(byte[] d, long now)
+    {
+        if (d.Length < WorldLane.AckHeader || CoopNet.GetU32(d, 4) != Id || (d[8] | d[9] << 8) != Count) return;
+        if (d.Length < WorldLane.AckHeader + (Count + 7) / 8) return;
+        // (the answer is the truth, a part it no longer has included: a world damaged on the way is taken anew)
+        bool any = false;
+        Acked = 0;
+        for (int i = 0; i < Count; i++)
+        {
+            bool has = (d[WorldLane.AckHeader + i / 8] & (1 << (i % 8))) != 0;
+            any |= has && !_got[i];
+            _got[i] = has;
+            if (has) Acked++;
+        }
+        if (any) _progress = now;
+    }
+}
+
+internal sealed class WorldTake
+{
+    byte[][] _parts;
+    uint _sum, _before;
+    bool _any;
+    public uint Id { get; private set; }
+    public int Count => _parts?.Length ?? 0;
+    public int Have { get; private set; }
+    public bool Whole { get; private set; }
+
+    // One packet in: the answer to send (null: not one of ours), and the whole body once, when its last part is here.
+    public byte[] Add(byte[] d, long now, out byte[] body)
+    {
+        body = null;
+        if (d.Length < WorldLane.Header || d.Length > CoopNet.EvMaxPacket) return null;
+        uint id = CoopNet.GetU32(d, 4), sum = CoopNet.GetU32(d, 8);
+        int index = d[12] | d[13] << 8, count = d[14] | d[15] << 8;
+        if (count < 1 || count > WorldLane.MaxParts || index >= count) return null;
+        if (!_any || id != Id || sum != _sum || count != Count)
+        {
+            if (_any && id == _before && id != Id) return null;      // a late one of the world before this one
+            if (_any) _before = Id;
+            _any = true;
+            Id = id; _sum = sum; _parts = new byte[count][]; Have = 0; Whole = false;
+        }
+        if (!Whole && _parts[index] == null)
+        {
+            var b = new byte[d.Length - WorldLane.Header];
+            Buffer.BlockCopy(d, WorldLane.Header, b, 0, b.Length);
+            _parts[index] = b;
+            Have++;
+            if (Have == count)
+            {
+                var ms = new MemoryStream();
+                foreach (var p in _parts) ms.Write(p, 0, p.Length);
+                var all = ms.ToArray();
+                if (WorldLane.Sum(all) == _sum) { Whole = true; body = all; for (int i = 0; i < count; i++) _parts[i] = Array.Empty<byte>(); }
+                else { _parts = new byte[count][]; Have = 0; }       // damaged on the way: all of it again
+            }
+        }
+        var a = new byte[WorldLane.AckHeader + (count + 7) / 8];
+        Buffer.BlockCopy(WorldLane.AckMagic, 0, a, 0, 4);
+        CoopNet.PutU32(a, 4, Id);
+        a[8] = (byte)count; a[9] = (byte)(count >> 8);
+        for (int i = 0; i < count; i++) if (_parts[i] != null) a[WorldLane.AckHeader + i / 8] |= (byte)(1 << (i % 8));
+        return a;
     }
 }
 

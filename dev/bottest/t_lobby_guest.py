@@ -47,6 +47,7 @@ FSCREEN = ('local stm = sdk.get_managed_singleton("app.SceneTransitionManager") 
 
 def main(plain=False, fps=False, coop=False, bonus=False, own=False):
     rows = []
+    lua("A", "coop8_join_world = 'own' return 1")      # (the host's world instead: t_hostworld_menu.py)
 
     def check(name, ok, detail):
         rows.append(ok)

@@ -262,6 +262,11 @@ coop8_kit_on_jump = function(kind)
         log("the Restart's load: the record follows the game's values")
         return
     end
+    if coop8_hostworld_brings and coop8_hostworld_brings() then
+        K.wanted = false
+        log("the host's world: our things come along as they are")
+        return
+    end
     K.wanted = true
     log("a load we chose: the record is put back once we're in play")
 end
@@ -329,6 +334,8 @@ local function step(now)
         K.read_t = 0
     end
     if coop8_kit_test_hold then return end          -- (bot tests: the record left as the test set it)
+    -- in the host's world (coop8_hostworld.lua) the record stays our own save's: what we earn or spend there stays there
+    if coop8_hostworld and coop8_hostworld.borrowed then return end
     if now - K.read_t < READ_EVERY then return end
     K.read_t = now
     K.away = gear_stored(im, inv, K.rec[n])

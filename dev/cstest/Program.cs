@@ -890,6 +890,124 @@ static class Tests
             Expect(bad, !CoopNet.EvQuickTo(new ulong[4], new long[4], 1, 1, now), "to a slot nobody said it for");
             return bad;
         });
+        // The host's world for a guest (2026-12-15, docs/superpowers/specs/2026-12-15-host-world-design.md): one big text,
+        // deflated, in quick packets ("R8W2"), answered with what is here ("R8X2"), sent again till all of it is.
+        Run("world_lane_lossy", () =>
+        {
+            var bad = new List<string>();
+            var rnd = new Random(7);
+            var text = string.Join("\n", Enumerable.Range(0, 60000).Select(i => (i * 7919 % 100003).ToString("x")));
+            var body = WorldLane.Pack(text);
+            var send = new WorldSend(5, body);
+            var take = new WorldTake();
+            byte[] got = null; int whole = 0;
+            var late = new List<byte[]>();
+            long now = 0;
+            for (; now < 20000 && !send.Done; now += 20)
+            {
+                var pk = send.Due(now);
+                Expect(bad, pk.Count <= WorldSend.Burst, $"{pk.Count} packets at once");
+                foreach (var d in pk)
+                {
+                    if (d.Length > 1200) bad.Add($"a packet of {d.Length} bytes");
+                    if (rnd.Next(100) < 30) continue;                  // lost
+                    if (rnd.Next(100) < 20) { late.Add(d); continue; }  // late
+                    late.Add(d);                                       // and again later
+                    var a = take.Add(d, now, out var b); if (b != null) { got = b; whole++; }
+                    if (a != null && rnd.Next(100) >= 30) send.Ack(a, now);
+                }
+                if (late.Count > 6) { var d = late[rnd.Next(late.Count)]; late.Remove(d); var a = take.Add(d, now, out var b); if (b != null) { got = b; whole++; } if (a != null) send.Ack(a, now); }
+            }
+            Expect(bad, send.Done, "not all of it answered");
+            Expect(bad, whole == 1, $"handed on {whole} times");
+            Expect(bad, got != null && WorldLane.Unpack(got) == text, "not the same text");
+            Expect(bad, send.Due(now + 5000).Count == 0, "still sends once done");
+            return bad;
+        });
+        Run("world_lane_gives_up", () =>
+        {
+            var bad = new List<string>();
+            var send = new WorldSend(5, new byte[5000]);
+            send.Due(0);
+            Expect(bad, !send.GaveUp(10000), "gave up after 10 s");
+            Expect(bad, send.GaveUp(WorldSend.GiveUpMs + 1), "never gives up");
+            return bad;
+        });
+        Run("world_lane_bad_packets", () =>
+        {
+            var bad = new List<string>();
+            var body = WorldLane.Pack("hello world " + new string('x', 4000) + string.Concat(Enumerable.Range(0, 3000).Select(i => (i * 7919).ToString())));
+            var all = new List<byte[]>(); var s = new WorldSend(9, body);
+            for (long t = 0; t < 400; t += 20) foreach (var d in s.Due(t)) if (all.Count * 1184 < body.Length) all.Add(d);
+            var take = new WorldTake(); byte[] b;
+            Expect(bad, take.Add(new byte[3], 0, out b) == null, "answers a short one");
+            var cut = all[0].Take(10).ToArray();
+            Expect(bad, take.Add(cut, 0, out b) == null, "answers a cut-off header");
+            var idx = (byte[])all[0].Clone(); idx[12] = 200; idx[13] = 1;         // index past the count
+            Expect(bad, take.Add(idx, 0, out b) == null, "takes an index past the count");
+            var many = (byte[])all[0].Clone(); many[14] = 255; many[15] = 255;     // 65535 parts
+            Expect(bad, take.Add(many, 0, out b) == null, "takes a world of 65535 parts");
+            // a part changed on the way: the whole doesn't add up, and nothing is handed on
+            var t2 = new WorldTake(); byte[] got = null;
+            for (int i = 0; i < all.Count; i++) { var d = (byte[])all[i].Clone(); if (i == 0) d[40] ^= 1; t2.Add(d, 0, out b); if (b != null) got = b; }
+            Expect(bad, got == null, "a damaged world was handed on");
+            // and the same world sent again whole is taken
+            foreach (var d in all) { t2.Add(d, 100, out b); if (b != null) got = b; }
+            Expect(bad, got != null && got.SequenceEqual(body), "not taken once it came whole");
+            return bad;
+        });
+        Run("world_lane_damaged_is_sent_again", () =>
+        {
+            var bad = new List<string>();
+            var body = new byte[6000]; for (int i = 0; i < body.Length; i++) body[i] = (byte)(i * 7);
+            var send = new WorldSend(3, body); var take = new WorldTake(); byte[] got = null; bool hurt = false;
+            for (long now = 0; now < 5000 && !send.Done; now += 20)
+                foreach (var d in send.Due(now))
+                {
+                    if (!hurt) { d[100] ^= 1; hurt = true; }
+                    var a = take.Add(d, now, out var b); if (b != null) got = b; if (a != null) send.Ack(a, now);
+                }
+            Expect(bad, send.Done && got != null && got.SequenceEqual(body), "a damaged world never came whole");
+            return bad;
+        });
+        Run("world_lane_new_replaces_old", () =>
+        {
+            var bad = new List<string>();
+            byte[] A = new byte[3000], B = new byte[3000]; for (int i = 0; i < 3000; i++) { A[i] = (byte)i; B[i] = (byte)(i * 3); }
+            var sa = new WorldSend(1, A).Due(0); var sb = new WorldSend(2, B).Due(0);
+            var take = new WorldTake(); byte[] b, got = null;
+            take.Add(sa[0], 0, out b); take.Add(sb[0], 0, out b);
+            foreach (var d in sa) { take.Add(d, 0, out b); if (b != null) bad.Add("the old one was handed on"); }
+            foreach (var d in sb) { take.Add(d, 0, out b); if (b != null) got = b; }
+            Expect(bad, got != null && got.SequenceEqual(B), "the new one wasn't handed on");
+            return bad;
+        });
+        Run("world_unpack_capped", () =>
+        {
+            var bad = new List<string>();
+            Expect(bad, WorldLane.Unpack(WorldLane.Pack(new string('a', WorldLane.MaxText + 10))) == null, "unpacked more than the cap");
+            Expect(bad, WorldLane.Unpack(new byte[] { 1, 2, 3, 4 }) == null, "unpacked rubbish");
+            Expect(bad, WorldLane.Unpack(WorldLane.Pack("é\nü")) == "é\nü", "text changed");
+            return bad;
+        });
+        Run("world_asked_for", () =>
+        {
+            var bad = new List<string>();
+            Expect(bad, WorldLane.AskedId("worldask 4294000001 1") == 4294000001u, "the stamp of our own ask");
+            foreach (var t in new[] { "worldno 5 scene", "worldask", "worldask x 1", "worldask 99999999999 1", "door 5 1", "" })
+                Expect(bad, WorldLane.AskedId(t) == 0, "not an ask: " + t);
+            return bad;
+        });
+        Run("world_out_file", () =>
+        {
+            // Lua's file: "world <stamp>", the text, "end <stamp>"; half-written ones wait
+            var bad = new List<string>();
+            Expect(bad, WorldLane.ReadOut("world 12\nabc\ndef\nend 12\n", out var st, out var tx) && st == 12 && tx == "abc\ndef", "whole file not read");
+            Expect(bad, !WorldLane.ReadOut("world 12\nabc\nde", out var s1, out var t1), "half a file read");
+            Expect(bad, !WorldLane.ReadOut("world 12\nabc\nend 11\n", out var s2, out var t2), "another world's end taken");
+            Expect(bad, !WorldLane.ReadOut("", out var s3, out var t3), "an empty file read");
+            return bad;
+        });
         Console.WriteLine(s_failed == 0 ? "ALL PASS" : s_failed + " FAILED");
         return s_failed == 0 ? 0 : 1;
     }

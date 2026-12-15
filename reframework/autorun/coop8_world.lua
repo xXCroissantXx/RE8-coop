@@ -227,12 +227,15 @@ function coop8_world_lockin_pull(door, friend, me)
     return d2(door, me) > LOCKIN_ME ^ 2 and d2(friend, me) > LOCKIN_ME ^ 2
 end
 local pull_t = -100
+local pull_wait = nil                -- { door id, t }: the friend was falling or had just died, tried again for 10 s
 local function lockin_check(id, me, now)
+    pull_wait = nil
     local s = coop8_friend_pos and coop8_friend_pos(now)
     local door = door_xyz[id]
     if door == nil then near_door(id, nil) door = door_xyz[id] end
     if not (s and door and me) then return end
     if coop8_world_lockin_pull(door, { s.px, s.py, s.pz }, { me.x, me.y, me.z }) and now - pull_t > 20 then
+        if coop8_goto_block_now and coop8_goto_block_now(now) then pull_wait = { id, now } return end
         pull_t = now
         local ok = coop8_go_to_friend and pcall(coop8_go_to_friend, now)
         log("door " .. id .. " locked here with the friend at it and us outside: moved to the friend, ok=" .. tostring(ok))
@@ -261,6 +264,11 @@ local function poll(now)
     poll_t = now
     if not validate(now) then return end
     local me = my_pos()
+    local pw = pull_wait
+    if pw then
+        lockin_check(pw[1], me, now)
+        if pull_wait then pull_wait = now - pw[2] < 10 and pw or nil end
+    end
     for id, d in pairs(W.doors) do
         local cur = read(d.c)
         local tr = d.open_try

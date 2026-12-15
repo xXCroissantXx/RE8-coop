@@ -31,7 +31,7 @@ coop8_menu_state = M
 M.open = false
 
 -- Settings ---------------------------------------------------------------------------------------------------------
-local S = { show_body = true, messages = true, shared_supplies = true, look = "ethan", marker = "far", world_check = "fix" }
+local S = { show_body = true, messages = true, shared_supplies = true, look = "ethan", marker = "far", world_check = "fix", join_world = "host" }
 pcall(function()
     local raw = fs.read(SETTINGS_FILE)
     if not raw or not raw:find("{") then return end      -- first run: no file (or an empty one) yet; json.load_file would log an error
@@ -49,6 +49,8 @@ local function apply()
     coop8_marker_always = S.marker == "always"
     if S.world_check ~= "fix" and S.world_check ~= "report" and S.world_check ~= "off" then S.world_check = "fix" end
     coop8_world_check = S.world_check         -- coop8_check.lua
+    if S.join_world ~= "own" then S.join_world = "host" end
+    coop8_join_world = S.join_world           -- coop8_lobby.lua: joining from the main menu
 end
 apply()
 
@@ -145,10 +147,27 @@ local function story_step()
     return "-"
 end
 
+-- Not to a friend who is falling, or who died for real a moment ago (2026-12-15): we would fall or die after them. One
+-- who is only down is gone to: that is how they get up. A friend whose health line has come again since is alive.
+--   coop8_menu_goto_block(fall, dead_ago, alive_since) -> why not now, or nil. Pure.
+local GOTO_FALL, GOTO_DEAD = 4.0, 30          -- m/s downwards (stairs at a run are under 3); s after a real death
+function coop8_menu_goto_block(fall, dead_ago, alive_since)
+    if fall > GOTO_FALL then return "Your friend is falling - try again in a moment" end
+    if dead_ago and dead_ago < GOTO_DEAD and not alive_since then return "Your friend just died - try again in a moment" end
+    return nil
+end
+function coop8_goto_block_now(now)            -- (the join and the story wait on this before their own moves)
+    local r = coop8_revive or {}
+    local dead_t = r.friend_dead_t
+    local alive = dead_t and r.friend_hp_t and r.friend_hp_t > dead_t and (r.friend_hp or 0) > 0 and now - r.friend_hp_t or nil
+    return coop8_menu_goto_block(coop8_friend_fall_speed and coop8_friend_fall_speed(now) or 0, dead_t and now - dead_t, alive)
+end
 local function go_to_friend(now)
     local s = friend(now)
     if not s then say("Your friend isn't connected") return end
     if in_scene(now) then say("Not during a cutscene") return end
+    local why = coop8_goto_block_now(now)
+    if why then say(why) log("not moved to the friend: " .. why) return end
     local go = player()
     local mc = go and safe(go.call, go, "getComponent(System.Type)", sdk.typeof("app.MoveController"))
     if not mc then say("Can't move you right now") return end
@@ -357,6 +376,10 @@ local WORLD = { label = function() return "World check", WORLD_TEXT[S.world_chec
     hint = "Finds what differs between your two worlds (doors, crates, items) and fixes it. Report only writes it to the log.",
     run = function() S.world_check = WORLD_NEXT[S.world_check] or "fix" apply() save() end }
 coop8_menu_world_check_item = WORLD          -- (for the tests)
+local JOINING = { label = function() return "Joining", S.join_world == "own" and "My own save" or "The host's world" end,
+    hint = "From the main menu into a host's game: a copy of their world, with your items and not saved, or your own latest save.",
+    run = function() S.join_world = S.join_world == "own" and "host" or "own" apply() save() end }
+coop8_menu_joining_item = JOINING            -- (for the tests)
 local LEAVE = { label = function() return "Leave co-op" end, hint = "Stops sharing (and leaves a session). Your game keeps going.",
     run = function()
         if coop8_join_force then coop8_join_force(nil) end
@@ -366,7 +389,7 @@ local ITEMS = {
     GO,
     -- (F9 builds its page every frame: after "More..." the cursor goes back onto "More...", review 2026-11-30)
     give_item(coop8_menu_open_page, coop8_menu_back_page, function() M.want_label = "More..." end, 9),
-    BODY, MARKER, MSGS, SUPPLIES, WORLD,
+    BODY, MARKER, MSGS, SUPPLIES, WORLD, JOINING,
     look_item(coop8_menu_open_page, coop8_menu_back_page),
     { label = function() return "Session", session_value() end, hint = "Host or find a co-op session; invites.",
       run = function() coop8_menu_open_page(session_page()) end },
@@ -464,8 +487,10 @@ end
 local function current_items()
     if M.stack and #M.stack > 0 then return page_items(M.stack[#M.stack]) end
     if M.page == "join" then return join_items() end
-    if coop8_menu_guest_now() then                    -- a guest: Catch up to the host after Go to my friend
-        local t = { MAIN_ITEMS[1], CATCH }
+    local guest, ask = coop8_menu_guest_now(), coop8_hostworld_can_ask and coop8_hostworld_can_ask()
+    if guest or ask then             -- a guest: Catch up to the host after Go to my friend; a joiner too: the host's world
+        local t = { MAIN_ITEMS[1], guest and CATCH or nil }
+        if ask then t[#t + 1] = coop8_hostworld_line(coop8_menu_open_page, coop8_menu_back_page) end
         for i = 2, #MAIN_ITEMS do t[#t + 1] = MAIN_ITEMS[i] end
         return t
     end

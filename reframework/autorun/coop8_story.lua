@@ -877,6 +877,7 @@ re.on_frame(function()
     if act == "wait" then return end
     if act == "drop" then log(p.name .. (other and ": a scene of " .. tostring(scene_ch) .. " (we are in " .. tostring(mine) .. "), not played here" or (": not loaded here " .. SCENE_LOAD_WAIT .. " s after moving to the friend, dropped"))) table.remove(pending, 1) return end
     if act == "pull" then
+        if coop8_goto_block_now and coop8_goto_block_now(now) then return end     -- (falling or just died: moved once they aren't)
         p.pulled = true
         local ok = coop8_go_to_friend ~= nil and pcall(coop8_go_to_friend, now)
         log(p.name .. ": not loaded where we are: moved to the friend for it, ok=" .. tostring(ok))

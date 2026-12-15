@@ -477,9 +477,20 @@ function coop8_lobby_session_lines(menu)
     if menu ~= "main" and coop8_menu_guest_now and coop8_menu_guest_now() and coop8_menu_catch_line then
         local c = coop8_menu_catch_line
         table.insert(lines, 1, { label = c.label(), hint = c.hint, run = c.run })
+    end
+    -- ... then, for a joiner too, "Load the host's world" (coop8_hostworld.lua, 2026-12-15)
+    if menu ~= "main" and coop8_hostworld_can_ask and coop8_hostworld_can_ask() then
+        local c = coop8_hostworld_line(function(p) open(menu, p) end, function() back(menu) end)
+        local text, value = c.label()
+        table.insert(lines, (lines[1] and lines[1].label == "Catch up to the host") and 2 or 1, { label = text, value = value, hint = c.hint, run = c.run })
+    end
+    if menu ~= "main" then
         for i = #lines, 2, -1 do
             if #lines <= max - 1 then break end
             if lines[i].note then table.remove(lines, i) end
+        end
+        for i = #lines, 1, -1 do         -- (already playing with a friend, and Search sessions finds the same ones)
+            if #lines > max - 1 and lines[i].label == "Quick join" then table.remove(lines, i) end
         end
     end
     return lines
@@ -612,13 +623,35 @@ end
 -- first / third person (GameRecordManager.isTPSMode) and opens no question box. (Bots 2026-11-29: the old
 -- StartLoadAuto + requestLoadGameJump(true) put a third person player in first person on a black screen, on the
 -- prologue's save; the menu's handler went StartLoad -> requestLoadGameJump and came in third person, drawn.)
+-- (2026-12-15) The host's world first (coop8_hostworld.lua; F9: Joining): it is asked for, and once it is here - or can't
+-- be had - this runs again from follow_start, with L.world saying which. The same Continue then loads it.
+local start_as_guest, follow_start     -- (below)
+local WORLD_FOR = 90                   -- s a world that came (or didn't) counts for the start
 local function guest_continue(host)
+    local w = L.world
+    L.world = nil
+    if w and (w.host ~= host or os.clock() - w.t > WORLD_FOR) then w = nil end
+    if not w and coop8_join_world ~= "own" and coop8_hostworld_ask then
+        L.guest = { phase = "world", t = os.clock(), said = os.clock(), host = host }
+        say("Getting " .. host .. "'s world...")
+        coop8_hostworld_ask("starting with the host", host, function(ok, why)
+            L.guest = nil
+            if coop8_session().state ~= "joined" or in_play() then return end
+            L.world = { ok = ok, why = why, host = host, t = os.clock() }
+            follow_start("continue", host, ok and "the host's world is here" or "no host's world (" .. tostring(why) .. ")", "is playing")
+        end)
+        return
+    end
     to_game_list()
     local tps = tps_now()
+    local theirs = w ~= nil and w.ok and coop8_hostworld_arm(false)
     local ok = coop8_gamemenu_call ~= nil and coop8_gamemenu_call("main", "onContinueDecide") == true
+    if theirs and not ok then coop8_hostworld_disarm("Continue didn't start") theirs = false end
     L.guest = { phase = "loading", t = os.clock(), host = host }
-    say("Starting with " .. host .. "... (your latest save)")
-    log("guest: loading our latest save, ok=" .. tostring(ok) .. (tps and " (third person)" or " (first person)"))
+    if theirs then say("Loading " .. host .. "'s world...")
+    elseif w then say("Starting from your own save: " .. tostring(w.why))
+    else say("Starting with " .. host .. "... (your latest save)") end
+    log("guest: loading " .. (theirs and "the host's world" or "our latest save") .. ", ok=" .. tostring(ok) .. (tps and " (third person)" or " (first person)"))
 end
 -- A screen of the game's over the main menu (options, the difficulty choice, the load screen, a question): the guest's
 -- start waits for it to close (review 2026-11-29: the jump under an open one tore it down, never measured). The name
@@ -656,7 +689,6 @@ local function loading_now()
     local stm = sdk.get_managed_singleton("app.SceneTransitionManager")
     return stm ~= nil and safe(stm.call, stm, "get_isRunningTransition") == true
 end
-local start_as_guest, follow_start
 local DEFER_MAX = 60                   -- s a start waits for the screen over the main menu to close
 local UNREAD_MAX = 10                  -- reads in a row (2 s) the screens can't be read: then taken as none, as before
 local function on_lobbystart(kind, stamp, n)
@@ -784,9 +816,10 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
     local kind, _, stamp = text:match("^lobbystart (%S+) (%S+) (%S+)$")
     if kind then on_lobbystart(kind, stamp, nil) end
 end
+-- the newest event's number; the starts among them; the talk about the host's world (coop8_hostworld.lua, 2026-12-15)
 local function parse_events(text)
     local in_v, newest = false, 0
-    local found = {}
+    local found, world = {}, {}
     for line in text:gmatch("[^\n]+") do
         if line:sub(1, 1) == "@" then in_v = (line == "@V")
         elseif in_v then
@@ -795,22 +828,28 @@ local function parse_events(text)
             if n then
                 if n > newest then newest = n end
                 local kind, _, stamp = ev:match("^lobbystart (%S+) (%S+) (%S+)$")
-                if kind then found[#found + 1] = { n = n, kind = kind, stamp = stamp } end
+                if kind then found[#found + 1] = { n = n, kind = kind, stamp = stamp }
+                elseif ev:sub(1, 5) == "world" then world[#world + 1] = { n = n, text = ev } end
             end
         end
     end
-    return newest, found
+    return newest, found, world
 end
+coop8_lobby_parse_events = parse_events          -- (for the tests)
 local function read_menu_events()
     local text = fs.read("coopnet_rx.txt")
     if not text or text == L.rx_text then return end
     L.rx_text = text
-    local newest, found = parse_events(text)
+    local newest, found, world = parse_events(text)
     if newest < (L.rx_n or 0) then L.rx_n, L.joined_n = 0, 0 end      -- CoopNet restarted: its count starts again
     L.rx_newest = newest
     -- (not compared with coop8_ev_ack: stale after a plugin restart; a start handled in play is skipped by its stamp)
     for _, f in ipairs(found) do
         if f.n > (L.rx_n or 0) then on_lobbystart(f.kind, f.stamp, f.n) end
+    end
+    -- (a guest asking while our game loads is told so; our own answer comes here while we wait at the menu)
+    for _, f in ipairs(world) do
+        if f.n > (L.rx_n or 0) and coop8_hostworld_on_event then coop8_hostworld_on_event(f.text) end
     end
     L.rx_n = math.max(L.rx_n or 0, newest)
 end
@@ -820,6 +859,23 @@ end
 local GUEST_STUCK, GUEST_FORGET = 20, 600
 local function guest_step(now)
     local G = L.guest
+    if L.world and coop8_session().state ~= "joined" then L.world = nil end      -- (left: the next join asks anew)
+    if G and G.phase == "world" then                   -- waiting for the host's world: until we leave, or start on our own
+        local mm = main_menu()
+        local mgo = mm and safe(mm.call, mm, "get_GameObject")
+        local gone = coop8_session().state ~= "joined" and "left the session" or in_play() and "in play"
+            or not (mgo and safe(mgo.call, mgo, "get_DrawSelf") == true) and "the player started on their own" or nil
+        if gone then
+            L.guest = nil
+            coop8_hostworld_cancel(gone)
+        elseif now - (G.said or 0) > 6 or now < (G.said or 0) then
+            G.said = now
+            local pct, busy = coop8_hostworld_progress()
+            if busy == "scene" then say("Waiting for " .. G.host .. ": they're in a cutscene")
+            else say("Getting " .. G.host .. "'s world..." .. (pct and (" " .. pct .. "%") or "")) end
+        end
+        return
+    end
     if not G or G.phase ~= "loading" then return end
     if in_play() then
         log("guest: into the game")
@@ -834,6 +890,7 @@ local function guest_step(now)
     local moving = stm ~= nil and safe(stm.call, stm, "get_isRunningTransition") == true
     if at_menu and not moving and now - G.t > GUEST_STUCK then
         L.guest = nil
+        if coop8_hostworld_disarm then coop8_hostworld_disarm("still at the main menu") end
         say("Couldn't load your save: pick Continue to join " .. G.host)
     elseif now - G.t > GUEST_FORGET then
         L.guest = nil

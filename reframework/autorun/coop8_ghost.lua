@@ -1564,6 +1564,22 @@ function coop8_friend_pos(now)
     if not s or (now or os.clock()) - s.recv > 3 then return nil end
     return s
 end
+-- How fast the friend is going down (2026-12-15: nobody is put at a friend who is falling - in another co-op mod the
+-- host fell out of the world after one). Over the last FALL_SPAN s of their samples, in m/s; 0 with too few. Pure.
+local FALL_SPAN = 0.25
+function coop8_ghost_fall_speed(b)
+    local n = b[#b]
+    if not n then return 0 end
+    for i = #b - 1, 1, -1 do
+        local dt = n.t - b[i].t
+        if dt >= FALL_SPAN then return (b[i].py - n.py) / dt end
+    end
+    return 0
+end
+function coop8_friend_fall_speed(now)
+    if not coop8_friend_pos(now) then return 0 end
+    return coop8_ghost_fall_speed(buf)
+end
 -- Re-sync (2026-11-27). Events sent while a game's CoopNet was restarting were lost for good: the plugin restarts its
 -- event count at 1 while our "A <n>" still said 50, so it threw every new event away as handled (the bot's story
 -- stopped at c02_1_Main 300 while the owner went on to 700, and doors / animals stayed behind). So:

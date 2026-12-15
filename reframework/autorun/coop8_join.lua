@@ -22,6 +22,9 @@
 --     takes the steps it is missing (coop8_story.lua: the answer is the host's chapter and story steps, forward only);
 --     while an answer leaves it behind on the same steps, it asks less and less often (up to STORY_ASK_MAX s);
 --   * "Catch up to the host" (the co-op menus) runs the join's catch-up again: steps 2 and 3 above.
+-- The guest can also load the host's world itself (2026-12-15, coop8_hostworld.lua): from the main menu, or "Load the
+-- host's world" in the co-op menus - also the way out for a joiner who is behind or ahead. Back in play it joins again
+-- from the start (coop8_join_after_world).
 
 local GEN = (coop8_join_gen or 0) + 1
 coop8_join_gen = GEN
@@ -77,7 +80,7 @@ function coop8_join_following() return J.role == "guest" or (J.role == "joiner" 
 -- saw the joiner as Ethan for the whole join, and a host's discard came back to the host while the joiner kept it too
 -- (review).
 local ALLOW = { "^hello", "^join", "^erank ", "^goalsask$", "^gparts ", "^wequip ", "^wres ", "^wpose ", "^wsnd ", "^wshot ",
-    "^wlegs ", "^wext ", "^wjack ", "^wpick ", "^wcarry ", "^wback ", "^wparts ", "^lobbystart ", "^look ", "^idrop ", "^idropok ", "^hp " }
+    "^wlegs ", "^wext ", "^wjack ", "^wpick ", "^wcarry ", "^wback ", "^wparts ", "^lobbystart ", "^look ", "^idrop ", "^idropok ", "^hp ", "^edown ", "^worldask " }
 function coop8_join_allows(text)
     if coop8_join_gen ~= GEN or J.role ~= "joiner" then return true end
     for _, p in ipairs(ALLOW) do if tostring(text):find(p) then return true end end
@@ -178,12 +181,12 @@ local function on_event(text)
     end
     local behind = text:match("^joinbehind (%S+)$")
     if behind then
-        say("Your friend's game is in an earlier chapter (" .. behind .. "). They need a save from your chapter, or to play on to it, to join.")
+        say("Your friend's game is in an earlier chapter (" .. behind .. "). They can join you with \"Load the host's world\" in their co-op menu.")
         return
     end
     local ahead = text:match("^joinahead (%S+)$")
     if ahead then
-        say("Your friend's game is in a later chapter (" .. ahead .. "). They need a save from your chapter to join.")
+        say("Your friend's game is in a later chapter (" .. ahead .. "). They can join you with \"Load the host's world\" in their co-op menu.")
         return
     end
     if text == "joindone" then
@@ -223,11 +226,11 @@ local function joiner_step(now)
             -- (2026-11-29) no jump into the host's later chapter: the scripted chapter change loads the story but
             -- not the map (bot B: a grey world next to the host). Like a joiner who is ahead: a save from there.
             J.phase = "behind"
-            say("Your friend is in a later chapter (" .. J.host_chapter .. "). Load a save from there, or play on to it, to play together.")
+            say("Your friend is in a later chapter (" .. J.host_chapter .. "). To play together: F9, \"Load the host's world\".")
             if coop8_send_event then coop8_send_event("joinbehind " .. mine) end
         else
             J.phase = "ahead"
-            say("Your friend is in an earlier chapter (" .. J.host_chapter .. "). Load a save from there to play together.")
+            say("Your friend is in an earlier chapter (" .. J.host_chapter .. "). To play together: F9, \"Load the host's world\".")
             if coop8_send_event then coop8_send_event("joinahead " .. mine) end
         end
     elseif J.phase == "behind" or J.phase == "ahead" then
@@ -292,6 +295,7 @@ local function joiner_step(now)
             local go = pm and safe(pm.get_field, pm, "<Player>k__BackingField")
             local p = go and safe(function() return go:call("get_Transform"):call("get_Position") end)
             local d = (s and p) and math.sqrt((s.px - p.x) ^ 2 + (s.py - p.y) ^ 2 + (s.pz - p.z) ^ 2) or nil
+            if d and d > NEAR and coop8_goto_block_now and coop8_goto_block_now(now) then return end     -- (a moment later)
             if d and d > NEAR and coop8_go_to_friend then pcall(coop8_go_to_friend, now) end
             finish(string.format("caught up (story steps waiting: %d, %s m from the friend)", waiting, d and string.format("%.0f", d) or "?"))
             say("You've joined your friend")
@@ -303,12 +307,21 @@ coop8_join_step = joiner_step            -- (for the bot tests)
 -- "Catch up to the host" (the co-op menus): a guest is a joiner again, from the host's chapter on (joiner_step), and
 -- the host answers with everything it has. Only a guest: a host has nobody to catch up to, and a game without roles
 -- shares both ways. Returns whether it started.
-function coop8_join_catch_up(now)
-    if coop8_join_gen ~= GEN or J.role ~= "guest" then return false end
-    now = now or os.clock()
+local function join_again(now)
     J.role, J.phase, J.t = "joiner", "wait_chapter", now
     J.host_chapter, J.host_flows, J.rounds, J.ask_t = nil, nil, 0, now
     if coop8_send_event then coop8_send_event("joinsync") end
+end
+-- In play again in the host's world (coop8_hostworld.lua): the join from its start, for a guest or a joiner.
+function coop8_join_after_world(now)
+    if coop8_join_gen ~= GEN or (J.role ~= "guest" and J.role ~= "joiner") then return false end
+    join_again(now)
+    log("in the host's world now: joining from the start")
+    return true
+end
+function coop8_join_catch_up(now)
+    if coop8_join_gen ~= GEN or J.role ~= "guest" then return false end
+    join_again(now or os.clock())
     say("Catching up to the host...", "asked from the co-op menu")
     J.msg_force = true
     return true

@@ -28,6 +28,12 @@ re.on_frame(function()
     if TDP2.swung and st ~= 887278378 then         -- after a swing (NowAngle updates a frame after the state)
         TDP2.min = math.min(TDP2.min or 0, TDP2.c:get_field("NowAngle") or 0)
     end
+    -- (a door kept open by someone beside it doesn't change state again, and NowAngle stays 0: its leaf's own turn, 2026-12-15)
+    local js = TDP2.c:call("get_GameObject"):call("get_Transform"):call("get_Joints")
+    for _, j in ipairs(js and js:get_elements() or {}) do
+        local r = j:call("get_LocalRotation")
+        if j:call("get_Name") == "_00" then TDP2.min = math.min(TDP2.min or 0, math.deg(2 * math.atan(r.y, r.w))) end
+    end
     if t > 6.0 then
         -- the door may close again by itself afterwards (doors do); what counts is that it swung out to the angle
         TDP2.result = (((TDP2.min or 0) <= -30 and (TDP2.min or 0) >= -100) and "PASS" or "FAIL") ..
