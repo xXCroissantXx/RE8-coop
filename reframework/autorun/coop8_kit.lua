@@ -346,11 +346,13 @@ local function step(now)
         save_rec()
     end
 end
-re.on_frame(function()
+-- (in the inventory's own update: a weapon put in the bag anywhere else can crash the game, see coop8_items.lua)
+coop8_bag_jobs = coop8_bag_jobs or {}
+coop8_bag_jobs.kit = function()
     if coop8_kit_gen ~= GEN then return end
     local ok, err = pcall(step, os.clock())
     if not ok and not K.err then K.err = true log("error: " .. tostring(err)) end
-end)
+end
 -- for the tests
 function coop8_kit_state()
     local im = sdk.get_managed_singleton("app.InventoryManager")

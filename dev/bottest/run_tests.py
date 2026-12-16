@@ -138,7 +138,7 @@ TESTS = [
     # (Elena never came out); the friend's barn crash (the rallying lycan forced out, made a copy at once, pool asks)
     ("t_flare_pause", None, 0, None), ("t_ep_joint_stale", "TEJS", 3, None), ("t_flow_order", None, 0, None),
     ("t_crash_guards", None, 0, None), ("t_ev_restart", None, 0, None), ("t_tutorial_hold", None, 0, None),
-    ("t_key_bundle", None, 0, None), ("t_pick_examine", "TPX2", 8, None),
+    ("t_key_bundle", None, 0, None), ("t_pick_examine", "TPX2", 8, None), ("t_bag_update", "TBU", 16, None),
     # the friend's body too close to see, hidden (owner 2026-12-05; dev/bottest/snip/t_ghost_close.lua)
     ("t_ghost_close", "TGC2", 4, None),
     # ... and while both players are in the same scripted move (the cellar's crawl, playtest 2026-12-05; two bots on

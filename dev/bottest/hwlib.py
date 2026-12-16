@@ -14,9 +14,29 @@ def snip(n):
     return open(os.path.join(HERE, "snip", n), encoding="utf-8").read()
 
 
+def on_update(c, code, t=30):
+    """code (it returns a text) run once in the game's own update. What reads the managers' records (coop8_hostworld_snapshot)
+    must run there: from a request, so while drawing, it crashed the game in InventoryManager.doUpdate (2026-12-15)"""
+    lua(c, "ON_UP = { f = function() " + code + """ end }
+if not ON_UP_HOOKED then ON_UP_HOOKED = true
+    re.on_application_entry("UpdateBehavior", function()
+        local u = ON_UP
+        if u and u.f then local f = u.f u.f = nil local ok, r = pcall(f) u.r = (ok and "" or "ERROR ") .. tostring(r) end
+    end)
+end return 1""")
+    end = time.time() + t
+    while time.time() < end:
+        r = lua(c, "return ON_UP.r and ('R' .. ON_UP.r) or 'wait'")
+        if r[:1] == "R":
+            return r[1:]
+        time.sleep(0.2)
+    return "ERROR no update"
+
+
 def check(name, ok, detail=""):
     ROWS.append(bool(ok))
     print(("PASS " if ok else "FAIL ") + name + (": " + str(detail) if detail != "" else ""), flush=True)
+    return bool(ok)
 
 
 def until(c, code, secs, want="true", every=1.0):

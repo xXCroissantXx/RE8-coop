@@ -88,5 +88,18 @@ check("a Restart long before: own", at_load({ borrowed = true, retry_t = 10, wor
 check("the same bag: mine", whose(11, 11), "mine")
 check("another bag: the host's", whose(11, 22), "host")
 check("no bag read: the host's", whose(nil, 22), "host")
+-- the text that came: ours, whole, of this format. A world early in the game is a small one (Chapter 1: 74 records, 2026-12-15)
+do
+    local parcel = coop8_hostworld_parcel or function() return "no coop8_hostworld_parcel" end
+    local function came(head, first, last) return (first or "world 7\n") .. head .. "\n=\nN" .. (last or "\nend 7\n") end
+    check("a big world", parcel(came("coop8world 1 1451 42626"), 7), "coop8world 1 1451 42626\n=\nN")
+    check("Chapter 1's small world", parcel(came("coop8world 1 74 17544"), 7), "coop8world 1 74 17544\n=\nN")
+    check("  how many records", select(2, parcel(came("coop8world 1 74 17544"), 7)), 74)
+    check("no records: no", parcel(came("coop8world 1 0 0"), 7), nil)
+    check("another format: no", parcel(came("coop8world 2 1451 42626"), 7), nil)
+    check("another one's: no", parcel(came("coop8world 1 1451 42626", "world 8\n"), 7), nil)
+    check("cut off: no", parcel(came("coop8world 1 1451 42626", nil, "\n"), 7), nil)
+    check("nothing: no", parcel("", 7), nil)
+end
 out[#out + 1] = (bad == 0 and "PASS" or "FAIL " .. bad .. " wrong")
 return (bad == 0 and "PASS " or "FAIL ") .. "t_hostworld_rules\n" .. table.concat(out, "\n")

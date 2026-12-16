@@ -490,14 +490,20 @@ local function in_state()
     local id, state, n, of = ("\n" .. (fs.read("coopnet_world_state.txt") or "")):match("\nin (%d+) (%a+) (%d+)/(%d+)")
     return { id = tonumber(id), state = state, n = tonumber(n), of = tonumber(of) }
 end
-local function take(q)
-    local all = (fs.read("coopnet_world_in.txt") or ""):gsub("\r", "")
-    local st = tostring(q.stamp)
-    local first, last = "world " .. st .. "\n", "\nend " .. st .. "\n"
-    if all:sub(1, #first) ~= first or all:sub(-#last) ~= last then return false end
+-- What came in, for the world with this stamp: its text and how many records it says it has, or nil. (No smallest size: in
+-- Chapter 1 a world has 74 records; a world without what it can't do without is refused at the load, coop8_hostworld_missing.)
+function coop8_hostworld_parcel(all, stamp)
+    local first, last = "world " .. tostring(stamp) .. "\n", "\nend " .. tostring(stamp) .. "\n"
+    if all:sub(1, #first) ~= first or all:sub(-#last) ~= last then return nil end
     local body = all:sub(#first + 1, -#last - 1)
     local format, secs = body:match("^coop8world (%d+) (%d+) %d+\n")
-    if tonumber(format) ~= FORMAT or (tonumber(secs) or 0) < 100 then return false end
+    secs = math.tointeger(tonumber(secs))
+    if tonumber(format) ~= FORMAT or not secs or secs < 1 then return nil end
+    return body, secs
+end
+local function take(q)
+    local body, secs = coop8_hostworld_parcel(((fs.read("coopnet_world_in.txt") or ""):gsub("\r", "")), q.stamp)
+    if not body then return false end
     W.text, W.text_t = body, os.clock()
     log("the host's world is here: " .. secs .. " records, " .. #body .. " characters")
     return true

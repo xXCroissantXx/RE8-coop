@@ -1,4 +1,4 @@
-# village-coop v0.5.10 (test build): play Resident Evil Village together
+# village-coop v0.5.11 (test build): play Resident Evil Village together
 
 An online co-op prototype for **Resident Evil Village on Steam**, over Steam (no port forwarding). You and one
 friend each run your own game; the mod keeps the two games one world.
@@ -87,7 +87,7 @@ menu while you play just puts you together.)
 
 **In the host's world:** a guest who joins from the main menu gets a copy of the host's world as it is at that moment
 (their chapter, story, doors, items and puzzles) and starts where the host stands. You keep your own weapons, items,
-Lei and files. **Your game isn't saved while you're there**: no autosaves, and the typewriter is off, so your own save
+Lei and files (in Chapter 1 and as Chris you get a copy of the host's bag instead). **Your game isn't saved while you're there**: no autosaves, and the typewriter is off, so your own save
 stays as it was before you joined, and what you did there is kept in the host's save only. If you die or choose
 Restart, you come back in the host's world. If the host leaves, you can play on, but nothing is saved. Loading one of your own saves takes you back to your own. Already playing, or
 in another chapter than the host? **F9** (or the pause menu's Session page) > **Load the host's world** does the same;
@@ -143,9 +143,9 @@ can play together: the connection goes through Steam either way.
 ## Install or update on Windows
 
 1. Close the game.
-2. Download **village-coop-v0.5.10.zip** from the release page, right-click it > **Extract All...** > Extract.
+2. Download **village-coop-v0.5.11.zip** from the release page, right-click it > **Extract All...** > Extract.
    (Install.cmd doesn't work from inside the zip: it says so if you try.)
-3. In the window that opens, open the **village-coop-v0.5.10** folder and double-click **Install.cmd**. It:
+3. In the window that opens, open the **village-coop-v0.5.11** folder and double-click **Install.cmd**. It:
    - finds Resident Evil Village in your Steam libraries;
    - installs **REFramework** (the tested nightly-01433 build, in the zip's `bundled` folder; each file's SHA-256 is
      checked before use);
@@ -161,7 +161,7 @@ can play together: the connection goes through Steam either way.
 4. Start the game from Steam. **The first start takes a few minutes longer** while REFramework sets itself up.
 
 **Updating:** download the new version's zip and do the same (Extract All, then Install.cmd). It shows
-"Updating village-coop v0.5.9 -> v0.5.10", replaces the old files and keeps your settings. You both need the same
+"Updating village-coop v0.5.10 -> v0.5.11", replaces the old files and keeps your settings. You both need the same
 version.
 
 ## Install or update on Linux / SteamOS (Steam Deck)
@@ -169,7 +169,7 @@ version.
 1. Close the game. On a Steam Deck, switch to **Desktop Mode** (Steam button > Power > Switch to Desktop).
 2. Start the game once from Steam and quit at the title screen if you never played it on this machine (this makes
    the game's Proton folder).
-3. Download **village-coop-v0.5.10-linux.tar.gz** from the release page, extract it anywhere (on the Deck:
+3. Download **village-coop-v0.5.11-linux.tar.gz** from the release page, extract it anywhere (on the Deck:
    right-click > Extract > Extract archive here), open a terminal in the extracted folder (Konsole: right-click in
    the folder > Open Terminal Here) and run:
 

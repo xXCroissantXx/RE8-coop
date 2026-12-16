@@ -86,6 +86,26 @@ Last update: 2026-12-05 evening, v0.5.9: the fixes from the 2026-12-05 playtest 
 - After landing the world check still finds a pair of doors near the host moved by the join's story catch-up, and puts them back
   within seconds; 50 untouched props' records in areas only the host had visited (all values 0).
 
+- **Every chapter the game can start** (bots, 2026-12-15, v0.5.11): `t_hostworld_chapters.py` starts the host in Chapter 1,
+  2_3 to 2_7, 3_1 (Chris) or 3_2, or the castle save; the guest comes from its own village save. First person: all nine. Third
+  person: Chapter 1, 2_3, 2_5, 2_6, 3_1. Each time: the host's place, character, story steps and every record; the guest's own
+  save, Lei and things back at home; the save files unchanged. These are each chapter's first minutes, not a game played there.
+  Whose bag: in Chapter 1 and as Chris the guest gets a copy of the host's (the game gives those characters a bag of their own);
+  elsewhere the guest keeps its own. 2_8 and 3_3 can't be started that way.
+- **Found by it, in v0.5.10 too:** Chapter 1's world was refused as unreadable (a limit of 100 records; it has 74). And the next part.
+
+## Bag changes could crash the game (found 2026-12-15, fixed in v0.5.11)
+
+The host crashed as Chapter 3_2 started, 11 ms after a friend's key item went into its bag. Two crashes of 2026-11-27 and -28 had looked
+the same and were put down to loading. **Cause:** the mod put items in the bag and took them out around `UpdateBehavior`; repeated, that
+crashed a bot within about a hundred changes, each time releasing an object in whatever ran next (the camera, the tutorial lists, the
+game's own clean-up), so one change rarely shows it. Not the cause: how the new item is held, or making an item without adding it.
+**Fix:** every change to a bag (key items, gifts, discarded ammo, weapons and Lei put back after a load) runs inside the inventory's own
+update, `app.InventoryManager.doUpdate` (`coop8_bag_jobs` in coop8_items.lua, coop8_kit.lua). **Tested:** `t_bag_stress.py`: the old code
+crashed each time it ran, the new one did 3,600 changes; `t_bag_update` (in the suite). After the fix: the suite 115/130 PASS, 15 SKIP, 0 FAIL;
+`t_give_e2e`, `t_drop_e2e`, `t_story_box`, `t_kit_load` pass. Whether past crashes in playtests were this one
+isn't known. Other calls that add things to the game's lists (an item put on the ground, enemies brought out) haven't been stressed so.
+
 ## Playtest 2026-12-05: found and fixed (v0.5.9)
 
 Owner in third person as Chris (coat), host; the friend in first person, guest. Both logs, the friend's crash log and the friend's video. Tests in dev/bottest (snip/*.lua through run_tests.py; *.py with two bots, some with real keys).
@@ -125,7 +145,7 @@ Found by reading other RE Engine co-op mods (`dev/re8_coop_map/other_mods.md`), 
 
 ## Not shared yet (to do, roughly in order)
 - **The host's world for the guest** (below): parties of 3-4 (CoopNet's world lane goes to friend 1 only), the DLC, a guest with
-  no save, keeping story progress made in the host's world. Not tried: over real Steam, Chris, other chapters than 2.
+  no save, keeping story progress made in the host's world. Not tried: over real Steam.
 
 | What | Notes so far |
 |---|---|

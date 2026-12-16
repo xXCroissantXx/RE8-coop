@@ -83,8 +83,23 @@ end
 -- Inventory changes from the friend wait for a safe moment (2026-11-28). Two crashes (c0000005 inside re8.exe)
 -- came right after createAndAddItem: copy A 1 ms after a key item was added (2026-11-27 23:34), and copy B 7 ms
 -- after a re-sync key item was added while B was still loading its save (2026-11-28 19:03, drop-in test). So the
--- friend's key items are queued and put in (or taken out) one at a time, INV_GAP s apart, on the game's own update
--- (re.on_pre_application_entry "UpdateBehavior", not the draw callback), and only in play with no scene running.
+-- friend's key items are queued and put in (or taken out) one at a time, INV_GAP s apart, only in play with no scene
+-- running. That wasn't enough: a third one came 11 ms after a key item (bot B, Chapter 3_2, 2026-12-15). What mattered is
+-- WHERE the bag is changed: around UpdateBehavior (before or after it) the game crashed within about a hundred changes,
+-- releasing an object in whatever came next; inside the inventory's own update (app.InventoryManager.doUpdate) 600 of 600
+-- went well, added or taken out (t_bag_stress.py). Making an item without putting it in, and reading the bag, were fine.
+-- So every change to a bag is a job run there: coop8_bag_jobs (here and in coop8_kit.lua).
+coop8_bag_jobs = coop8_bag_jobs or {}                  -- [script] = function, each run once per update of the inventory
+if not coop8_bag_hooked then
+    coop8_bag_hooked = true
+    local mt = sdk.find_type_definition("app.InventoryManager"):get_method("doUpdate")
+    sdk.hook(mt, function() end, function(r)            -- (a void method; never skipped)
+        coop8_bag_updating = true                       -- (for the tests)
+        for _, job in pairs(coop8_bag_jobs) do pcall(job) end
+        coop8_bag_updating = false
+        return r
+    end)
+end
 I.inv_queue = I.inv_queue or {}
 local INV_GAP = 0.3
 local function queue_inv(kind, item, count, why)
@@ -411,10 +426,10 @@ local function apply_inv(q)
     end
 end
 local inv_t = 0
-re.on_pre_application_entry("UpdateBehavior", function()
+coop8_bag_jobs.items = function()
     if coop8_items_gen ~= GEN or #I.inv_queue == 0 then return end
     local now = os.clock()
-    if now - inv_t < INV_GAP then return end
+    if now - inv_t < (coop8_items_test_gap or INV_GAP) then return end
     local okm, ready = pcall(function()
         -- settled (coop8_story.lua: in play 6 s, no chapter change for 10 s), no scene running
         local ok_play = coop8_settled ~= nil and coop8_settled(now) or (coop8_settled == nil and (coop8_in_play == nil or coop8_in_play()))
@@ -425,7 +440,7 @@ re.on_pre_application_entry("UpdateBehavior", function()
     local q = table.remove(I.inv_queue, 1)
     local ok, err = pcall(apply_inv, q)
     if not ok then log("inventory change error: " .. tostring(err)) end
-end)
+end
 
 -- Discarded items go to the friend (2026-11-30, owner: "make the items drop for other players when you hit discard in
 -- your inventory like in re7", then "on their ground, else in their bag"). Village lets only ammo be thrown away: the
