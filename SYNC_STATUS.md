@@ -94,7 +94,7 @@ Last update: 2026-12-05 evening, v0.5.9: the fixes from the 2026-12-05 playtest 
   elsewhere the guest keeps its own. 2_8 and 3_3 can't be started that way.
 - **Found by it, in v0.5.10 too:** Chapter 1's world was refused as unreadable (a limit of 100 records; it has 74). And the next part.
 
-## The guest's co-op save (2026-12-16, not released yet)
+## The guest's co-op save (2026-12-16, v0.5.12)
 `coop8_coopsave.lua`; design: `docs/superpowers/specs/2026-12-16-coop-save-slot-design.md`.
 - **The list:** `coop8_coopsaves.txt`: slot, host (the session owner's id, or without a session CoopNet's friend), time stamp, chapter,
   main flow step. A slot counts only while the game's own time stamp for it is the listed one: saved over by the player's
@@ -119,7 +119,7 @@ Last update: 2026-12-05 evening, v0.5.9: the fixes from the 2026-12-05 playtest 
   (one bot), `t_coopsave_play.py`, `t_coopsave_soak.py` (two). One real write (`t_coopsave_real.py`, slot 20, 2026-12-16): same
   time stamp after a relaunch, loaded with and without the mod at the same place, step and Lei. **Not tested: two people.**
 
-## A guest with no save (2026-12-16, not released yet)
+## A guest with no save (2026-12-16, v0.5.13)
 
 A player who has never saved joins straight into the host's world. Design: `docs/superpowers/specs/2026-12-16-no-save-guest-design.md`.
 - **How:** `requestLoadGameJump(false)` without a `StartLoad` before it makes the game put in an empty list of records; the mod puts the
@@ -142,7 +142,7 @@ A player who has never saved joins straight into the host's world. Design: `docs
 - **Tests** (nothing written; the bots' saves hidden from the game, `snip/ns_hide.lua`): `t_nosave_rules`, `_swap`, `_start`, `_retry` (in
   the suite), `t_nosave_join.py`, `t_nosave_pause.py` (two bots). **Not tested: an account really without saves, two people.**
 
-## Lists that read as empty now and then (found 2026-12-16, fixed after v0.5.12)
+## Lists that read as empty now and then (found 2026-12-16, fixed in v0.5.13)
 
 - About 1 call in 1000, REFramework gives a list (an array from `findComponents`, say) as a plain object without `get_elements`
   (54 of 56358 calls, bot B). 28 places in 15 scripts took that for an empty list, for that one look: the story flows (joining,
