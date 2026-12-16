@@ -82,8 +82,8 @@ What is shared:
 - **Invite a friend**, **Leave session**, **Join a friend** (as before, without a session).
 
 Joining a session from this page (Quick join, Search sessions, Invites) while its host is already playing starts your
-game at once, with no Continue to press; with no save you're asked about a new game. (Joining from the F9 or pause
-menu while you play just puts you together.)
+game at once, with no Continue to press. You don't need a save: without one you start in the host's world, with a copy of
+the host's bag. (Joining from the F9 or pause menu while you play just puts you together.)
 
 **In the host's world:** a guest who joins from the main menu gets a copy of the host's world as it is at that moment
 (their chapter, story, doors, items and puzzles) and starts where the host stands. You keep your own weapons, items,
@@ -106,8 +106,9 @@ your co-op save with this host.
 Already playing, or in another chapter than the host?
 **F9** (or the pause menu's Session page) > **Load the host's world** does the same;
 it asks first. If the host's game can't send its world (an older version of the mod, a long cutscene), you're told and
-start from your own latest save. To always start from your own save: **F9 > Settings > Joining**. You need a save of
-your own to start from; for now this works between two players (not for the third and fourth), and not in the DLC.
+start from your own latest save. To always start from your own save: **F9 > Settings > Joining**. With no save
+at all there is nothing else to start from: you stay at the main menu and can leave the session and join again. For now
+this works between two players (not for the third and fourth), and not in the DLC.
 
 No SteamID is needed for sessions. A Public session shows your Steam name and chapter to anyone with the mod; Leave
 session ends it. While you host (or are in) a session, only the two of you in it are linked: a friend you entered in

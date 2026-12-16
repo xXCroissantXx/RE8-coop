@@ -2293,6 +2293,28 @@ public class CoopNet
         File.Move(tmp, path, true);
     }
 
+    // How many game saves are on the disk (a guest with none, 2026-12-16): every .bin in remote/win64_save but data00-1.bin,
+    // the settings, which every player has. "-": not known (no Steam, no settings file there: maybe not the right folder).
+    static string s_saveFiles = "-";
+    static long s_saveFilesT = -10000;
+    static string SaveFiles()
+    {
+        long now = Environment.TickCount64;
+        if (now - s_saveFilesT < 2000) return s_saveFiles;
+        s_saveFilesT = now;
+        s_saveFiles = "-";
+        try
+        {
+            var local = s_steamReady ? Steam.UserDataFolder() : null;
+            if (string.IsNullOrEmpty(local)) return s_saveFiles;
+            var dir = Path.Combine(Path.GetDirectoryName(local.TrimEnd('\\', '/')), "remote", "win64_save");
+            if (!File.Exists(Path.Combine(dir, "data00-1.bin"))) return s_saveFiles;
+            s_saveFiles = (Directory.GetFiles(dir, "*.bin").Length - 1).ToString();
+        }
+        catch { }
+        return s_saveFiles;
+    }
+
     static void WriteStatus(string state)
     {
         string text;
@@ -2309,7 +2331,7 @@ public class CoopNet
             for (int k = 2; k <= MaxSlots; k++)
                 if (IsSteam && s_slot[k] != 0) text += $"peer{k}=steam:{s_slot[k]}\npeer{k}Name={Steam.PeerName(s_slot[k])}\n";
             if (s_cfg.mode == "bot") text += $"botCount={Math.Max(1, Math.Min(MaxSlots, s_cfg.botCount))}\n";
-            text += $"lastCommand={s_lastCommand}\nlastBackup={s_lastBackup}\nbackups={s_backupCount}\nversion={Version}\nevSent={s_evSent}\nevRecv={s_evRecv}\nsnapSent={s_snapSent}\nsnapRecv={s_snapRecv}\n"
+            text += $"lastCommand={s_lastCommand}\nlastBackup={s_lastBackup}\nbackups={s_backupCount}\nsaveFiles={SaveFiles()}\nversion={Version}\nevSent={s_evSent}\nevRecv={s_evRecv}\nsnapSent={s_snapSent}\nsnapRecv={s_snapRecv}\n"
                 + $"evPartial={s_evPartial}\nsnapPartial={s_snapPartial}\nsnapTooBig={s_snapTooBig}\n";
             // snapshots in parts (2026-12-02): sent, put together, lost a part; and whether this plugin sends parts now
             text += $"snapParts={s_snapParts}\nsnapJoined={s_snapJoined}\nsnapLost={s_snapLost}\nsnapPartsOn={partsOn}\n";

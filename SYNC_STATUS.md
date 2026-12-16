@@ -119,6 +119,29 @@ Last update: 2026-12-05 evening, v0.5.9: the fixes from the 2026-12-05 playtest 
   (one bot), `t_coopsave_play.py`, `t_coopsave_soak.py` (two). One real write (`t_coopsave_real.py`, slot 20, 2026-12-16): same
   time stamp after a relaunch, loaded with and without the mod at the same place, step and Lei. **Not tested: two people.**
 
+## A guest with no save (2026-12-16, not released yet)
+
+A player who has never saved joins straight into the host's world. Design: `docs/superpowers/specs/2026-12-16-no-save-guest-design.md`.
+- **How:** `requestLoadGameJump(false)` without a `StartLoad` before it makes the game put in an empty list of records; the mod puts the
+  host's 848 in. In play ~12 s later, from the main menu, the game over screen and from a game being played. The host's statistics and
+  tutorial records are emptied first (in place: records made by the mod were ignored by the game).
+- **"No saves" is three yeses** (`coop8_coopsave_none`): no used slot in the game's own table, a main menu with New Game but neither
+  Continue nor Load Game the last time it was open, and no `.bin` but `data00-1.bin` in the Steam folder (CoopNet: `saveFiles=`). One no
+  or "not known": today's way. The answers are in the log when they change ("no used slot: ...").
+- **Once in the host's world without a save**, that is kept beside "in the host's world" (`coop8_hostworld.txt`: "no save under it"): after
+  "Reset scripts", or when one look fails, only the game's own table is asked. Otherwise a Restart went to the game's own, which
+  hangs, and the first typewriter save could be refused (found by the review). Gone with the first save.
+- A load asked for without a save counts only while the game has read none (0 records; a real save has hundreds): if its jump never
+  came, the player's next own load stays their own.
+- **The world is tried once before the jump**, because an empty load can't be left: the loading screen runs for good and takes no
+  other jump (bot A). If putting it in still fails then, it is done again record by record; failing that: close the game.
+- **The view:** the jump writes the view of the last game played into `isBootTPSModeFlg`, over what was set before it. The player's is
+  set right after the jump.
+- **Restart:** the game's own, with nothing on the disk to read, hangs behind its error box. The mod skips it (the four handlers return
+  nothing) and loads the host's world again, with the guest's things. After the first save everything is the ordinary way.
+- **Tests** (nothing written; the bots' saves hidden from the game, `snip/ns_hide.lua`): `t_nosave_rules`, `_swap`, `_start`, `_retry` (in
+  the suite), `t_nosave_join.py`, `t_nosave_pause.py` (two bots). **Not tested: an account really without saves, two people.**
+
 ## Lists that read as empty now and then (found 2026-12-16, fixed after v0.5.12)
 
 - About 1 call in 1000, REFramework gives a list (an array from `findComponents`, say) as a plain object without `get_elements`

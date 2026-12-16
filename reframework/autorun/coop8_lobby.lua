@@ -540,6 +540,13 @@ local function menu_types()
     end
     return out
 end
+-- Does the game's own main menu offer a save (Continue, Load Game)? Without one it has neither (bot A, 2026-12-16). Kept
+-- from the last time it was open, as there is no menu in play; nil: not seen yet, or its list isn't filled.
+function coop8_lobby_menu_save()
+    local t = menu_types()
+    if t[MENU_TYPE.new] then coop8_menu_save_seen = t[MENU_TYPE.continue] == true or t[MENU_TYPE.load] == true end
+    return coop8_menu_save_seen
+end
 function coop8_lobby_start_lines(menu)
     if menu ~= "main" then return {} end
     local s = coop8_session()
@@ -632,11 +639,12 @@ end
 -- be had - this runs again from follow_start, with L.world saying which. The same Continue then loads it.
 local start_as_guest, follow_start     -- (below)
 local WORLD_FOR = 90                   -- s a world that came (or didn't) counts for the start
-local function guest_continue(host)
+-- bare: a guest with no save at all (2026-12-16): the host's world is all there is to load, whatever F9's Joining says.
+local function guest_continue(host, bare)
     local w = L.world
     L.world = nil
     if w and (w.host ~= host or os.clock() - w.t > WORLD_FOR) then w = nil end
-    if not w and coop8_join_world ~= "own" and coop8_hostworld_ask then
+    if not w and (bare or coop8_join_world ~= "own") and coop8_hostworld_ask then
         L.guest = { phase = "world", t = os.clock(), said = os.clock(), host = host }
         say("Getting " .. host .. "'s world...")
         coop8_hostworld_ask("starting with the host", host, function(ok, why)
@@ -649,6 +657,17 @@ local function guest_continue(host)
     end
     to_game_list()
     local tps = tps_now()
+    if bare then
+        local function no(why)
+            L.guest = nil
+            say("Couldn't get " .. host .. "'s world: " .. tostring(why) .. ". Leave the session and join again.")
+        end
+        if not (w and w.ok) then return no(w and w.why or "no answer from their game") end
+        L.guest = { phase = "loading", t = os.clock(), host = host, bare = true }
+        say("Loading " .. host .. "'s world...")
+        if not coop8_hostworld_load_bare(tps, false, function(ok) if not ok then no("it couldn't be read") end end) then no("it couldn't be read") end
+        return
+    end
     local theirs = w ~= nil and w.ok and coop8_hostworld_arm(false)
     if coop8_coopsave_aim then coop8_coopsave_aim(theirs and "coop" or "own", theirs and coop8_hostworld.text_host or nil) end
     local ok = coop8_gamemenu_call ~= nil and coop8_gamemenu_call("main", "onContinueDecide") == true
@@ -801,15 +820,22 @@ local function deferred_step()
     log("the screen over the main menu closed: following " .. D.host .. "'s start")
     start_as_guest(D.kind, D.host)
 end
+-- How a guest follows. kind: what the host did; saved: the menu offers Continue; none: surely no saves at all. Pure.
+function coop8_lobby_guest_way(kind, saved, none)
+    if kind == "new" then return saved and "ask_new" or "new" end
+    return saved and "continue" or none and "bare" or "ask"
+end
 start_as_guest = function(kind, host)
-    if kind == "new" then
-        if has_save() then
-            L.asking = true
-            to_game_list()
-            if coop8_gamemenu_open then coop8_gamemenu_open("main", ask_page(host)) end
-            say(host .. " is starting a new game")
-        else guest_new(host) end
-    elseif has_save() then guest_continue(host)
+    local saved = has_save()
+    local way = coop8_lobby_guest_way(kind, saved, not saved and coop8_coopsave_none ~= nil and safe(coop8_coopsave_none) == true)
+    if way == "new" then guest_new(host)
+    elseif way == "ask_new" then
+        L.asking = true
+        to_game_list()
+        if coop8_gamemenu_open then coop8_gamemenu_open("main", ask_page(host)) end
+        say(host .. " is starting a new game")
+    elseif way == "continue" then guest_continue(host)
+    elseif way == "bare" then guest_continue(host, true)
     else
         L.asking = true
         to_game_list()
@@ -899,7 +925,8 @@ local function guest_step(now)
         L.guest = nil
         if coop8_hostworld_disarm then coop8_hostworld_disarm("still at the main menu") end
         if coop8_coopsave_load_next then coop8_coopsave_load_next(nil) end
-        say("Couldn't load your save: pick Continue to join " .. G.host)
+        if G.bare then say("Couldn't load " .. G.host .. "'s world. Leave the session and join again.")
+        else say("Couldn't load your save: pick Continue to join " .. G.host) end
     elseif now - G.t > GUEST_FORGET then
         L.guest = nil
     end
@@ -923,6 +950,7 @@ re.on_frame(function()
         if now - tick_t < 0.5 and now >= tick_t then return end
         tick_t = now
         if coop8_gamemenu_register then coop8_gamemenu_register("main", coop8_lobby_root_page) end
+        if not in_play() then coop8_lobby_menu_save() end
         local st = coop8_session().state
         if st == "joined" and L.prev_state ~= "joined" then
             -- a start from before we joined is never acted on (RF5): the newest event there is now, not acted on

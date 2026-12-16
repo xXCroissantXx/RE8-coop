@@ -94,8 +94,24 @@ local C = coop8_coopsave
 C.list = C.list or coop8_coopsave_parse(safe(fs.read, LIST_FILE))
 
 local SERVICE = sdk.find_type_definition("via.storage.saveService.SaveService")
--- the used slots' time stamps, 0 to 20: { [slot] = stamp }; nil when the game's table can't be read whole
-function coop8_coopsave_stamps()
+-- No saves at all? (a friend who has just installed the game, 2026-12-16) Three have to say so: the game's table of slots
+-- (used: how many; idle: it isn't reading or writing), its main menu (menu: it offered a save) and the save folder (disk:
+-- how many files). One "there is", or one not known: no. mark: in the host's world since all three said so (kept on the disk):
+-- the table alone says whether there is one since. Pure: -> true, or false and which one.
+function coop8_coopsave_none_rule(a)
+    if a.used ~= 0 then return false, "slots" end
+    if a.mark == true then return true end
+    if a.idle ~= true then return false, "busy" end
+    if a.menu ~= false then return false, "menu" end
+    if a.disk ~= 0 then return false, "files" end
+    return true
+end
+-- the save files CoopNet counts (coopnet_status.txt); nil: not known
+function coop8_coopsave_disk()
+    return math.tointeger(tonumber(("\n" .. (safe(fs.read, "coopnet_status.txt") or "")):match("\nsaveFiles=(%d+)")))
+end
+-- the game's own table: the used slots' time stamps, 0 to 20; nil when it can't be read whole
+local function table_stamps()
     local ok, out = pcall(function()
         local find, t = SERVICE:get_method("findSaveFileDetailTbl"), {}
         for n = 0, LAST do
@@ -108,7 +124,32 @@ function coop8_coopsave_stamps()
         end
         return t
     end)
-    return ok and next(out) ~= nil and out or nil        -- (nobody is in play without a single save: none at all is "not read yet")
+    return ok and out or nil
+end
+local function none(t)
+    local a = { used = t and 0, idle = safe(function() return SERVICE:get_method("get_SaveState"):call(nil) end) == 1,
+        menu = coop8_lobby_menu_save and safe(coop8_lobby_menu_save), disk = coop8_coopsave_disk(),
+        mark = coop8_hostworld ~= nil and coop8_hostworld.borrowed == true and coop8_hostworld.nosave == true }
+    for _ in pairs(t or {}) do a.used = a.used + 1 end
+    if t and a.used > 0 and coop8_hostworld_has_save then coop8_hostworld_has_save() end
+    local yes, why = coop8_coopsave_none_rule(a)
+    if t and a.used == 0 then                            -- (a friend's log says which of them wasn't sure)
+        local line = string.format("no used slot: %s (idle %s, menu offers a save %s, files %s)", yes and "a player without saves" or "not sure, " .. why,
+            tostring(a.idle), tostring(a.menu), tostring(a.disk))
+        if line ~= C.none_said then C.none_said = line log(line) end
+    end
+    return yes
+end
+function coop8_coopsave_none() return none(table_stamps()) end
+-- the used slots' time stamps, 0 to 20: { [slot] = stamp }; empty only for a player who surely has no saves; nil when the
+-- game's table can't be read whole, or isn't read yet
+function coop8_coopsave_stamps()
+    local t = table_stamps()
+    if t and next(t) ~= nil then
+        if coop8_hostworld_has_save then coop8_hostworld_has_save() end
+        return t
+    end
+    return t and none(t) and t or nil
 end
 -- Whose world: the session's host, or without a session the friend CoopNet talks to (status: for the tests). nil: not known.
 function coop8_coopsave_host(status)
