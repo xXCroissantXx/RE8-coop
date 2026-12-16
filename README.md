@@ -87,10 +87,24 @@ menu while you play just puts you together.)
 
 **In the host's world:** a guest who joins from the main menu gets a copy of the host's world as it is at that moment
 (their chapter, story, doors, items and puzzles) and starts where the host stands. You keep your own weapons, items,
-Lei and files (in Chapter 1 and as Chris you get a copy of the host's bag instead). **Your game isn't saved while you're there**: no autosaves, and the typewriter is off, so your own save
-stays as it was before you joined, and what you did there is kept in the host's save only. If you die or choose
-Restart, you come back in the host's world. If the host leaves, you can play on, but nothing is saved. Loading one of your own saves takes you back to your own. Already playing, or
-in another chapter than the host? **F9** (or the pause menu's Session page) > **Load the host's world** does the same;
+Lei and files (in Chapter 1 and as Chris you get a copy of the host's bag instead). If you die or choose Restart, you
+come back in the host's world. If the host leaves, you can play on. Loading one of your own saves takes you back to
+your own game.
+
+**Keeping your co-op progress:** the first time, save at a **typewriter** in the host's world and pick an **empty slot**.
+That slot is your **co-op save** with this host, and checkpoints save there too from then on. Until you've done that,
+nothing from the host's world is saved. Your own saves can't be picked there: the mod refuses any used slot that isn't
+your co-op save with this host.
+- **Joining the same host again:** you get their world as it is then, with the items from your co-op save.
+- **Playing on alone:** main menu > **Co-op** > **Continue co-op game**, or load that slot like any other save.
+- **Lei, weapons and upgrades** from co-op stay in the co-op save; your own game keeps its own.
+- If the host's world is at an earlier point than your co-op save, checkpoints don't save over it. You still can, at a
+  typewriter.
+- The mod's list of co-op saves is on this PC only. On another PC (Steam Cloud), or with the mod off, that slot loads like
+  any other save, and then checkpoints go to your normal autosave.
+
+Already playing, or in another chapter than the host?
+**F9** (or the pause menu's Session page) > **Load the host's world** does the same;
 it asks first. If the host's game can't send its world (an older version of the mod, a long cutscene), you're told and
 start from your own latest save. To always start from your own save: **F9 > Settings > Joining**. You need a save of
 your own to start from; for now this works between two players (not for the third and fourth), and not in the DLC.

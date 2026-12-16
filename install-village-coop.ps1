@@ -70,6 +70,7 @@ $OurFiles = @(
     "reframework\autorun\coop8_menu.lua",
     "reframework\autorun\coop8_weapons.lua",
     "reframework\autorun\coop8_hostworld.lua",
+    "reframework\autorun\coop8_coopsave.lua",
     "reframework\autorun\coop8_items.lua",
     "reframework\autorun\coop8_goals.lua",
     "reframework\autorun\coop8_carry.lua",

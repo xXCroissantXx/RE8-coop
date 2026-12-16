@@ -3,31 +3,10 @@
 1. the host plays: the guest (A) gets the host's world first, then its Continue loads it: at the host's place, same view;
 2. F9's Joining on "My own save": its own latest save, nothing asked of the host;
 3. the host can't give it (in a scene) or doesn't answer: told why, its own save; the next join asks anew."""
-import sys, time
+import os, sys, time
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from hwlib import *  # noqa: F401,F403
-TPS = "tps" in sys.argv[1:]
-FAKE = ('coop8_session_fake = { state = "%s", type = "public", lobby = "109775241000000001", owner = "2", '
-        'owner_name = "Bot B", peer = "2", peer_name = "Bot B", members = 2, error = "-" } return 1')
-
-
-def to_menu(c):
-    lua(c, "local stm = sdk.get_managed_singleton('app.SceneTransitionManager') return tostring(pcall(stm.call, stm, 'requestMainMenuJump', false))")
-    sp.wait_gui(c, "GUITitle", 120)
-    for _ in range(6):
-        sp.gui_call(c, "app.GUITitle", "onMainMenu")
-        if sp.wait_gui(c, "GUIMainMenu", 15):
-            time.sleep(4)
-            return True
-    return False
-
-
-def join(setting):
-    lua("A", FAKE % "none")
-    time.sleep(1.5)
-    lua("A", "coop8_join_world = '%s' sdk.get_managed_singleton('app.GameRecordManager'):call('setTPSMode', %s) "
-             "coop8_lobby_note_join('109775241000000001', 'Chapter 2-1') return 1" % (setting, "true" if TPS else "false"))
-    lua("A", FAKE % "joined")
-
+from t_hostworld_menu_lib import TPS, FAKE, to_menu, join
 
 before = saves()
 lua("B", "BOT_WALK.follow2 = false coop8_join_state.role = 'host' return 1")
@@ -37,6 +16,7 @@ for name, setting, scene in (("host in a scene", "host", "scene"), ("no answer",
         lua("B", "HW_EVENT = coop8_hostworld_on_event coop8_hostworld_on_event = function() end return 1")
     if scene == "scene":
         lua("B", "HW_REFUSE = coop8_hostworld_refuse coop8_hostworld_refuse = function() return 'scene' end return 1")
+    lua("B", "coop8_join_force('host') coop8_join_state.role = 'host' return 1")      # (a real session decides it)
     s0, t = info("A")["swaps"], time.time()
     join(setting)
     want = setting == "host" and not scene
@@ -56,5 +36,6 @@ for name, setting, scene in (("host in a scene", "host", "scene"), ("no answer",
     lua("A", "BOT_WALK.follow2 = false return 1")
     to_menu("A")
 lua("A", "coop8_session_fake = nil coop8_join_world = 'host' return 1")
+lua("B", "coop8_join_force(nil) return 1")
 check("saves unchanged", saves() == before)
 sys.exit(done("THWM"))

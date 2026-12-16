@@ -377,7 +377,7 @@ local WORLD = { label = function() return "World check", WORLD_TEXT[S.world_chec
     run = function() S.world_check = WORLD_NEXT[S.world_check] or "fix" apply() save() end }
 coop8_menu_world_check_item = WORLD          -- (for the tests)
 local JOINING = { label = function() return "Joining", S.join_world == "own" and "My own save" or "The host's world" end,
-    hint = "From the main menu into a host's game: a copy of their world, with your items and not saved, or your own latest save.",
+    hint = "From the main menu into a host's game: a copy of their world with your items, or your own latest save.",
     run = function() S.join_world = S.join_world == "own" and "host" or "own" apply() save() end }
 coop8_menu_joining_item = JOINING            -- (for the tests)
 local LEAVE = { label = function() return "Leave co-op" end, hint = "Stops sharing (and leaves a session). Your game keeps going.",

@@ -74,10 +74,10 @@ Last update: 2026-12-05 evening, v0.5.9: the fixes from the 2026-12-05 playtest 
 - **In:** the guest's next load (Continue, or "latest" in play) has its records changed for the host's in a pre-hook on
   `SaveLoadManager.PreApplySaveData`; kept: bag, box, Lei, files, records, health, weapons. Then the join starts again
   (`coop8_join_after_world`).
-- **Saving off there:** `SaveLoadManager.SaveViaStart` is skipped for game slots (the system save goes on), the typewriter doesn't open.
+- **Saving off there:** `SaveLoadManager.SaveViaStart` is skipped for game slots (the system save goes on), except for the guest's co-op save (next part).
   On until an own save is loaded, a new game or the main menu; kept over a reset of the scripts (`coop8_hostworld.txt`).
 - **Restart / a real death** there: the newest copy again (asked for when the guest goes down, and every 5 minutes). With the
-  host gone, the guest is told nothing is saved, and its own game copies the world every 5 minutes instead.
+  host gone, the guest is told so, and its own game copies the world every 5 minutes instead.
 - **Home again:** `coop8_kit.lua` doesn't follow Lei and weapons while there: the own save's come back as they were.
 - **Refused:** a host in the DLC or The Mercenaries, in a scene, loading, or itself a guest; a world with a record missing.
 - **Tests:** `t_hostworld_rules`, `_copy`, `_join` (in the suite); two bots: `t_hostworld_play.py` (25 checks; host in the village
@@ -93,6 +93,31 @@ Last update: 2026-12-05 evening, v0.5.9: the fixes from the 2026-12-05 playtest 
   Whose bag: in Chapter 1 and as Chris the guest gets a copy of the host's (the game gives those characters a bag of their own);
   elsewhere the guest keeps its own. 2_8 and 3_3 can't be started that way.
 - **Found by it, in v0.5.10 too:** Chapter 1's world was refused as unreadable (a limit of 100 records; it has 74). And the next part.
+
+## The guest's co-op save (2026-12-16, not released yet)
+`coop8_coopsave.lua`; design: `docs/superpowers/specs/2026-12-16-coop-save-slot-design.md`.
+- **The list:** `coop8_coopsaves.txt`: slot, host (the session owner's id, or without a session CoopNet's friend), time stamp, chapter,
+  main flow step. A slot counts only while the game's own time stamp for it is the listed one: saved over by the player's
+  own game, it comes off the list. Written only after the slot's stamp moved; until then the write is noted in
+  `coop8_coopsave_pending.txt`, before the disk, so a crash in between loses nothing (found by the review). Still listed with
+  another stamp (another PC, the mod off) = in doubt: co-op, no checkpoints, told to save in an empty slot.
+- "Behind" compares the chapter and its main flow's number in the game's own progress list (ProgressiveNumberList): the loaded
+  flows read empty for a frame now and then (12 of 17612), which looked like step 0.
+- **The gate**, at `SaveLoadManager.SaveViaStart` (the last step before the disk): in the host's world or a co-op save only an empty
+  slot or this host's co-op save. Slots that can't be read, a host not known, a script that fails: nothing is written.
+- **Checkpoints:** slot 0 becomes the co-op save's in a pre-hook on `StartSave`; held back while the host's world is at an earlier
+  point than the save (said once).
+- **Typewriter:** opens there. A refused slot ends `SlotSaveFlow` as the screen's own Close does (`checkend` answers 2, slot -2).
+  Never `SaveLoadFlowManager.requestCloseSaveloadgui`: it sends the game to the title screen.
+- **Loads:** Continue and every Restart ask for slot -1, read from the disk; the game picks (slot 0 with a newer slot 20 there, the
+  system save blocked), so the mod goes by the slot really loaded. A pre-hook on `StartLoad` sends the next one to
+  the co-op save (joining, "Continue co-op game", a Restart in one) or the newest own save (a Restart anywhere else too).
+  Another host in the session doesn't refresh the copy of this world: their world would get this one's things. After a load `<slotIndex>k__BackingField` is
+  the slot really loaded: listed = in a co-op save, else the own game. Kept over a reset of the scripts (`coop8_coopsave_now.txt`).
+- **Lei, weapons, upgrades:** `coop8_kit.lua` keeps a record for each co-op save (`coop8_kit_slot<n>.txt`) besides the own one.
+- **Tests** (nothing written to disk): `t_coopsave_rules`, `_state`, `_menu`, `_write`, `_kit` (in the suite), `t_coopsave_typewriter.py`
+  (one bot), `t_coopsave_play.py`, `t_coopsave_soak.py` (two). One real write (`t_coopsave_real.py`, slot 20, 2026-12-16): same
+  time stamp after a relaunch, loaded with and without the mod at the same place, step and Lei. **Not tested: two people.**
 
 ## Bag changes could crash the game (found 2026-12-15, fixed in v0.5.11)
 

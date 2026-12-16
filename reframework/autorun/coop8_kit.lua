@@ -20,6 +20,8 @@
 -- InventoryManager.applyCustomizeParameter() make the game use them. A weapon is added with
 -- InventoryManager.createItemCore(id, 1, 0, 0) and Inventory.addItem(work, false, false, false): createAndAddItem, fine
 -- for ammo, returned nothing for a GM 79 (bot A, 2026-11-30).
+-- A co-op save (coop8_coopsave.lua, 2026-12-16) has a record of its own, coop8_kit_slot<n>.txt, which works the same way:
+-- what we earn in the host's world stays there. In the host's world before the first save there, nothing is recorded.
 -- SAFETY: nothing during a load or a scene change; everything in pcall; the inventory is looked up again every time.
 
 local GEN = (coop8_kit_gen or 0) + 1
@@ -37,6 +39,7 @@ local OLD = coop8_kit
 coop8_kit = { rec = OLD and OLD.rec or nil, player = nil, wanted = OLD and OLD.wanted or false, reset = OLD and OLD.reset or false,
     applied = false, settle_t = nil, read_t = 0, puts = OLD and OLD.puts or 0, passes = 0, tries = {} }
 local K = coop8_kit
+K.src = OLD and OLD.src or nil             -- whose record K.rec is: "own" or a co-op save's slot
 
 -- The record: { [inventory name] = { money = n, weapons = { [item id] = { levels = { n... }, parts = { { id, active }... },
 -- perf = bool, att = bool } } } }, as text:
@@ -80,11 +83,20 @@ local function parse(text)
     end
     return rec
 end
+local function file_of(src) return src == "own" and FILE or "coop8_kit_slot" .. src .. ".txt" end
 local function save_rec()
-    local ok = pcall(fs.write, FILE, serialize(K.rec))
-    if not ok then log("couldn't write " .. FILE) end
+    local f = file_of(K.src)
+    local ok = pcall(fs.write, f, serialize(K.rec))
+    if not ok then log("couldn't write " .. f) end
 end
-if not K.rec then K.rec = parse(safe(fs.read, FILE)) or {} end
+local function read_rec(src) K.src, K.rec = src, src ~= "none" and parse(safe(fs.read, file_of(src))) or {} end
+if not K.rec or not K.src then read_rec("own") end
+-- whose things these are: "own", a co-op save's slot, nil (the host's world, not saved yet), "none" (a save in doubt: no record)
+local function source()
+    if coop8_coopsave_kit then return coop8_coopsave_kit() end
+    if coop8_hostworld and coop8_hostworld.borrowed then return nil end
+    return "own"
+end
 
 local function list_items(list)
     local out = {}
@@ -302,6 +314,12 @@ function coop8_kit_on_new_player(addr, now)
     if coop8_kit_gen ~= GEN then return end
     K.player, K.applied, K.settle_t, K.retry_t = addr, false, now + SETTLE, nil
 end
+-- the first save of this co-op world in that slot: its record starts from the bag as it is
+function coop8_kit_on_coop_save(slot)
+    if coop8_kit_gen ~= GEN or K.src == slot then return end
+    K.src, K.rec, K.read_t = slot, {}, 0
+    log("slot " .. slot .. " has a record of its own from here on")
+end
 local function steady()
     if coop8_in_play and not coop8_in_play() then return false end
     local stm = sdk.get_managed_singleton("app.SceneTransitionManager")
@@ -318,8 +336,10 @@ local function step(now)
     local inv = im and safe(im.call, im, "get_activeInventory")
     if not inv then return end
     local n = inv_name(im)
+    local src = source()
     if not K.applied then
         if now < K.settle_t then return end
+        if K.src ~= (src or "own") or not K.rec then read_rec(src or "own") end
         if K.reset then K.rec, K.reset = {}, false end
         local sec = K.rec[n]
         if K.wanted and sec then
@@ -334,8 +354,9 @@ local function step(now)
         K.read_t = 0
     end
     if coop8_kit_test_hold then return end          -- (bot tests: the record left as the test set it)
-    -- in the host's world (coop8_hostworld.lua) the record stays our own save's: what we earn or spend there stays there
-    if coop8_hostworld and coop8_hostworld.borrowed then return end
+    -- in the host's world (coop8_hostworld.lua) without a co-op save the record stays our own save's: what we earn or spend
+    -- there stays there. And while another save is being loaded the bag is still the old one's: its things aren't for that record.
+    if src == nil or src == "none" or src ~= K.src then return end
     if now - K.read_t < READ_EVERY then return end
     K.read_t = now
     K.away = gear_stored(im, inv, K.rec[n])

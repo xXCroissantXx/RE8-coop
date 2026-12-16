@@ -41,7 +41,7 @@ local STATE_FILE = "coop8_hostworld.txt"
 local OLD = coop8_hostworld
 coop8_hostworld = { borrowed = OLD and OLD.borrowed or false, text = OLD and OLD.text or nil, mine = OLD and OLD.mine or nil,
     host = OLD and OLD.host or nil, answered = OLD and OLD.answered or {}, n = OLD and OLD.n or 0, swaps = OLD and OLD.swaps or 0,
-    blocked = OLD and OLD.blocked or 0 }
+    blocked = OLD and OLD.blocked or 0, text_host = OLD and OLD.text_host or nil }
 local W = coop8_hostworld
 if not OLD then W.borrowed = (safe(fs.read, STATE_FILE) or ""):find("^in the host's world") ~= nil end
 
@@ -432,7 +432,7 @@ local function host_step(now)
         if J.bad > 0 then return stop(J.bad .. " records couldn't be written") end      -- (never a world with holes)
         W.job = nil
         if not J.stamp then                              -- (a guest on its own in the host's world: our own copy, for a Restart)
-            W.text, W.text_t, W.capture = J.text, now, true
+            W.text, W.text_t, W.capture, W.text_host = J.text, now, true, coop8_coopsave and coop8_coopsave.host or nil
             log(string.format("our own copy of this world: %d records", J.secs))
             return
         end
@@ -462,6 +462,13 @@ local function set_borrowed(on, why)
     if W.borrowed ~= on then log((on and "in the host's world: our saves stay as they are (" or "our own world again: saving as usual (") .. why .. ")") end
     W.borrowed = on
     write_state()
+    if on and coop8_coopsave_enter then coop8_coopsave_enter(W.text_host, nil, false) end
+end
+-- No world of the host's went in: which save is it? (coop8_coopsave.lua: a co-op save or one of our own)
+local function own_loaded()
+    local slot = safe(function() return sdk.get_managed_singleton("app.SaveLoadManager"):get_field("<slotIndex>k__BackingField") end)
+    log("slot " .. tostring(slot) .. " loaded")
+    if coop8_coopsave_loaded then coop8_coopsave_loaded(slot) end
 end
 local function new_stamp()
     W.n = W.n + 1
@@ -504,7 +511,7 @@ end
 local function take(q)
     local body, secs = coop8_hostworld_parcel(((fs.read("coopnet_world_in.txt") or ""):gsub("\r", "")), q.stamp)
     if not body then return false end
-    W.text, W.text_t = body, os.clock()
+    W.text, W.text_t, W.text_host = body, os.clock(), coop8_coopsave_host and coop8_coopsave_host() or nil
     log("the host's world is here: " .. secs .. " records, " .. #body .. " characters")
     return true
 end
@@ -652,7 +659,7 @@ local function on_load()
     local now = os.clock()
     local act = coop8_hostworld_at_load({ arm_t = W.arm_t, borrowed = W.borrowed, retry_t = W.retry_t, world = W.text ~= nil }, now)
     W.arm_t, W.retry_t, W.landing = nil, nil, nil
-    if act == "own" then set_borrowed(false, "a save of our own") return end
+    if act == "own" then set_borrowed(false, "a save of our own") own_loaded() return end
     local ok, e = pcall(swap)
     if ok then
         W.landing = { t = now }
@@ -660,13 +667,15 @@ local function on_load()
     else
         log("the host's world couldn't be used: " .. tostring(e))
         if e == "lost" then                              -- (neither world: nothing of it may be saved)
+            W.text_host = nil                            -- (whose it is isn't known: no slot is written)
             set_borrowed(true, "a load that went wrong")
             say("This load went wrong: load your save again. Nothing is saved until then.")
             return
         end
         set_borrowed(false, "the host's world couldn't be used")
+        own_loaded()
         if coop8_kit_on_jump then coop8_kit_on_jump("load") end        -- (our own save after all: our things as in any load)
-        say("Couldn't load " .. host_name() .. "'s world: this is your own save")
+        say("Couldn't load " .. host_name() .. "'s world: this is your " .. (coop8_coopsave and coop8_coopsave.coop and "co-op save" or "own save"))
     end
 end
 -- The next load is the host's world. keep_bag: our things as they are now (W.mine), else as in the save being loaded.
@@ -687,7 +696,9 @@ function coop8_hostworld_brings() return W.arm_t ~= nil and W.mine ~= nil and os
 local HELPER = sdk.find_type_definition("app.SaveLoadHelper")
 local function helper(n, ...) local m = HELPER:get_method(n) return m and m:call(nil, ...) end
 local function start_load()
-    capture_mine()
+    -- our things: as they are now, or our co-op save's with this host, if we come from our own game
+    local keep = not coop8_coopsave_join or coop8_coopsave_join(W.text_host)
+    if keep then capture_mine() end
     local tps = safe(function() return sdk.find_type_definition("app.UtilApp"):get_method("isTPSGameMode"):call(nil) end)
     local stm = sdk.get_managed_singleton("app.SceneTransitionManager")
     local grm = sdk.get_managed_singleton("app.GameRecordManager")
@@ -698,7 +709,7 @@ local function start_load()
     end
     view()
     helper("StartLoadAuto(System.Object)", nil)
-    W.load = { t = os.clock(), view = view }
+    W.load = { t = os.clock(), view = view, keep = keep }
 end
 local function load_step(now)
     local L = W.load
@@ -712,7 +723,7 @@ local function load_step(now)
     local list = slot and slot:get_field("SaveList")
     if not list or list:call("get_Count") == 0 then say("You need a save of your own first (an autosave is enough)") return end
     L.view()
-    if not coop8_hostworld_arm(true) then return end
+    if not coop8_hostworld_arm(L.keep) then return end
     local stm = sdk.get_managed_singleton("app.SceneTransitionManager")
     if not pcall(stm.call, stm, "requestLoadGameJump", false) then
         coop8_hostworld_disarm("the game didn't take it")
@@ -738,11 +749,11 @@ end
 -- The menus' line and its question. open(page), back(): the menu's own.
 function coop8_hostworld_line(open, back)
     return { label = function() return "Load the host's world", W.q and W.q.done and ((coop8_hostworld_progress() or 0) .. "%") or nil end,
-        hint = "Loads a copy of the host's world, with your own items. Your game isn't saved while you're in it.",
+        hint = "Loads a copy of the host's world, with your own items. A typewriter there saves your co-op progress.",
         run = function()
             open({ title = "Load the host's world?", build = function()
                 return {
-                    { label = "Yes, load it", hint = "You keep your items. Anything else you did since your last save is lost.",
+                    { label = "Yes, load it", hint = (coop8_coopsave_join_hint and coop8_coopsave_join_hint(coop8_coopsave_host()) or "You keep your items.") .. " Anything else you did since your last save is lost.",
                       run = function() back() coop8_hostworld_load_now() end },
                     { label = "No", hint = "Stay in this world.", run = function() back() end },
                 }
@@ -750,16 +761,31 @@ function coop8_hostworld_line(open, back)
         end }
 end
 
+local function loading()
+    local stm = sdk.get_managed_singleton("app.SceneTransitionManager")
+    return (stm ~= nil and safe(stm.call, stm, "get_isRunningTransition") == true) or safe(helper, "IsNowLoad") == true
+end
+-- Is the friend still the one whose world this is? (Another host's world isn't a newer copy of it: their world would get
+-- this one's things, review 2026-12-16.)
+local function same_host(now)
+    if not coop8_coopsave_host or not coop8_coopsave.coop then return true end
+    if not W.host_t or now - W.host_t > 1 or now < W.host_t then W.host_t, W.host_same = now, coop8_coopsave_host() == coop8_coopsave.host end
+    return W.host_same
+end
+
 -- In the host's world: there, kept fresh, not saved --------------------------------------------------------------------
 local function borrowed_step(now)
-    if not W.borrowed then W.fresh_t = nil return end
+    local coop = W.borrowed or (coop8_coopsave ~= nil and coop8_coopsave.coop == true)
+    if not coop then W.fresh_t = nil return end
     local play = coop8_in_play and coop8_in_play() == true
     if W.landing then
         if play and coop8_settled and coop8_settled(now) then
             W.landing = nil
             W.fresh_t, W.capture = now, true
             if coop8_join_after_world then coop8_join_after_world(now) end
-            say("You're in " .. host_name() .. "'s world. Your game isn't saved here; your own save is as you left it.")
+            -- (the save files copied before one is written; once: the newest 20 copies are kept, and a Restart lands here too)
+            if coop8_net_command and not coop8_hostworld_backed then coop8_hostworld_backed = true coop8_net_command("backup coop") end
+            say("You're in " .. host_name() .. "'s world. " .. (safe(coop8_coopsave_arrival) or "Your game isn't saved here."))
         end
         return
     end
@@ -767,18 +793,28 @@ local function borrowed_step(now)
         -- at the main menu for sure (the player is the menu's own): out of the host's world
         local pm = sdk.get_managed_singleton("app.PropsManager")
         local pl = pm and safe(pm.get_field, pm, "<Player>k__BackingField")
-        if pl and not W.arm_t and coop8_menu_player and coop8_menu_player(pl) == true then set_borrowed(false, "at the main menu") end
+        if pl and not W.arm_t and not (coop8_coopsave and coop8_coopsave.landing) and coop8_menu_player and coop8_menu_player(pl) == true
+            and not W.load and not loading() then        -- (a load from the menu: its player is there till the world is)
+            set_borrowed(false, "at the main menu")
+            if coop8_coopsave_leave then coop8_coopsave_leave("at the main menu") end
+        end
         return
     end
+    if coop8_coopsave then
+        coop8_coopsave.landing = nil
+        local t = coop8_settled and coop8_settled(now) and coop8_coopsave_landed and coop8_coopsave_landed()
+        if t then say(t) end
+    end
+    if not W.borrowed then W.fresh_t = nil return end          -- (a co-op save on our own)
     local downed = coop8_revive ~= nil and coop8_revive.downed == true
     local fell = downed and not W.was_down
     W.was_down = downed
     W.fresh_t = W.fresh_t or now
-    local friend = coop8_friend_pos and coop8_friend_pos(now) ~= nil
+    local friend = coop8_friend_pos and coop8_friend_pos(now) ~= nil and same_host(now)
     if friend or not W.alone_t or now < W.alone_t then W.alone_t, W.alone = now, false
     elseif not W.alone and now - W.alone_t > 10 then
         W.alone = true
-        say((host_name():gsub("^the host", "The host")) .. " is gone. Nothing is saved in their world: load your own save when you're done.")
+        say((host_name():gsub("^the host", "The host")) .. " is gone. You can play on. " .. (safe(coop8_coopsave_arrival) or "Your game isn't saved here."))
     end
     -- (no copy here any more - "Reset scripts" - : a new one at once, or a Restart would give our own world)
     if (fell or now - W.fresh_t > (W.text and REFRESH_EVERY or 10)) and not W.q and friend then
@@ -798,14 +834,21 @@ function coop8_hostworld_on_load()
     local ok, e = pcall(on_load)
     if not ok then log("load error: " .. tostring(e)) end
 end
-function coop8_hostworld_on_retry() W.retry_t = os.clock() end
-function coop8_hostworld_on_other_start(what) W.arm_t, W.retry_t, W.landing = nil, nil, nil set_borrowed(false, what) end
-function coop8_hostworld_stop_save(what)             -- is this write of a save slot to be skipped?
-    if not W.borrowed then return false end
-    W.blocked = W.blocked + 1
-    log(what .. " skipped: in the host's world")
-    if what == "a typewriter" then say("You can't save in " .. host_name() .. "'s world. Your own save is as you left it.") end
-    return true
+function coop8_hostworld_on_retry() W.retry_t = os.clock() if coop8_coopsave_restart then coop8_coopsave_restart() end end
+function coop8_hostworld_on_other_start(what) 
+    W.arm_t, W.retry_t, W.landing = nil, nil, nil
+    set_borrowed(false, what)
+    if coop8_coopsave_leave then coop8_coopsave_load_next(nil) coop8_coopsave_leave(what) end
+end
+-- May this write of a game slot go on? coop8_coopsave.lua says; without its answer, nothing is written in a co-op world.
+function coop8_hostworld_may_save(info)
+    local ok, yes = pcall(function() return coop8_coopsave_may_write(sdk.to_managed_object(info):get_field("SlotNo")) end)
+    if not ok then
+        log("the save slots' rules failed: " .. tostring(yes))
+        yes = not (W.borrowed or (safe(fs.read, "coop8_coopsave_now.txt") or ""):find("^coop ") ~= nil)
+    end
+    if yes ~= true then W.blocked = W.blocked + 1 end
+    return yes == true
 end
 if not coop8_hostworld_hooked then
     coop8_hostworld_hooked = true
@@ -820,10 +863,23 @@ if not coop8_hostworld_hooked then
     hook("app.SaveLoadManager", { SaveViaStart = true }, function(args)       -- (void: skipping is safe, StartSave isn't: it returns an object)
         local ok, slot = pcall(function() return sdk.to_managed_object(args[4]):get_type_definition():get_full_name() == "app.SaveDataGameSlot" end)
         if ok and not slot then return end                                     -- the system save: options, challenges
-        if coop8_hostworld_stop_save("a save") then return sdk.PreHookResult.SKIP_ORIGINAL end
+        if not coop8_hostworld_may_save(args[3]) then return sdk.PreHookResult.SKIP_ORIGINAL end
     end)
-    hook("app.InteractManualSave", { OnSuccessInteract = true }, function()
-        if coop8_hostworld_stop_save("a typewriter") then return sdk.PreHookResult.SKIP_ORIGINAL end
+    -- A typewriter's save (SlotSaveFlow: checkend returns 1 once a slot is picked, 2 when the screen was closed): a slot that
+    -- isn't for the co-op save ends it as if it had been closed.
+    sdk.hook(sdk.find_type_definition("app.SlotSaveFlow"):get_method("checkend"), function(args)
+        thread.get_hook_storage().flow = args[2]
+    end, function(r)
+        pcall(function()
+            if sdk.to_int64(r) & 0xffffffff ~= 1 or not coop8_coopsave_refused then return end
+            local f = sdk.to_managed_object(thread.get_hook_storage().flow)
+            if f:get_type_definition():get_full_name() ~= "app.SlotSaveFlow" or f:get_field("CurrentProc") ~= f:get_field("Proc_openGUI") then return end
+            local res = f:get_field("SlotSelectResut")
+            if not coop8_coopsave_refused(res:get_field("<selectSlot>k__BackingField")) then return end
+            res:set_field("<selectSlot>k__BackingField", -2)               -- (as the screen's own Close leaves it)
+            r = sdk.to_ptr(2)
+        end)
+        return r
     end)
     for _, tn in ipairs({ "app.GUIPauseMenu", "app.GUICh10PauseMenu" }) do hook(tn, { onRestartDecide = true }, function() coop8_hostworld_on_retry() end) end
     for _, tn in ipairs({ "app.GUIGameOver", "app.GUICh10GameOver" }) do hook(tn, { onRestart = true }, function() coop8_hostworld_on_retry() end) end

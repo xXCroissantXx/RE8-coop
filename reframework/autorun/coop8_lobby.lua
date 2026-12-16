@@ -154,6 +154,8 @@ local function name_of(id)
     return nil
 end
 
+function coop8_lobby_friend_name(id) return name_of(id) end
+
 -- The session decides who hosts (coop8_join.lua) -----------------------------------------------------------------
 local function apply_roles()
     local s = coop8_session()
@@ -505,6 +507,9 @@ function coop8_lobby_root_page()
                 run = function() open("main", join_friend_page("main", 7)) end }
         end
         lines[#lines + 1] = back_line("main")
+        -- (while a failure is shown for a moment, the list is full)
+        local go = (st == "none" or st == "failed") and #lines < coop8_gamemenu_lines_max("main") and coop8_coopsave_menu_line and coop8_coopsave_menu_line()
+        if go then table.insert(lines, 1, go) end
         return lines
     end }
 end
@@ -645,7 +650,9 @@ local function guest_continue(host)
     to_game_list()
     local tps = tps_now()
     local theirs = w ~= nil and w.ok and coop8_hostworld_arm(false)
+    if coop8_coopsave_aim then coop8_coopsave_aim(theirs and "coop" or "own", theirs and coop8_hostworld.text_host or nil) end
     local ok = coop8_gamemenu_call ~= nil and coop8_gamemenu_call("main", "onContinueDecide") == true
+    if not ok and coop8_coopsave_load_next then coop8_coopsave_load_next(nil) end
     if theirs and not ok then coop8_hostworld_disarm("Continue didn't start") theirs = false end
     L.guest = { phase = "loading", t = os.clock(), host = host }
     if theirs then say("Loading " .. host .. "'s world...")
@@ -891,6 +898,7 @@ local function guest_step(now)
     if at_menu and not moving and now - G.t > GUEST_STUCK then
         L.guest = nil
         if coop8_hostworld_disarm then coop8_hostworld_disarm("still at the main menu") end
+        if coop8_coopsave_load_next then coop8_coopsave_load_next(nil) end
         say("Couldn't load your save: pick Continue to join " .. G.host)
     elseif now - G.t > GUEST_FORGET then
         L.guest = nil

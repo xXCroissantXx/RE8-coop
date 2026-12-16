@@ -3,7 +3,8 @@ A comes from its own save slot 3. Checks: it lands where the host's world is, ke
 nothing (or little) to fix, saving is off there (a reset of the scripts too), a Restart gives the host's world again, an
 own save ends it.
     python -I t_hostworld_play.py [tps] [host=<slot, 1>]"""
-import sys, time
+import os, sys, time
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from hwlib import *  # noqa: F401,F403
 import load_slot
 
@@ -44,15 +45,18 @@ reload.main(["", "A", "hostworld"])
 time.sleep(2)
 check("still in the host's world after a reset", info("A")["borrowed"])
 check("  a new copy of it comes", until("A", "return tostring(coop8_hostworld.text ~= nil)", 40))
-# the typewriter doesn't open there (nothing is ever confirmed)
-n = info("A")["blocked"]
+# the typewriter opens there, and closes again (nothing is ever confirmed)
+lua("A", snip("sv_cancel.lua"))
 tw = lua("A", """local sc = sdk.call_native_func(sdk.get_native_singleton('via.SceneManager'), sdk.find_type_definition('via.SceneManager'), 'get_CurrentScene')
 local l = sc:call('findComponents(System.Type)', sdk.typeof('app.InteractManualSave')):get_elements()
 if not l[1] then return 'none' end
 return tostring(pcall(l[1].call, l[1], 'OnSuccessInteract', sdk.get_managed_singleton('app.PropsManager'):get_field('<Player>k__BackingField')))""")
 if tw != "none":
     time.sleep(3)
-    check("the typewriter doesn't open", info("A")["blocked"] == n + 1 and "GUISaveLoad" not in sp.gui_list("A"), tw)
+    check("the typewriter opens", lua("A", "return tostring(sdk.get_managed_singleton('app.SaveLoadFlowManager'):call('get_isExecute'))") == "true", tw)
+    lua("A", "CANCEL_GO = os.clock() + 2 return 1")
+    check("  and closes", until("A", "return tostring(sdk.get_managed_singleton('app.SaveLoadFlowManager'):call('get_isExecute'))", 8, "false"))
+    time.sleep(1)
 else:
     print("no typewriter loaded here")
 # saving
