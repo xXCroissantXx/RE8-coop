@@ -31,7 +31,7 @@ local function player()
 end
 local function updater(go)
     local comps = go and safe(go.call, go, "get_Components")
-    for _, c in ipairs(comps and safe(comps.get_elements, comps) or {}) do
+    for _, c in ipairs(comps and safe(coop8_elements, comps) or {}) do
         local tn = safe(function() return c:get_type_definition():get_full_name() end) or ""
         if tn:find("^app.PlayerUpdater") then return c end
     end
@@ -39,7 +39,7 @@ end
 local function find_all(tn)
     local scene = sdk.call_native_func(sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene")
     local arr = safe(function() return scene:call("findComponents(System.Type)", sdk.typeof(tn)) end)
-    return arr and safe(arr.get_elements, arr) or {}
+    return arr and safe(coop8_elements, arr) or {}
 end
 
 -- Our gun ---------------------------------------------------------------------------------------------------------
@@ -597,7 +597,7 @@ local function file_ready(path)
         local m = go:call("createComponent(System.Type)", sdk.typeof("via.render.Mesh"))
         m:call("setMesh", f.r:create_holder("via.render.MeshResourceHolder"))
         local js = go:call("get_Transform"):call("get_Joints")
-        f.ready = js ~= nil and #js:get_elements() > 0
+        f.ready = js ~= nil and #coop8_elements(js) > 0
     end)
     pcall(go.call, go, "destroy", go)
     return f.ready

@@ -29,7 +29,7 @@ local G = coop8_gimmicks
 local function find_all(tn)
     local scene = sdk.call_native_func(sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene")
     local arr = safe(function() return scene:call("findComponents(System.Type)", sdk.typeof(tn)) end)
-    return arr and safe(arr.get_elements, arr) or nil
+    return arr and safe(coop8_elements, arr) or nil
 end
 
 -- Interactable props (2026-11-27): a drawer the bot opened stayed shut in the owner's game - its state isn't set by
@@ -426,7 +426,7 @@ end
 local SET_UP = 4
 local function logic_tree(go)
     local cs = safe(go.call, go, "get_Components")
-    for _, c in ipairs(cs and safe(cs.get_elements, cs) or {}) do
+    for _, c in ipairs(cs and safe(coop8_elements, cs) or {}) do
         if safe(function() return c:get_type_definition():get_full_name() end) == "via.behaviortree.BehaviorTree" then return c end
     end
     return nil

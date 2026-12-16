@@ -156,6 +156,7 @@ TESTS = [
     ("t_hostworld_rules", None, 0, None), ("t_hostworld_copy", "THC", 60, None), ("t_hostworld_join", None, 0, None),
     # the guest's co-op save in a real slot (2026-12-16): which slots may be written
     ("t_coopsave_rules", None, 0, None), ("t_coopsave_state", None, 0, None), ("t_coopsave_menu", None, 0, None),
+    ("t_elements", None, 0, None),
     ("t_coopsave_write", "TCW", 60, None), ("t_coopsave_kit", "TCK", 90, None),
 ]
 

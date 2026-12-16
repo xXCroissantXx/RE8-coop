@@ -48,7 +48,7 @@ local function player_dc()
     if a ~= dc_for or dc_cached == nil then
         dc_for, dc_cached = a, nil
         local comps = safe(go.call, go, "get_Components")
-        local list = comps and safe(comps.get_elements, comps) or {}
+        local list = comps and safe(coop8_elements, comps) or {}
         for _, c in ipairs(list) do
             local st = safe(c.call, c, "get_playerstatus")
             if st then dc_cached = safe(st.call, st, "get_damageController") break end
@@ -60,7 +60,7 @@ end
 local function player_status()
     local go = player()
     local comps = go and safe(go.call, go, "get_Components")
-    for _, c in ipairs(comps and safe(comps.get_elements, comps) or {}) do
+    for _, c in ipairs(comps and safe(coop8_elements, comps) or {}) do
         local st = safe(c.call, c, "get_playerstatus")
         if st then return st end
     end
@@ -106,7 +106,7 @@ local GRAB_END_WAIT = 0.5
 local function event_actions()
     local go = player()
     local comps = go and safe(go.call, go, "get_Components")
-    for _, c in ipairs(comps and safe(comps.get_elements, comps) or {}) do
+    for _, c in ipairs(comps and safe(coop8_elements, comps) or {}) do
         local td = safe(c.get_type_definition, c)
         if td and td:get_full_name() == "app.EventActionController" then return c end
     end

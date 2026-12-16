@@ -64,7 +64,7 @@ local function movement_config()
     local pm = sdk.get_managed_singleton("app.PropsManager")
     local go = pm and safe(pm.get_field, pm, "<Player>k__BackingField")
     local comps = go and safe(go.call, go, "get_Components")
-    for _, c in ipairs(comps and safe(comps.get_elements, comps) or {}) do
+    for _, c in ipairs(comps and safe(coop8_elements, comps) or {}) do
         local tn = safe(function() return c:get_type_definition():get_full_name() end) or ""
         if tn:find("^app%.PlayerConfigure") then
             if tn == "app.PlayerConfigureFPS" then return nil end     -- (a first-person moment)

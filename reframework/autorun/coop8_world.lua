@@ -37,7 +37,7 @@ local W = coop8_world
 local function find_all(tn)
     local scene = sdk.call_native_func(sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene")
     local arr = safe(function() return scene:call("findComponents(System.Type)", sdk.typeof(tn)) end)
-    return arr and safe(arr.get_elements, arr) or nil
+    return arr and safe(coop8_elements, arr) or nil
 end
 local function read(c)
     return { state = safe(c.get_field, c, "DoorState"), front = safe(c.get_field, c, "IsOpenFront") == true,

@@ -605,7 +605,7 @@ local function mesh_loaded(path, folder)
         local m = go:call("createComponent(System.Type)", sdk.typeof("via.render.Mesh"))
         m:call("setMesh", sdk.create_resource("via.render.MeshResource", path .. ".mesh"):create_holder("via.render.MeshResourceHolder"))
         local js = go:call("get_Transform"):call("get_Joints")
-        n = js and #js:get_elements() or 0
+        n = js and #coop8_elements(js) or 0
     end)
     pcall(go.call, go, "destroy", go)
     return n > 0

@@ -8,6 +8,16 @@
 local GEN = (coop8_story_gen or 0) + 1
 coop8_story_gen = GEN
 local function safe(f, ...) local ok, r = pcall(f, ...) if ok then return r end return nil end
+-- A list the game hands over, for Lua. About 1 call in 1000 REFramework gives the array as a plain object, without
+-- get_elements (54 of 56358, bot B 2026-12-16): it used to count as an empty list. Its entries still read, one by one:
+-- GetValue gives what get_elements does (numbers boxed, empty places nil; Get doesn't), and # is the whole length.
+function coop8_elements(arr)
+    if arr == nil then return nil end
+    if arr.get_elements then return arr:get_elements() end
+    local n, out = arr:call("get_Length"), {}
+    for i = 0, n - 1 do out[i + 1] = arr:call("GetValue(System.Int32)", i) end
+    return setmetatable(out, { __len = function() return n end })
+end
 local ref_log = log
 local function log(msg) if ref_log then pcall(ref_log.info, "[coop8_story] " .. tostring(msg)) end end
 
@@ -63,7 +73,7 @@ local function is_story_scene(name) return type(name) == "string" and name:match
 local function event_managers()
     local scene = sdk.call_native_func(sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene")
     local arr = safe(function() return scene:call("findComponents(System.Type)", sdk.typeof("app.GameEventManager")) end)
-    return arr and safe(arr.get_elements, arr) or {}
+    return arr and safe(coop8_elements, arr) or {}
 end
 local function event_manager() return event_managers()[1] end
 -- Is a scene running here? Every level folder has its own app.GameEventManager (113 in the village chapter), so all
@@ -185,7 +195,7 @@ coop8_story_scene_started = scene_started       -- (for the tests)
 local function scene_loaded(name)
     local scene = sdk.call_native_func(sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene")
     local arr = safe(function() return scene:call("findComponents(System.Type)", sdk.typeof("app.GameEventSetting")) end)
-    for _, c in ipairs(arr and (safe(arr.get_elements, arr) or {}) or {}) do
+    for _, c in ipairs(arr and (safe(coop8_elements, arr) or {}) or {}) do
         local go = safe(c.call, c, "get_GameObject")
         if go and safe(go.call, go, "get_Name") == name then return true end
     end
@@ -257,7 +267,7 @@ local function in_play()
     if stm and safe(stm.call, stm, "get_isRunningTransition") == true then return false end
     local scene = sdk.call_native_func(sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene")
     local arr = safe(function() return scene:call("findComponents(System.Type)", sdk.typeof("app.GUISceneLoading")) end)
-    for _, c in ipairs(arr and safe(arr.get_elements, arr) or {}) do
+    for _, c in ipairs(arr and safe(coop8_elements, arr) or {}) do
         local g = safe(c.call, c, "get_GameObject")
         if g and safe(g.call, g, "get_DrawSelf") == true then return false end
     end
@@ -343,7 +353,7 @@ end
 local function find_all_story(tn)
     local scene = sdk.call_native_func(sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene")
     local arr = safe(function() return scene:call("findComponents(System.Type)", sdk.typeof(tn)) end)
-    return arr and safe(arr.get_elements, arr) or nil
+    return arr and safe(coop8_elements, arr) or nil
 end
 
 -- Skipping a scene (2026-11-27). The pause menu's "Skip" is app.EventSystemApp.requestEventSkip() (singleton); a
@@ -448,7 +458,7 @@ local flow_off, flow_off_t = false, -100
 local function find_all(tn)
     local scene = sdk.call_native_func(sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene")
     local arr = safe(function() return scene:call("findComponents(System.Type)", sdk.typeof(tn)) end)
-    return arr and safe(arr.get_elements, arr) or nil
+    return arr and safe(coop8_elements, arr) or nil
 end
 local function read_flows()
     local list = find_all("app.LevelFlowController")
@@ -774,7 +784,7 @@ re.on_frame(function()
         local cur = stm and safe(stm.call, stm, "get_CurrentChapter")
         local scene = sdk.call_native_func(sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene")
         local arr = safe(function() return scene:call("findComponents(System.Type)", sdk.typeof("app.ChapterFolderController")) end)
-        local cfc = arr and (safe(arr.get_elements, arr) or {})[1]
+        local cfc = arr and (safe(coop8_elements, arr) or {})[1]
         local gem = event_manager()
         -- our own cutscene is still running and the friend has left the chapter: skip ours (never change under it).
         -- Only when a scripted chapter change follows (CHAPTER_JUMPS): with none, nothing changes under the scene, and

@@ -149,7 +149,7 @@ local function put(S, v)
         out[#out + 1] = "L" .. i.name .. " " .. n
         for k = 0, n - 1 do put(S, v:call("get_Item", k)) end
     elseif i.kind == "A" then
-        local e = v:get_elements()
+        local e = coop8_elements(v)
         out[#out + 1] = "A" .. i.name .. " " .. #e
         for k = 1, #e do put(S, e[k]) end
     else

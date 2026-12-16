@@ -673,7 +673,7 @@ local function over_menu_name(name) return OVER_MENU[name] == true or name:find(
 local function screen_over_menu()
     local sc = safe(sdk.call_native_func, sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene")
     local arr = sc and safe(sc.call, sc, "findComponents(System.Type)", sdk.typeof("via.gui.GUI"))
-    local els = arr and safe(function() return arr:get_elements() end)
+    local els = arr and safe(function() return coop8_elements(arr) end)
     if not els then return nil end
     for _, g in ipairs(els) do
         local go = safe(g.call, g, "get_GameObject")

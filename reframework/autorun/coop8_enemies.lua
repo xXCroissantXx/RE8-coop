@@ -233,7 +233,7 @@ coop8_enemies_is_host = is_host
 local function find_all(tn)
     local scene = sdk.call_native_func(sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene")
     local arr = safe(function() return scene:call("findComponents(System.Type)", sdk.typeof(tn)) end)
-    return arr and safe(arr.get_elements, arr) or nil
+    return arr and safe(coop8_elements, arr) or nil
 end
 local function player()
     local p = sdk.get_managed_singleton("app.PropsManager")
@@ -639,7 +639,7 @@ end)
 -- game runs is in its fight here, and a kill from the friend's early-dead copy must not end it before its last phase.
 local function order_of(e)
     local comps = safe(e.go.call, e.go, "get_Components")
-    for _, c in ipairs(comps and comps:get_elements() or {}) do
+    for _, c in ipairs(comps and coop8_elements(comps) or {}) do
         local td = c:get_type_definition()
         if td and td:get_method("get_enemyOrder") then return safe(c.call, c, "get_enemyOrder") end
     end

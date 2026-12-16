@@ -119,6 +119,15 @@ Last update: 2026-12-05 evening, v0.5.9: the fixes from the 2026-12-05 playtest 
   (one bot), `t_coopsave_play.py`, `t_coopsave_soak.py` (two). One real write (`t_coopsave_real.py`, slot 20, 2026-12-16): same
   time stamp after a relaunch, loaded with and without the mod at the same place, step and Lei. **Not tested: two people.**
 
+## Lists that read as empty now and then (found 2026-12-16, fixed after v0.5.12)
+
+- About 1 call in 1000, REFramework gives a list (an array from `findComponents`, say) as a plain object without `get_elements`
+  (54 of 56358 calls, bot B). 28 places in 15 scripts took that for an empty list, for that one look: the story flows (joining,
+  catching up, the menu), doors, enemies, items, props, reviving. No fault seen in play is known to come from it.
+- `coop8_elements` (coop8_story.lua) reads such a list entry by entry with `GetValue`, the same as `get_elements` gives (not `Get`:
+  numbers come unboxed). **Every list is read through it.** 26820 readings of the flows after it: none empty, 17 such objects met.
+- Tests: `t_elements` (in the suite), `t_elements_world.py` (a whole world written both ways: the same text).
+
 ## Bag changes could crash the game (found 2026-12-15, fixed in v0.5.11)
 
 The host crashed as Chapter 3_2 started, 11 ms after a friend's key item went into its bag. Two crashes of 2026-11-27 and -28 had looked

@@ -210,7 +210,7 @@ local GET_GO = sdk.find_type_definition("via.Component"):get_method("get_GameObj
 local function scene_list(tn)
     local scene = sdk.call_native_func(sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene")
     local arr = scene and safe(function() return scene:call("findComponents(System.Type)", sdk.typeof(tn)) end)
-    return arr and safe(arr.get_elements, arr) or {}
+    return arr and safe(coop8_elements, arr) or {}
 end
 local function addr_of(c)
     local ok, go = pcall(GET_GO.call, GET_GO, c)

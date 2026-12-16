@@ -77,7 +77,7 @@ local function row_text(item)
 end
 local function rows_of(m)
     local sl = safe(m.call, m, "get_scrollList")
-    local items = sl and safe(function() return sl:call("get_Items"):get_elements() end) or {}
+    local items = sl and safe(function() return coop8_elements(sl:call("get_Items")) end) or {}
     return sl, items
 end
 local function list_of(m) return safe(m.get_field, m, "selectMenuList") end
@@ -94,7 +94,7 @@ end
 -- the game's own scrolling is then left alone (a game list of more lines than the owner's 6, an edition with more
 -- content say: not seen yet, review 2026-11-29).
 local function rows_count(sl)
-    local ok, n = pcall(function() return #sl:call("get_Items"):get_elements() end)
+    local ok, n = pcall(function() return #coop8_elements(sl:call("get_Items")) end)
     return ok and n or 0
 end
 local function all_in_view(sl)

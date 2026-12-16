@@ -44,7 +44,7 @@ if coop8_share_supplies == nil then coop8_share_supplies = true end
 local function find_all(tn)
     local scene = sdk.call_native_func(sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene")
     local arr = safe(function() return scene:call("findComponents(System.Type)", sdk.typeof(tn)) end)
-    return arr and safe(arr.get_elements, arr) or nil
+    return arr and safe(coop8_elements, arr) or nil
 end
 
 local function id_of(info)
@@ -598,7 +598,7 @@ local function inv_diag(now)
     local lr = gm and safe(gm.call, gm, "get_lockRestrains")
     local rs = {}
     local entries = lr and safe(lr.get_field, lr, "_entries")
-    for _, e in ipairs(entries and safe(entries.get_elements, entries) or {}) do
+    for _, e in ipairs(entries and safe(coop8_elements, entries) or {}) do
         local k, v = safe(e.get_field, e, "key"), safe(e.get_field, e, "value")
         if k ~= nil and k ~= 0 then rs[#rs + 1] = tostring(k) .. "=" .. tostring(v) end
     end

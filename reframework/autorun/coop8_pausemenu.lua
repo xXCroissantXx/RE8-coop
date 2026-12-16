@@ -88,7 +88,7 @@ local function selected(pm)
 end
 local function rows_of(pm)
     local sl = safe(pm.call, pm, "get_scrollList")
-    local rows = sl and safe(function() return sl:call("get_Items"):get_elements() end) or {}
+    local rows = sl and safe(function() return coop8_elements(sl:call("get_Items")) end) or {}
     return sl, rows
 end
 local function row_text(row)
