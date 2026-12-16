@@ -1,6 +1,6 @@
 # village-coop v0.5.11 (test build)
 
-Two fixes on top of v0.5.10. **Please update, both of you:** one of them is a crash. Tested with two copies of the game
+Fixes on top of v0.5.10. **Please update, both of you:** one of them is a crash, and one is enemies you couldn't hurt. Tested with two copies of the game
 on one PC; **it hasn't been played by two people over Steam yet**.
 
 **A crash when the mod puts something in your bag or takes it out.** This covers your friend's key items, gifts,
@@ -8,6 +8,12 @@ discarded ammo, and your weapons and Lei coming back after a load. The mod did i
 single item rarely crashed the game, so it looked random, sometimes right after a load or at the start of a chapter. It
 is now done in the inventory's own update: 3,600 changes in a row without a crash, where the old way crashed the test
 game within about a hundred. Earlier versions did it the same way.
+
+**Lycans that took no damage.** The game uses a dead lycan's body again for a later one. If your friend's game had been
+moving the first one, the next one in that body ignored your hits; only your friend could hurt it. Earlier versions did this too.
+
+**Bosses that died in one game only.** Heisenberg and the armoured Urias could stay alive in the other player's game. Their
+death is now shared. Bosses were tested by a script, not by playing the fights.
 
 **The host's world in Chapter 1.** The guest was told the host's world "couldn't be read", and started from their own
 save. Chapter 1's world is a small one, and the mod took it for a broken one.

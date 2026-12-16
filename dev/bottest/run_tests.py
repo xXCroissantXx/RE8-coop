@@ -20,7 +20,7 @@ TESTS = [
     ("t_fp_guard", None, 0, None), ("t_crouch", None, 0, None), ("t_edone_event", None, 0, None),
     ("t_pending_done", None, 0, None), ("t_jack_match", None, 0, None), ("t_scene_hide", None, 0, None),
     ("t_scene_rule", None, 0, None), ("t_chapter_wait", None, 0, None), ("t_chapter_back", None, 0, None),
-    ("t_enemy_handover", None, 0, None), ("t_enemy_aggro", None, 0, None), ("t_enemy_down", None, 0, None), ("t_enemy_rescue", None, 0, None), ("t_goto_safe", None, 0, None), ("t_ghost_parts_fmt", None, 0, None), ("t_join_allows", None, 0, None),
+    ("t_enemy_handover", None, 0, None), ("t_enemy_aggro", None, 0, None), ("t_enemy_down", None, 0, None), ("t_enemy_kill_lands", None, 0, None), ("t_enemy_rescue", None, 0, None), ("t_goto_safe", None, 0, None), ("t_ghost_parts_fmt", None, 0, None), ("t_join_allows", None, 0, None),
     ("t_puppet_anim", "TPA", 10, None), ("t_puppet_layers", "TPL", 10, None), ("t_gun_cache", "TGC", 12, None),
     ("t_fp_live", None, 0, SPAWN), ("t_crouch_live", None, 0, None), ("t_ghost_parts", None, 0, None),
     ("t_long_action", "TLA2", 14, None), ("t_blink", "TBL", 14, None),

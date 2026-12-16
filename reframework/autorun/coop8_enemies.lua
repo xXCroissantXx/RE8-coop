@@ -267,12 +267,25 @@ local kill_here
 
 local give_root_back
 local release                  -- (assigned in the movement section: poll hands a copy back when our player hurts it)
+-- A pooled lycan's body comes out again as another enemy. Dropped while a copy (it died as one), its AI was left switched
+-- off, so the next enemy in it never took in its own coming out, and no hit in this game did anything to it (bots 2026-12-16;
+-- in every version before). Nothing is called on a body that is gone: its AI goes back on once the body is confirmed
+-- as an enemy again (which isn't followed for PUPPET_SETTLE s: it comes out as it does in the game).
+E.left_off = {}          -- [address of the body] = when
+local function wake_body(e)
+    if not E.left_off[e.addr] then return end
+    E.left_off[e.addr] = nil
+    local th = safe(e.up.call, e.up, "get_think")
+    if th then pcall(th.call, th, "requestThinkOn(System.Object)", e.up) end
+    log("its body was a copy's before: its AI back on: " .. e.id)
+end
 local function drop(id, why)
     local pp = E.puppets[id]
     if pp then
         E.puppets[id] = nil
         E.move.released = E.move.released + 1                  -- its objects are gone: nothing to hand back but
         if give_root_back then give_root_back(pp) end            -- its MoveController's root scales (pooled lycans)
+        if pp.e then E.left_off[pp.e.addr] = os.clock() end      -- (its AI: when that body comes out again, see wake_body)
     end
     E.tracked[id] = nil
     E.aggro[id] = nil
@@ -328,6 +341,7 @@ local function validate(now)
                 local e = { id = id, info = l.info, go = l.inst, addr = l.inst_addr, up = up, dc = dc, hp = safe(dc.call, dc, "get_health"),
                     dead = safe(dc.call, dc, "get_isDead") == true, sent_t = 0, t0 = os.clock() }
                 E.tracked[id] = e
+                wake_body(e)
                 if E.pending_kill[id] and not e.dead then
                     E.pending_kill[id] = nil
                     E.ok = true
@@ -642,13 +656,38 @@ local function allow_death(e)
     log("held alive by the game (" .. n .. " asked for it): lifted, the friend killed it; still held: "
         .. tostring(safe(o.call, o, "get_hasForbidDieRequest")))
 end
+-- A boss that only its weak points let be hurt takes no such hit at all (Heisenberg em1310, the armoured Urias em1061: bots
+-- 2026-12-15: dead in B's game, at 35000 of 100000 for good in A's, whose game then ran it by itself again). So a kill that
+-- hasn't landed in KILL_LANDS s is made with its health: not on one our own game runs and still forbids to die (allow_death).
+local KILL_LANDS = 0.5
+function coop8_enemies_kill_step(kill_t, now, dead, copy, held)
+    if not kill_t then return "none" end
+    if dead then return "done" end
+    if now - kill_t < KILL_LANDS then return "wait" end
+    return (held and not copy) and "done" or "health"
+end
+local function finish_kill(e, dead, now)
+    if not e.kill_t then return end
+    local copy = E.puppets[e.id] ~= nil
+    local o = not dead and not copy and now - e.kill_t >= KILL_LANDS and order_of(e) or nil
+    local act = coop8_enemies_kill_step(e.kill_t, now, dead, copy, o ~= nil and safe(o.call, o, "get_hasForbidDieRequest") == true)
+    if act == "wait" then return end
+    e.kill_t = nil
+    if act ~= "health" then return end
+    e.friend_kill_t = now
+    local mx = safe(e.dc.call, e.dc, "get_maxHealth") or 1
+    local ok = pcall(e.dc.call, e.dc, "setHealth(System.Single, System.Single)", 0.0, mx + 0.0)
+    log("the friend's kill did nothing to " .. e.id .. ": its health taken, ok=" .. tostring(ok) .. " dead=" .. tostring(safe(e.dc.call, e.dc, "get_isDead")))
+end
 kill_here = function(e, why)
     if safe(e.dc.call, e.dc, "get_isDead") then return false end
+    if e.kill_t and os.clock() - e.kill_t < 2 * KILL_LANDS then return false end      -- (one is landing: its lines say "dead" every time)
     e.applying = os.clock()
     e.friend_kill_t = e.applying            -- (a death in the next APPLY_GUARD s is the friend's word: not sent back, see poll)
     allow_death(e)
     rescue_check(e)
     local hp = safe(e.dc.call, e.dc, "get_health") or 0
+    e.kill_t = e.applying                   -- (looked at again a moment later: finish_kill)
     -- the game's own damage path, from our player, for more than it has left: it dies with its normal reaction
     local ok = pcall(e.dc.call, e.dc, "addManualDamage(via.GameObject, System.Single)", player(), hp + 100000.0)
     log("killed here (" .. why .. "): " .. e.id .. " ok=" .. tostring(ok))
@@ -664,6 +703,10 @@ local function poll(now)
     for id, e in pairs(E.tracked) do
         local hp = safe(e.dc.call, e.dc, "get_health")
         local dead = safe(e.dc.call, e.dc, "get_isDead") == true
+        if e.kill_t then
+            finish_kill(e, dead, now)
+            hp, dead = safe(e.dc.call, e.dc, "get_health"), safe(e.dc.call, e.dc, "get_isDead") == true
+        end
         -- The friend's damage being applied (e.target, its value) lands on the enemy's next update; half a second on it
         -- is raised to that value if it landed weaker here, never lowered back: below it is our own player's damage
         -- meanwhile (or the friend's landing stronger here) and goes to the friend as ours, below (review 2026-12-01:
@@ -1375,7 +1418,9 @@ local function move_puppets(now, only_due, dnow)
     local rt = coop8_ghost_render_time and coop8_ghost_render_time(dnow)
     for id, pp in pairs(E.puppets) do
         local e = E.tracked[id]
-        if e ~= pp.e or not e then E.puppets[id] = nil E.move.released = E.move.released + 1 give_root_back(pp)
+        if e ~= pp.e or not e then
+            E.puppets[id] = nil E.move.released = E.move.released + 1 give_root_back(pp)
+            if pp.e then E.left_off[pp.e.addr] = os.clock() end
         -- (a dead copy stays one while the runner's lines come: they play its death, see DEATH_LINES_S)
         elseif now - pp.recv > PUPPET_TIMEOUT then release(id, (e.dead and "dead, its death played" or "no word from the friend") .. ", no line for " .. PUPPET_TIMEOUT .. " s")
         -- (and not for ever: dead here while the friend's lines still show it alive - review 2026-12-01)
@@ -1679,6 +1724,7 @@ local function tell_world_restart(now)
         E.jump = nil
         if coop8_send_event then coop8_send_event("eworld " .. j.kind) end
         local n = coop8_enemies_our_restart(j.kind, now)
+        E.left_off = {}                          -- (those bodies go with it)
         log("our world restarts (" .. j.kind .. "): the friend's game forgets what it kept of our old one"
             .. (j.kind == "retry" and (", but the kills and finishes waiting there (" .. n .. " of ours looked at again once we're in play)") or ""))
     elseif now - j.t > JUMP_FOR then
