@@ -394,6 +394,9 @@ function coop8_hostworld_at_load(s, now)
     if s.borrowed and s.retry_t and now >= s.retry_t and now - s.retry_t < RETRY_FOR then return "swap" end
     return "own"
 end
+-- The game makes a New Game+ of a save made after the credits, whatever else is in it: it goes by that slot's own mark. Not
+-- when this load brings the host's world (a guest who had finished the game got the difficulty screen instead; bots, 2026-12-16).
+function coop8_hostworld_no_lap(s, now) return s.landing == true or coop8_hostworld_at_load(s, now) == "swap" end
 -- Whose bag: the guest's own, unless the host plays somebody with another one (InventoryManager's activeInventoryHash).
 function coop8_hostworld_whose_bag(mine, hosts) return mine ~= nil and mine == hosts and "mine" or "host" end
 
@@ -1033,6 +1036,20 @@ if not coop8_hostworld_hooked then
     for _, tn in ipairs({ "app.GUIGameOver", "app.GUICh10GameOver" }) do hook(tn, { onRestart = true }, restart) end
     hook("app.SceneTransitionManager", { requestNewGameJump = true, requestNewGameJumpCh10 = true, requestLoadGameJumpCh10 = true },
         function(_, n) coop8_hostworld_on_other_start(n) end)
+end
+
+function coop8_hostworld_lap(ret)                       -- GameRecordManager.canLapNewGame(slot)'s answer
+    if coop8_hostworld_gen ~= GEN or sdk.to_int64(ret) & 1 == 0 then return ret end
+    if not coop8_hostworld_no_lap({ arm_t = W.arm_t, borrowed = W.borrowed, retry_t = W.retry_t, world = W.text ~= nil, bare = W.bare, landing = W.landing ~= nil }, os.clock()) then return ret end
+    log("our save is a finished game: the host's world is loaded all the same, no New Game+")
+    return sdk.to_ptr(0)
+end
+if not coop8_hostworld_lap_hooked then
+    coop8_hostworld_lap_hooked = true
+    sdk.hook(sdk.find_type_definition("app.GameRecordManager"):get_method("canLapNewGame"), function() end, function(r)
+        local ok, v = pcall(coop8_hostworld_lap, r)
+        return ok and v or r
+    end)
 end
 
 local err_t = -100

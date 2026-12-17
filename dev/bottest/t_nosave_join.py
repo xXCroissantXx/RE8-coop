@@ -13,7 +13,9 @@ NONE = "return tostring(coop8_coopsave_none())"
 MSG = "return tostring(NJ_SAID)"
 MONEY = INV + "INV(sdk.get_managed_singleton('app.InventoryManager')):call('setMoney', %d) return 1"
 RECORDS = """local secs, list = coop8_hostworld_snapshot() local o, n = {}, 0
-for _, s in ipairs(secs) do if s:get_type_definition():get_full_name() == 'app.GameRecordManager.SaveData' then n = n + 1 o[#o + 1] = s:get_field('UnlockWorks'):call('get_Count') end end
+for _, s in ipairs(secs) do if s:get_type_definition():get_full_name() == 'app.GameRecordManager.SaveData' then n = n + 1 o[#o + 1] = s:get_field('UnlockWorks'):call('get_Count')
+for _, u in ipairs(coop8_elements(s:get_field('UnlockWorks'):call('ToArray')) or {}) do for _, f in ipairs(u:get_type_definition():get_fields()) do
+if not f:is_static() then o[#o + 1] = f:get_name() .. '=' .. tostring(f:get_data(u)) end end end end end
 local r = #secs .. ' records, ' .. n .. ' of statistics, unlocks ' .. table.concat(o, ' ') list:call('Clear') return r"""
 SEEN = "local t = table.concat(SV.seen, ' | ') SV.seen = {} return t"
 

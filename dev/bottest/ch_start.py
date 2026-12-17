@@ -24,14 +24,35 @@ def state(c):
         return {"error": r[:200]}
 
 
+def minimized(c):
+    import ctypes
+    from ctypes import wintypes
+    u, pid, found = ctypes.windll.user32, int(sp.copy_pids().get(c) or 0), []
+
+    @ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+    def each(h, _):
+        p = wintypes.DWORD(); u.GetWindowThreadProcessId(h, ctypes.byref(p))
+        if p.value == pid and u.IsWindowVisible(h):
+            found.append(bool(u.IsIconic(h)))
+        return True
+    u.EnumWindows(each, 0)
+    return any(found)
+
+
 def menu(c):
     # (bot_walk would warp the bot to its friend, in another chapter, the moment it is in play)
     lua(c, "BOT_WALK = BOT_WALK or {} BOT_WALK.on, BOT_WALK.follow2, BOT_FOLLOW = false, false, false return 1")
     lua(c, "local stm = sdk.get_managed_singleton('app.SceneTransitionManager') return tostring(pcall(stm.call, stm, 'requestMainMenuJump', false))")
     if not sp.wait_gui(c, "GUITitle", 120) and not sp.wait_gui(c, "GUIMainMenu", 5):
         # (seen once in ~75 trips, 2026-12-16, cause unknown: what the game is waiting for goes into the test's output)
-        print(c, "stuck on the way to the main menu:", lua(c, snip("ch_stuck.lua")), "| drawn:", sp.gui_list(c).replace("\n", " "), flush=True)
-        return False
+        # (2026-12-16: its window had been minimized by a display change, and its picture was set up anew 70 times a second)
+        # (2026-12-17: the title screen is asked for, an old one still closing is taken, and it closes: nothing is left. Only seen when
+        #  these scripts start a game the moment the menu is there; asking again always helped)
+        print(c, "stuck on the way to the main menu: window minimized", minimized(c), lua(c, snip("ch_stuck.lua")), "| drawn:", sp.gui_list(c).replace("\n", " "),
+              "| title:", lua(c, "return TT and table.concat(TT.log, ' / ') or 'no trace'")[-900:], flush=True)
+        lua(c, "local stm = sdk.get_managed_singleton('app.SceneTransitionManager') return tostring(pcall(stm.call, stm, 'requestMainMenuJump', false))")
+        if not sp.wait_gui(c, "GUITitle", 60):
+            return False
     for _ in range(6):
         sp.gui_call(c, "app.GUITitle", "onMainMenu")
         if sp.wait_gui(c, "GUIMainMenu", 15):

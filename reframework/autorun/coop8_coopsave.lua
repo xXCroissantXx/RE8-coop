@@ -17,6 +17,7 @@ local ref_log = log
 local function log(msg) if ref_log then pcall(ref_log.info, "[coop8_coopsave] " .. tostring(msg)) end end
 
 local FIRST, LAST = 1, 20          -- the player's slots
+local THE_END = "TheEnd"           -- the place of a finished game, in the list (no chapter has that name)
 
 -- The list and the rules (pure) ------------------------------------------------------------------------------------------
 -- { [slot] = { host, stamp, chapter, step } } and its text: "coopsaves 1", then "slot <n> stamp <i> step <n> chapter <c> host <key>"
@@ -195,7 +196,10 @@ function coop8_coopsave_loaded(slot)
     if e and (not stamps or stamps[slot] == e.stamp) then
         coop8_coopsave_enter(e.host, slot, true)
         C.landing = true             -- (the main menu's player is still there for a moment)
-        if was ~= slot then C.tell = "You're in your co-op save (slot " .. slot .. "). Checkpoints save there." end
+        if e.chapter == THE_END then          -- (the game starts a New Game+ from it)
+            C.said_behind = true
+            C.tell = "This is a new game from your finished co-op save (slot " .. slot .. "). Checkpoints aren't saved: save at a typewriter, in an empty slot."
+        elseif was ~= slot then C.tell = "You're in your co-op save (slot " .. slot .. "). Checkpoints save there." end
     elseif e then
         coop8_coopsave_enter(e.host, slot, true)
         C.slot, C.from, C.landing = nil, slot, true
@@ -291,6 +295,13 @@ end
 local GAME_SLOT = 2404115129       -- app.SaveLoadType.GameSlot, as StartSave and StartLoad take it
 local function name() return coop8_hostworld and coop8_hostworld.host or "the host" end
 local function say(text) if coop8_join_say then coop8_join_say(text, true) end log(text) end
+-- After the credits no chapter is loaded, and the game offers to save the finished game (app.EndingSaveFlow, there from the
+-- credits on: bots, 2026-12-16): the place is THE_END then. (No rank, see coop8_coopsave_behind: any world is behind a finished game.)
+function coop8_coopsave_ending()
+    local sc = sdk.call_native_func(sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene")
+    local arr = sc and safe(sc.call, sc, "findComponents(System.Type)", sdk.typeof("app.EndingSaveFlow"))
+    return arr ~= nil and #(safe(coop8_elements, arr) or {}) > 0
+end
 -- where this world's story is: the chapter and its main flow's step (0: a chapter without one); nil: not known
 -- The loaded flows read empty for a frame now and then (12 of 17612 frames, bot B 2026-12-16): the chapter is the furthest of
 -- three looks, and the step comes from the game's own progress list (what a save holds; it never missed).
@@ -300,6 +311,7 @@ function coop8_coopsave_point()
         local c = coop8_current_chapter and coop8_current_chapter()
         if c and (not ch or coop8_chapter_rank(c) > coop8_chapter_rank(ch)) then ch = c end
     end
+    if not ch and coop8_coopsave_ending() then return THE_END, 0 end
     local list = ch and coop8_check_story and coop8_check_story() or {}
     if next(list) == nil then return nil end
     local step = 0
@@ -439,7 +451,8 @@ function coop8_coopsave_wrote(p, after)
         if coop8_kit_on_coop_save then coop8_kit_on_coop_save(p.slot) end
     end
     log("slot " .. p.slot .. " is our co-op save: " .. p.chapter .. " " .. p.step)
-    if (new or not p.auto) and not p.time then say("Co-op progress saved in slot " .. p.slot .. ". Checkpoints save there too.") end
+    if p.chapter == THE_END then if not p.time then say("Your finished game is saved in slot " .. p.slot .. ".") end
+    elseif (new or not p.auto) and not p.time then say("Co-op progress saved in slot " .. p.slot .. ". Checkpoints save there too.") end
     return kept
 end
 -- what is on its way, looked at now

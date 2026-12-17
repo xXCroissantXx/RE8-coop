@@ -154,7 +154,28 @@ A player who has never saved joins straight into the host's world. Design: `docs
   it). For every guest in the host's world, with or without saves. The record of Lei and weapons started fresh too.
 - **Fix:** `coop8_own_new_game` (coop8_ghost.lua): a New Game is one from the main menu; anywhere else the story goes on and nothing changes.
 - **Tests:** `t_chapter_newgame` (in the suite), `t_nosave_soak.py 0 on`: past the change still in the host's world, both checkpoints
-  refused, two newer copies, a Restart in the village with the guest's own Lei. The later chapter changes couldn't be driven in the bots.
+  refused, two newer copies, a Restart in the village with the guest's own Lei. The later ones: below.
+
+## The later chapter changes, and a finished game (bots, 2026-12-17, after v0.5.14)
+
+- **How the game goes on** (its code): `requestNewGameJump(next, false)` for 1 -> 2_1, 2_7 -> 3_1 (Chris), 3_1 -> 3_122, 3_122 -> 3_2 (Ethan);
+  `requestChangeChapter_InGame` in the village (2_1 -> 2_2, 2_2 / 2_3 / 2_4 / 2_8 -> 2_6, 2_6 -> 2_3 / 2_4 / 2_5 / 2_8, 2_5 -> 2_7), asked by a doorway
+  (`trg_ReqChapterJump`) each player walks through; `requestEndCreditsJump` after 3_2.
+- **Run** (`t_chapter_story.py`, the host's story pushed on, the guest without a save following): 2_7 -> 3_1 -> 3_122 -> 3_2 -> credits, and
+  2_1 -> 2_2 through the doorway. At each: still the host's world, the same character, Chris with the host's bag and Ethan with the guest's own
+  Lei again after him, no checkpoint written. A Restart after each (not in 3_122, a short scene) came back at the host's step.
+- **Found and fixed: the finished game couldn't be saved.** After the credits the game offers a save; no chapter is loaded there, so a guest was
+  told "the mod couldn't tell whose it is" for every slot. Now the place is "TheEnd" while `app.EndingSaveFlow` is there. No checkpoint of a later
+  game with that host goes over it (a typewriter can). Loaded on its own it is a New Game+, as ever, and the player is told.
+- **Found and fixed: a guest who had finished the game couldn't join from the main menu.** The game makes a New Game+ of a save made after the
+  credits (`GameRecordManager.canLapNewGame(slot)`), so Continue showed the difficulty choice instead of the host's world. Now the answer is no
+  while the load brings the host's world, and only then. Seen by marking the bot's slots as finished in memory, with and without the fix.
+- **Tests:** `t_finished` (in the suite), `t_finished_join.py` (two bots; `off`: without the fix). Suite on B 129 pass, 15 skipped, 0 fail.
+- **The bot that never reached its main menu**: the title screen is asked for, an old one still closing is taken, and it closes. 1 of ~3
+  quick trips by script at worst, 0 of 38 with ~0.05 s more between two steps of the script; not reproduced on purpose, and not ruled out for
+  a player who quits to the main menu. Asking again helped nearly every time (`ch_start.py` does now); `snip/title_trace.lua` logs it.
+- **Not tested:** the village's other doorways (2_2 stops at step 400: the castle's fights and puzzles), a real finished save on the disk,
+  two people.
 
 ## Lists that read as empty now and then (found 2026-12-16, fixed in v0.5.13)
 
