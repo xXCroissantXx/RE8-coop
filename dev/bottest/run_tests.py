@@ -158,7 +158,8 @@ TESTS = [
     ("t_coopsave_rules", None, 0, None), ("t_coopsave_state", None, 0, None), ("t_coopsave_menu", None, 0, None),
     ("t_elements", None, 0, None),
     # a guest with no save at all (2026-12-16); live: t_nosave_join.py
-    ("t_nosave_rules", None, 0, None), ("t_nosave_swap", "TNW", 60, None), ("t_nosave_start", None, 0, None), ("t_nosave_retry", None, 0, None),
+    ("t_nosave_rules", None, 0, None), ("t_nosave_swap", "TNW", 60, None), ("t_nosave_start", None, 0, None), ("t_nosave_retry", None, 0, None), ("t_nosave_words", "TNWO", 10, None),
+    ("t_chapter_newgame", None, 0, None),
     ("t_coopsave_write", "TCW", 60, None), ("t_coopsave_kit", "TCK", 90, None),
 ]
 

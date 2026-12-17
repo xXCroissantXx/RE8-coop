@@ -302,6 +302,14 @@ function coop8_menu_player(go)
     end
     return menu_pl.v
 end
+-- A New Game of the player's own? Only from the main menu: in play the story itself goes on with the same call (from the
+-- prologue to Chapter 2_1: SceneTransitionManager.requestNewGameJump, bots 2026-12-16; the guest's game then took the host's
+-- world for its own, and the next checkpoint would have gone into the guest's own autosave).
+function coop8_own_new_game()
+    local props = safe(sdk.get_managed_singleton, "app.PropsManager")
+    local pl = props and safe(props.get_field, props, "<Player>k__BackingField")
+    return pl ~= nil and coop8_menu_player(pl) == true
+end
 local function get_player()
     local props = safe(sdk.get_managed_singleton, "app.PropsManager")
     local p = props and safe(props.get_field, props, "<Player>k__BackingField")

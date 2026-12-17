@@ -754,8 +754,9 @@ follow_start = function(kind, host, what, doing)
     start_as_guest(kind, host)
 end
 -- A session joined from the main menu while its host plays (the session list's chapter wasn't "-"): our game starts
--- from our latest save at once, as if we had picked Continue (owner 2026-11-30); with no save we're asked about a new
--- game. A host at the menu is followed when they start (lobbystart, above). Pure part, for the tests:
+-- from our latest save at once, as if we had picked Continue (owner 2026-11-30); a player who surely has no saves goes
+-- straight into the host's world, one who may have some is asked. A host at the menu is followed when they start
+-- (lobbystart, above). Pure part, for the tests:
 -- "start" / "no" (why).
 local JOIN_ASK_MAX = 60                -- s from picking the session to being in it
 function coop8_lobby_join_action(ask, now, playing)

@@ -268,6 +268,7 @@ local RETRY_FOR = 30.0
 coop8_kit_on_jump = function(kind)
     if coop8_kit_gen ~= GEN then return end
     if kind == "retry" then K.retry_t = os.clock() log("a Restart: the game's own values are kept") return end
+    if kind == "new" and not (coop8_own_new_game and coop8_own_new_game()) then return end        -- (the story goes on: coop8_ghost.lua)
     if kind == "new" then K.reset, K.wanted, K.retry_t = true, false, nil log("a New Game: the record starts fresh") return end
     if K.retry_t and os.clock() - K.retry_t < RETRY_FOR and os.clock() >= K.retry_t then
         K.retry_t = nil

@@ -141,6 +141,20 @@ A player who has never saved joins straight into the host's world. Design: `docs
   nothing) and loads the host's world again, with the guest's things. After the first save everything is the ordinary way.
 - **Tests** (nothing written; the bots' saves hidden from the game, `snip/ns_hide.lua`): `t_nosave_rules`, `_swap`, `_start`, `_retry` (in
   the suite), `t_nosave_join.py`, `t_nosave_pause.py` (two bots). **Not tested: an account really without saves, two people.**
+- **The long test** (`t_nosave_soak.py`, 2026-12-16): 30 rounds through 10 starts of the host (8 chapters, 2 saves), the guest following
+  by the menu, a Restart and F9 in turn: 29 whole; in the other the host's bot never reached its main menu (once in ~75 trips, not in 18
+  repeats; cause unknown; `ch_start.py` prints what the game waits for). No script error, memory level, saves unchanged. Then on from
+  Chapter 1 into the village: it found the bug below.
+
+## The guest left the host's world at a chapter change (found 2026-12-16, fixed in v0.5.14)
+
+- **In v0.5.10 to v0.5.13:** the game goes from the prologue to Chapter 2_1 with the call New Game uses
+  (`SceneTransitionManager.requestNewGameJump`). The mod took it for the guest's own New Game: no longer in the host's world, the co-op
+  save forgotten, newer copies stopped, and **the next checkpoint was let through to the guest's own autosave** (the bots' guard stopped
+  it). For every guest in the host's world, with or without saves. The record of Lei and weapons started fresh too.
+- **Fix:** `coop8_own_new_game` (coop8_ghost.lua): a New Game is one from the main menu; anywhere else the story goes on and nothing changes.
+- **Tests:** `t_chapter_newgame` (in the suite), `t_nosave_soak.py 0 on`: past the change still in the host's world, both checkpoints
+  refused, two newer copies, a Restart in the village with the guest's own Lei. The later chapter changes couldn't be driven in the bots.
 
 ## Lists that read as empty now and then (found 2026-12-16, fixed in v0.5.13)
 

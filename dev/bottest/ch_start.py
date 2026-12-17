@@ -29,6 +29,8 @@ def menu(c):
     lua(c, "BOT_WALK = BOT_WALK or {} BOT_WALK.on, BOT_WALK.follow2, BOT_FOLLOW = false, false, false return 1")
     lua(c, "local stm = sdk.get_managed_singleton('app.SceneTransitionManager') return tostring(pcall(stm.call, stm, 'requestMainMenuJump', false))")
     if not sp.wait_gui(c, "GUITitle", 120) and not sp.wait_gui(c, "GUIMainMenu", 5):
+        # (seen once in ~75 trips, 2026-12-16, cause unknown: what the game is waiting for goes into the test's output)
+        print(c, "stuck on the way to the main menu:", lua(c, snip("ch_stuck.lua")), "| drawn:", sp.gui_list(c).replace("\n", " "), flush=True)
         return False
     for _ in range(6):
         sp.gui_call(c, "app.GUITitle", "onMainMenu")

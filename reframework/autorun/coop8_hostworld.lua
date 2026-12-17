@@ -770,7 +770,7 @@ local function start_load()
     local keep = not coop8_coopsave_join or coop8_coopsave_join(W.text_host)
     if keep then capture_mine() end
     if coop8_coopsave_none and coop8_coopsave_none() then                 -- (a new game not saved yet: nothing to read)
-        local function failed() say("Couldn't load " .. host_name() .. "'s world") end
+        local function failed() say("Couldn't load " .. host_name() .. "'s world. Your game goes on as it is.") end
         if not coop8_hostworld_load_bare(nil, keep, function(ok) if not ok then failed() end end) then failed() end
         return
     end
@@ -832,7 +832,7 @@ local function load_step(now)
     local stm = sdk.get_managed_singleton("app.SceneTransitionManager")
     if not pcall(stm.call, stm, "requestLoadGameJump", false) then
         coop8_hostworld_disarm("the game didn't take it")
-        say("Couldn't load " .. host_name() .. "'s world")
+        say("Couldn't load " .. host_name() .. "'s world. Your game goes on as it is.")
     end
 end
 function coop8_hostworld_can_ask()
@@ -856,9 +856,11 @@ function coop8_hostworld_line(open, back)
     return { label = function() return "Load the host's world", W.q and W.q.done and ((coop8_hostworld_progress() or 0) .. "%") or nil end,
         hint = "Loads a copy of the host's world, with your own items. A typewriter there saves your co-op progress.",
         run = function()
+            local lost = coop8_coopsave_none and coop8_coopsave_none() and "You have no save: anything else you did in this game is lost."
+                or "Anything else you did since your last save is lost."
             open({ title = "Load the host's world?", build = function()
                 return {
-                    { label = "Yes, load it", hint = (coop8_coopsave_join_hint and coop8_coopsave_join_hint(coop8_coopsave_host()) or "You keep your items.") .. " Anything else you did since your last save is lost.",
+                    { label = "Yes, load it", hint = (coop8_coopsave_join_hint and coop8_coopsave_join_hint(coop8_coopsave_host()) or "You keep your items.") .. " " .. lost,
                       run = function() back() coop8_hostworld_load_now() end },
                     { label = "No", hint = "Stay in this world.", run = function() back() end },
                 }
@@ -975,7 +977,12 @@ function coop8_hostworld_on_retry()
     end) then failed() end
     return true
 end
-function coop8_hostworld_on_other_start(what) 
+function coop8_hostworld_on_other_start(what)
+    -- (the story going on: still the host's world, and still our co-op save)
+    if what:find("requestNewGameJump", 1, true) == 1 and not (coop8_own_new_game and coop8_own_new_game()) then
+        if W.borrowed or (coop8_coopsave and coop8_coopsave.coop) then log("the story goes on to another chapter (" .. what .. "): nothing changes for our saves") end
+        return
+    end
     W.arm_t, W.retry_t, W.landing, W.bare, W.bare_start = nil, nil, nil, nil, nil
     set_borrowed(false, what)
     if coop8_coopsave_leave then coop8_coopsave_load_next(nil) coop8_coopsave_leave(what) end
