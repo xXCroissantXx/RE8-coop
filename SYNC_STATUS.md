@@ -177,6 +177,28 @@ A player who has never saved joins straight into the host's world. Design: `docs
 - **Not tested:** the village's other doorways (2_2 stops at step 400: the castle's fights and puzzles), a real finished save on the disk,
   two people.
 
+## The village's areas, and the black screen before the main menu (bots, 2026-12-17, after v0.5.15)
+
+- **The other doorways couldn't be reached in the bots.** Pushed on with the game's own "next", each area stops before its doorway:
+  2_3 at step 1900, 2_4 at 1200, 2_5 at 2200, 2_6 at 1600 (its last step, but its doorways load only near them), 2_8 starts with no
+  story; the steps wait for a boss, an item or a scene the bots can't play. The owner's slots end in the castle at the latest. The guest's
+  side of a doorway doesn't depend on which one it is (2_1 -> 2_2 passes); the code that orders chapters was read instead.
+- **Found and fixed: checkpoints in the side areas were refused.** The save gate ordered chapters by their numbers, but the village goes
+  2_2 -> 2_6 -> 2_3 -> 2_6 -> 2_4 -> 2_6 -> 2_8 -> 2_6 -> 2_5 -> 2_7: a co-op save last written in the hub made every checkpoint in House
+  Beneviento, the reservoir and the factory "behind" ("checkpoints aren't saved"). Now `coop8_coopsave_behind` asks the world's own
+  progress list (`LevelFlowManager.ProgressiveNumberList`: every flow's step, kept for the chapters it isn't in) how far it went in the
+  save's chapter; the numbers decide only when that says nothing. `t_coopsave_rules` 61/61 (11 new cases, 5 failed before).
+  (The other uses of the numbers only choose words, or matter for a moment during a doorway.)
+- **The black screen before the main menu, found:** a game started from outside the menu's own code (a script, the mod) ~0.1 s after the
+  title is pressed leaves the title half destroyed (`GUITitle.onSuicide` without the driver's end). The next trip to the main menu gets that
+  title back (`createGUI`: "there already ... valid true"), it finishes going, and nothing is shown: 10 of 50 trips in `results/trips.py`
+  (two bots, starts right after the press); 0 of 33 with starts from the frame's update, or 1.2 s after (`t_title_lost.py`).
+  The mod's guest start can come at that moment: the main menu counts as drawn the moment the title is pressed (it doesn't exist before).
+- **Fixed:** the guest's start (`follow_start` / the waiting start in coop8_lobby.lua) waits till the main menu has been there 1.5 s
+  (`L.menu_since`), without a word. `t_title_wait.py` (a join the moment the title is pressed): before 3 of 3 starts 0.1-0.4 s after the
+  press, now 1.7-1.8 s, and the next trip's title came. A player who quits to the main menu by hand: not affected (the game's own
+  menu code starts it). The test harness still asks again when it happens to a bot (`ch_start.menu`).
+
 ## Lists that read as empty now and then (found 2026-12-16, fixed in v0.5.13)
 
 - About 1 call in 1000, REFramework gives a list (an array from `findComponents`, say) as a plain object without `get_elements`

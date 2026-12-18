@@ -65,6 +65,22 @@ check("a later chapter", behind({ chapter = "Chapter2_4", step = 0 }, E), false)
 check("chapter unknown", behind({ step = 300 }, E), true)
 check("step unknown", behind({ chapter = "Chapter2_2" }, E), true)
 check("a name that is no chapter", behind({ chapter = "Title", step = 900 }, E), true)
+-- The village goes back and forth (2-2 -> 2-6 -> 2-3 -> 2-6 -> 2-4 -> 2-6 -> 2-8 -> 2-6 -> 2-5 -> 2-7): the chapters' numbers are not
+-- the story's order. The world's own progress list (steps: every flow's step, kept for the chapters it isn't in) says how far
+-- it went in the save's chapter. (2026-12-17: a co-op save last written in the hub refused every checkpoint in 2-3, 2-4, 2-5.)
+local HUB = { host = "h1", stamp = 60, chapter = "Chapter2_6", step = 300 }
+local SIDE = { host = "h1", stamp = 61, chapter = "Chapter2_3", step = 1900 }
+check("a side area after the hub's save", behind({ chapter = "Chapter2_3", step = 100, steps = { c02_6_Main = 300, c02_3_Main = 100 } }, HUB), false)
+check("a side area, the hub went on since", behind({ chapter = "Chapter2_4", step = 0, steps = { c02_6_Main = 700, c02_4_Main = 0 } }, HUB), false)
+check("a side area before the hub's save", behind({ chapter = "Chapter2_3", step = 100, steps = { c02_6_Main = 200, c02_3_Main = 100 } }, HUB), true)
+check("the hub after the side area's save", behind({ chapter = "Chapter2_6", step = 500, steps = { c02_6_Main = 500, c02_3_Main = 1900 } }, SIDE), false)
+check("the hub before the side area's save", behind({ chapter = "Chapter2_6", step = 200, steps = { c02_6_Main = 200, c02_3_Main = 0 } }, SIDE), true)
+check("the side area itself, earlier", behind({ chapter = "Chapter2_3", step = 900, steps = { c02_6_Main = 300, c02_3_Main = 900 } }, SIDE), true)
+check("the castle, the hub not reached", behind({ chapter = "Chapter2_2", step = 900, steps = { c02_6_Main = 0, c02_2_Main = 900 } }, { host = "h1", stamp = 62, chapter = "Chapter2_6", step = 0 }), true)
+check("steps read as text", behind({ chapter = "Chapter2_3", step = 100, steps = { c02_6_Main = "300" } }, HUB), false)
+check("the save's chapter not in the list: by number", behind({ chapter = "Chapter2_7", step = 0, steps = { c02_7_Main = 0 } }, HUB), false)
+check("Chapter 3-122's own flow", behind({ chapter = "Chapter3_2", step = 0, steps = { c03_122_Main = 300 } }, { host = "h1", stamp = 63, chapter = "Chapter3_122", step = 300 }), false)
+check("a finished game, whatever the list says", behind({ chapter = "Chapter2_6", step = 900, steps = { c02_6_Main = 900 } }, { host = "h1", stamp = 64, chapter = "TheEnd", step = 0 }), true)
 local text = (bad == 0 and "PASS " or "FAIL ") .. (#out - bad) .. "/" .. #out
 if bad > 0 then for _, l in ipairs(out) do if l:sub(1, 3) == "BAD" then text = text .. " | " .. l end end end
 return text

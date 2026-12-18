@@ -65,10 +65,25 @@ function coop8_coopsave_own(list, stamps)
     end
     return best
 end
--- is this world ({ chapter, step }) at an earlier point than the co-op save? Not known: yes (a checkpoint doesn't go over it)
+-- a chapter's main story flow: Chapter2_6 -> c02_6_Main, Chapter1 -> c01_Main, Chapter3_122 -> c03_122_Main
+local function main_flow(chapter)
+    local a, b = tostring(chapter):match("^Chapter(%d+)_?(%d*)$")
+    return a and string.format("c%02d%s_Main", tonumber(a), b ~= "" and "_" .. b or "") or nil
+end
+-- is this world ({ chapter, step, steps }) at an earlier point than the co-op save? Not known: yes (a checkpoint doesn't go over it)
+-- The village goes back and forth (2-2 -> 2-6 -> 2-3 -> 2-6 -> 2-4 -> 2-6 -> 2-8 -> 2-6 -> 2-5 -> 2-7): a chapter's number isn't its place
+-- in the story. steps (the game's progress list: every flow's step, kept for the chapters the world isn't in) says how far the
+-- world went in the save's chapter; the numbers decide only when that says nothing.
 function coop8_coopsave_behind(world, entry)
     local a, b = coop8_chapter_rank(world.chapter), coop8_chapter_rank(entry.chapter)
-    if a == 0 or b == 0 or a < b then return true end
+    if a == 0 or b == 0 then return true end
+    if a ~= b and type(world.steps) == "table" and math.type(entry.step) == "integer" then
+        local there = math.tointeger(tonumber(world.steps[main_flow(entry.chapter)]))
+        if there and there > entry.step then return false end
+        if there and there < entry.step then return true end
+        if there and there > 0 then return false end          -- (left that chapter where the save is)
+    end
+    if a < b then return true end
     if a > b then return false end
     return not world.step or not entry.step or world.step < entry.step
 end
@@ -302,7 +317,8 @@ function coop8_coopsave_ending()
     local arr = sc and safe(sc.call, sc, "findComponents(System.Type)", sdk.typeof("app.EndingSaveFlow"))
     return arr ~= nil and #(safe(coop8_elements, arr) or {}) > 0
 end
--- where this world's story is: the chapter and its main flow's step (0: a chapter without one); nil: not known
+-- where this world's story is: the chapter, its main flow's step (0: a chapter without one) and the game's progress list
+-- ({ flow = step }, for coop8_coopsave_behind); nil: not known
 -- The loaded flows read empty for a frame now and then (12 of 17612 frames, bot B 2026-12-16): the chapter is the furthest of
 -- three looks, and the step comes from the game's own progress list (what a save holds; it never missed).
 function coop8_coopsave_point()
@@ -320,7 +336,7 @@ function coop8_coopsave_point()
         if not a then a = flow:match("^c0?(%d+)_Main$") end
         if a and "Chapter" .. a .. (b and "_" .. b or "") == ch then step = math.max(step, math.tointeger(tonumber(node)) or 0) end
     end
-    return ch, step
+    return ch, step, list
 end
 -- A save is asked for (StartSave): a checkpoint in the host's world goes to the co-op save, if there is one.
 function coop8_coopsave_to_slot(slot)
@@ -345,10 +361,10 @@ local function judge(slot, auto)
     local coop = C.coop or (coop8_hostworld ~= nil and coop8_hostworld.borrowed == true)
     local s = { coop = coop, slot = slot, host = C.host, auto = auto, entry = coop8_coopsave_listed(C.list, slot, stamps and stamps[slot]) }
     if stamps then s.used = stamps[slot] ~= nil end
-    local ch, step
+    local ch, step, steps
     if coop then
-        ch, step = coop8_coopsave_point()
-        s.behind = s.entry ~= nil and coop8_coopsave_behind({ chapter = ch, step = step }, s.entry)
+        ch, step, steps = coop8_coopsave_point()
+        s.behind = s.entry ~= nil and coop8_coopsave_behind({ chapter = ch, step = step, steps = steps }, s.entry)
     end
     local ok, why = coop8_coopsave_gate(s)
     if coop and ok and not ch then ok, why = false, "unknown" end              -- (it couldn't be listed)
@@ -418,8 +434,8 @@ end
 function coop8_coopsave_arrival()
     if not C.host then return "Your game isn't saved here." end
     if not C.slot then return "Save at a typewriter to keep your progress." end
-    local ch, step = coop8_coopsave_point()
-    if ch and C.list[C.slot] and coop8_coopsave_behind({ chapter = ch, step = step }, C.list[C.slot]) then
+    local ch, step, steps = coop8_coopsave_point()
+    if ch and C.list[C.slot] and coop8_coopsave_behind({ chapter = ch, step = step, steps = steps }, C.list[C.slot]) then
         C.said_behind = true
         return "This world is behind your co-op save: checkpoints aren't saved. A typewriter still saves."
     end

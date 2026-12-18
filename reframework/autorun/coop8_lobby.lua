@@ -689,8 +689,15 @@ end
 local OVER_MENU = { GUIOption = true, GUIDifficulty = true, GUIPlayerCameraType = true, GUISaveLoad = true,
     GUIDialog = true, GUISceneLoading = true, GUIBonusMenuGE = true, GUIBonusMenu = true }
 local function over_menu_name(name) return OVER_MENU[name] == true or name:find("^GUIBonus") ~= nil end
+-- The title screen still closing counts too (bots 2026-12-17): the main menu is drawn the moment the title is pressed, while the
+-- title is still going away. A game started from here (not from the menu's own code) 0.1 s after the press left it half
+-- destroyed: the next trip to the main menu took it again, it finished, and the game stayed black (10 of 50 trips by script;
+-- starts 1.2 s after were fine). (The title itself stays, hidden, while the menu is up: Back goes to it.) So a start waits till
+-- the menu has been there MENU_SETTLE s (L.menu_since, noted every 0.2 s below). Nothing is said.
+local TITLE_CLOSING, MENU_SETTLE = "the title screen", 1.5
 local function screen_over_menu()
     local sc = safe(sdk.call_native_func, sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene")
+    if not L.menu_since or os.clock() - L.menu_since < MENU_SETTLE then return TITLE_CLOSING end
     local arr = sc and safe(sc.call, sc, "findComponents(System.Type)", sdk.typeof("via.gui.GUI"))
     local els = arr and safe(function() return coop8_elements(arr) end)
     if not els then return nil end
@@ -742,7 +749,9 @@ follow_start = function(kind, host, what, doing)
     end
     if over ~= false then
         L.deferred = { kind = kind, host = host, t = os.clock(), unread = 0 }
-        if over then
+        if over == TITLE_CLOSING then
+            log(what .. ": the title screen is still closing: waiting for it")
+        elseif over then
             log(what .. ": " .. over .. " open: waiting for it to close")
             say(host .. " " .. (doing or "started") .. ": close this screen to follow")
         else
@@ -945,9 +954,12 @@ re.on_frame(function()
         pcall(quick_step)
         if (now - rx_t >= 0.2 or now < rx_t) and not in_play() then
             rx_t = now
+            local mm = main_menu()
+            local mgo = mm and safe(mm.call, mm, "get_GameObject")
+            if mgo and safe(mgo.call, mgo, "get_DrawSelf") == true then L.menu_since = L.menu_since or now else L.menu_since = nil end
             read_menu_events()
             if L.deferred then pcall(deferred_step) end
-        elseif L.deferred and in_play() then L.deferred = nil end
+        elseif in_play() then L.menu_since, L.deferred = nil, nil end
         if now - tick_t < 0.5 and now >= tick_t then return end
         tick_t = now
         if coop8_gamemenu_register then coop8_gamemenu_register("main", coop8_lobby_root_page) end
