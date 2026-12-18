@@ -20,6 +20,8 @@ check("a load without a save", at({ bare = true, arm_t = 990, count = 0 }), "swa
 check("  that took long", at({ bare = true, arm_t = 10, count = 0 }), "swap")
 check("the jump never came, then a save of theirs", at({ bare = true, arm_t = 990, count = 700 }), "own")
 check("  a Restart in it", at({ bare = true, arm_t = 10, count = 700, borrowed = false, retry_t = 999 }), "own")
+-- (audit 2026-12-18, D11) a bare load asked long ago that never came, then a Restart in the host's world: the host's again
+check("  a Restart in the host's world after it", at({ bare = true, arm_t = 10, count = 700, borrowed = true, retry_t = 999 }), "swap")
 -- the hook's part: is the game's own Restart skipped, and what is done instead
 local W = coop8_hostworld
 local was = { W.borrowed, W.text, W.mine, W.retry_t, W.bare_start, W.arm_t, W.bare }

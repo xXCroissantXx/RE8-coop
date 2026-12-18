@@ -172,7 +172,29 @@ local function frame_clocks()
 end
 function coop8_frame_clock() return (frame_clocks()) end
 function coop8_draw_clock() local _, d = frame_clocks() return d end
-re.on_pre_application_entry("UpdateBehavior", function() if coop8_ghost_gen == GEN then frame_clocks() end end)
+-- (audit 2026-12-18) a callback of the game's update, guarded whole: REFramework doesn't log their errors, and code
+-- before a callback's own pcall could throw unseen. The first error of each is said once. (Globals: this chunk is at
+-- Lua's 200-local limit.)
+coop8_guard_errs = coop8_guard_errs or {}
+-- whether an error is new at its place (another text than the last one there): for errors that would come back every
+-- frame (audit 2026-12-18)
+coop8_err_last = coop8_err_last or {}
+function coop8_err_new(place, err)
+    local t = tostring(err)
+    if coop8_err_last[place] == t then return false end
+    coop8_err_last[place] = t
+    return true
+end
+function coop8_guard(name, f)
+    return function(...)
+        local ok, err = pcall(f, ...)
+        if not ok and not coop8_guard_errs[name] then
+            coop8_guard_errs[name] = tostring(err)
+            log(name .. " error: " .. tostring(err))
+        end
+    end
+end
+re.on_pre_application_entry("UpdateBehavior", coop8_guard("frame clock", function() if coop8_ghost_gen == GEN then frame_clocks() end end))
 
 -- Clips in Ethan's third-person bank (ch01_1000_Hands, bank 0), listed in game 2026-11-26 (coop8_motions.txt).
 local CLIP = {
@@ -1394,7 +1416,12 @@ end
 -- growing; CoopNet.cs sends each once, reliably. Other scripts call coop8_send_event(text) and add a function to
 -- coop8_event_handlers to receive the friend's.
 coop8_event_handlers = coop8_event_handlers or {}
-coop8_ev_out = coop8_ev_out or { seq = (os.time() % 1000000) * 1000, lines = {} }
+-- The first id of a run: the clock's seconds x 1000, so a later run of the game always starts above an earlier one's
+-- (audit 2026-12-18: it was (os.time() % 1000000) * 1000, which starts again from 0 every 11.57 days - and CoopNet took
+-- the highest id in the file the last run left as sent: in the first run after such a moment nothing this game sent as
+-- an event went out, all run long. CoopNet now also drops an earlier run's file at its start.)
+function coop8_ev_first_seq(t) return math.tointeger(t) * 1000 end
+coop8_ev_out = coop8_ev_out or { seq = coop8_ev_first_seq(os.time()), lines = {} }
 -- Several events at once: one write of the file and one log line (why: what they are; nil logs nothing). The re-sync
 -- (~180 lines) went out one by one, each rewriting the file and logging, about 5 ms a line: the game stood still for a
 -- second whenever a friend joined or came back (2026-12-02). The file keeps the newest 200 lines, and every line from
@@ -1621,6 +1648,8 @@ local function say_hello(why)
     hello_t, hello_due = now, nil
     -- "hello <s>": s = seconds this game has been playing without the friend (coop8_join.lua picks host / joiner)
     local alone = coop8_join_alone and coop8_join_alone()
+    -- our mod version first: the friend's game compares the two at the hello (coop8_join.lua, audit 2026-12-18)
+    if coop8_version then coop8_send_event("modver " .. coop8_version, true) end
     coop8_send_event(alone and string.format("hello %.0f", alone) or "hello")
     log("hello sent (" .. why .. ")")
     return true
@@ -1857,7 +1886,7 @@ local function place_body(now)
     G.rtr:call("set_Position", Vector3f.new(S.x, S.y + (G.lift or 0), S.z))     -- (a character's lift, COOP8_LOOKS)
     G.rtr:call("set_Rotation", Quaternion.new(S.qw, S.qx, S.qy, S.qz))   -- REFramework Quaternion.new is (w, x, y, z)
 end
-re.on_pre_application_entry("LateUpdateBehavior", function()
+re.on_pre_application_entry("LateUpdateBehavior", coop8_guard("body place", function()
     if coop8_ghost_gen ~= GEN then return end
     -- not while a load or scene change runs, as for the aim bend and the pose: the body goes with a load (calls on it
     -- then throw), and this comes before re.on_frame sees our player gone and removes it (review 2026-12-02: placed in
@@ -1867,7 +1896,7 @@ re.on_pre_application_entry("LateUpdateBehavior", function()
     if stm and safe(stm.call, stm, "get_isRunningTransition") == true then return end
     local ok, err = pcall(place_body, coop8_draw_clock())
     if not ok and not G.place_err then G.place_err = true log("place error: " .. tostring(err)) end
-end)
+end))
 
 -- Per frame ---------------------------------------------------------------------------------------------------
 local prev = nil
@@ -2402,7 +2431,7 @@ local function apply_blink(now)
         if not ok then blink.list = nil return end      -- the body went (a load): looked up again when it is back
     end
 end
-re.on_pre_application_entry("PrepareRendering", function()
+re.on_pre_application_entry("PrepareRendering", coop8_guard("body details", function()
     if coop8_ghost_gen ~= GEN then return end
     -- not while loading: the friend's body goes with a load, and its eyelids' joints threw once as it went (bot A,
     -- 2026-11-30, "blink error: Invoke threw an exception" at a save's load and at a jump to the main menu, while
@@ -2418,7 +2447,7 @@ re.on_pre_application_entry("PrepareRendering", function()
     if not ok and not coat.err then coat.err = true log("coat error: " .. tostring(err)) end
     ok, err = pcall(apply_flare)
     if not ok and not flare.err then flare.err = true log("coat flare error: " .. tostring(err)) end
-end)
+end))
 
 -- Pose streaming (2026-11-27, ladders): while an event's motion jack drives our body (a ladder's PlayerLadder_Up /
 -- _Down MotionJackFsm2: layer 0 Jacked), its clips come from the event's own bank, which the friend's body can't
@@ -2586,6 +2615,13 @@ local POSE_CATCH = 0.15
 -- still - in the shelf push the arms turn ~150 degrees a second.)
 local pose_in = { buf = {}, t = -100, vals = nil, joints = nil, root = nil, w = 0.0, wt = nil, last = nil, live = false,
     gap = false, catch = nil }
+-- (audit 2026-12-18) a number from the friend's text, finite and on a map (|x| < 1e6), else nil ("1e999" is inf to
+-- tonumber, and a NaN never equals itself). A global: this chunk is at Lua's 200-local limit.
+function coop8_ghost_fin(x)
+    x = tonumber(x)
+    if x == nil or x ~= x or x >= 1e6 or x <= -1e6 then return nil end
+    return x
+end
 coop8_snapshot_handlers = coop8_snapshot_handlers or {}
 coop8_snapshot_handlers[#coop8_snapshot_handlers + 1] = function(lines, t, now)
     if coop8_ghost_gen ~= GEN then return end
@@ -2593,8 +2629,9 @@ coop8_snapshot_handlers[#coop8_snapshot_handlers + 1] = function(lines, t, now)
         local v = nil
         if l:sub(1, 6) == "posec " then
             local hx, hy, hz, q = l:match("^posec (%S+) (%S+) (%S+) (%S+)$")
-            if q and #q == 7 * #POSE_JOINTS then
-                v = { tonumber(hx) or 0, tonumber(hy) or 0, tonumber(hz) or 0 }
+            hx, hy, hz = coop8_ghost_fin(hx), coop8_ghost_fin(hy), coop8_ghost_fin(hz)
+            if q and #q == 7 * #POSE_JOINTS and hx and hy and hz then
+                v = { hx, hy, hz }
                 for i = 1, #POSE_JOINTS do
                     local x, y, z, w = q_unpack(q, 1 + (i - 1) * 7)
                     v[#v + 1], v[#v + 2], v[#v + 3], v[#v + 4] = x, y, z, w
@@ -2709,7 +2746,7 @@ local function apply_pose()
         end
     end
 end
-re.on_pre_application_entry("PrepareRendering", function()
+re.on_pre_application_entry("PrepareRendering", coop8_guard("body pose", function()
     if coop8_ghost_gen ~= GEN then return end
     -- not while loading: the body goes with a load, and posing it then threw (via.Joint.set_LocalPosition, bot B at a
     -- reload, 2026-12-01), as its eyelids' joints did for the blink (see the bend's callback above). The weight's clock
@@ -2719,4 +2756,4 @@ re.on_pre_application_entry("PrepareRendering", function()
     if stm and safe(stm.call, stm, "get_isRunningTransition") == true then pose_in.wt = coop8_draw_clock() return end
     local ok, err = pcall(apply_pose)
     if not ok and not pose_in.err then pose_in.err = true log("pose error: " .. tostring(err)) end
-end)
+end))

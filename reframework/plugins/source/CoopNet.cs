@@ -830,7 +830,7 @@ public class CoopNet
             if (s_steamReady) { Steam.SetPresence("coop_re8_lobby", ""); Steam.InitLobbies(); }   // no session left from a crash
             s_session = new CoopSession(new SteamLobby(), Version, () => s_sessionClock.Elapsed.TotalSeconds);
             foreach (var stale in new[] { "coopnet_sessions.txt", "coopnet_invites.txt" })
-                try { File.Delete(Path.Combine(s_dataDir, stale)); } catch (IOException) { }
+                try { File.Delete(Path.Combine(s_dataDir, stale)); } catch (Exception) { }
             WriteSessionFiles();
 
             if (IsSteam)
@@ -1166,18 +1166,139 @@ public class CoopNet
     static void OnEvent(string text, int slot)
     {
         if (slot > 1) text = "@" + slot.ToString(Inv) + " " + text;   // friends 2-3 (v0.29)
+        int lost;
         lock (s_lock)
         {
             // With the time it arrived (v0.39, Unix seconds): events wait in the file while the
             // game loads, and Lua skips the ones too old to act on (a scene started minutes ago).
             s_evIn.Add((++s_evInCount, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), text.Replace('\n', ' ').Replace('\r', ' ')));
-            while (s_evIn.Count > 400) s_evIn.RemoveAt(0);   // v0.32: was 50; events wait in the file while the game loads
+            // v0.32: was 50; events wait in the file while the game loads. (audit 2026-12-18: what goes first, EvInTrim)
+            lost = EvInTrim(s_evIn, 400, s_evAck >= s_evInCount ? 0 : s_evAck);
+            s_evInLost += lost;
             s_evInDirty = true;
             s_evRecv++;
+        }
+        long now = Environment.TickCount64;
+        if (lost > 0 && (s_evInLostSaidAt == 0 || now - s_evInLostSaidAt >= 10000))
+        {
+            s_evInLostSaidAt = now;
+            API.LogWarning($"[CoopNet] more than 400 events from the friend waited for the game: the oldest are dropped ({s_evInLost} so far)");
         }
     }
 
     static long s_evPartial;   // reads that caught the file half-written (v0.39)
+
+    // What another player's packets may cost this game (audit 2026-12-18) ---------------------------------------------
+    // The longest event or whole snapshot taken from a friend. Ours are far smaller (an event is a line of text, the
+    // longest a few KB; a snapshot 6000 bytes, SnapMaxBytes); Steam's reliable channel carries up to 1 MB, and what came
+    // was kept (400 events) or written into coopnet_rx.txt again at every write (a snapshot).
+    internal const int MaxEventBytes = 65536;
+    static long s_evTooLong, s_evInLost, s_evInLostSaidAt;
+
+    // What waits for Lua, kept to max (events wait through a loading screen while the friend plays on). First go the
+    // ones Lua took already; then a state line a later one replaces (the friend's health, an enemy's); then sounds and
+    // shots (over by then); only then the oldest, and those are lost: their count is returned.
+    internal static int EvInTrim(List<(long n, long t, string text)> list, int max, long acked)
+    {
+        int over = list.Count - max;
+        if (over <= 0) return 0;
+        int k = 0;
+        while (k < over && list[k].n <= acked) k++;
+        if (k > 0) { list.RemoveRange(0, k); over -= k; }
+        if (over <= 0) return 0;
+        var newest = new Dictionary<string, int>();
+        var keys = new string[list.Count];
+        for (int i = 0; i < list.Count; i++) { keys[i] = EvStateKey(list[i].text); if (keys[i] != null) newest[keys[i]] = i; }
+        var drop = new bool[list.Count];
+        int dropped = 0, lost = 0;
+        for (int i = 0; i < list.Count && dropped < over; i++)
+            if (keys[i] != null && newest[keys[i]] != i) { drop[i] = true; dropped++; }
+        for (int i = 0; i < list.Count && dropped < over; i++)
+            if (!drop[i] && EvMomentary(list[i].text)) { drop[i] = true; dropped++; }
+        for (int i = 0; i < list.Count && dropped < over; i++)
+            if (!drop[i]) { drop[i] = true; dropped++; lost++; }
+        int w = 0;
+        for (int i = 0; i < list.Count; i++) if (!drop[i]) list[w++] = list[i];
+        list.RemoveRange(w, list.Count - w);
+        return lost;
+    }
+    // (an event's text without the "@<slot> " of friends 2-3, and that mark)
+    static string EvBody(string text, out string slot)
+    {
+        slot = "";
+        if (text.Length > 3 && text[0] == '@' && text[2] == ' ' && char.IsDigit(text[1])) { slot = text.Substring(0, 3); return text.Substring(3); }
+        return text;
+    }
+    // A line whose newer one replaces it: "hp <share>" (the friend's health), "ehp <id> <hp>" (one enemy's); else null.
+    static string EvStateKey(string text)
+    {
+        var b = EvBody(text, out var slot);
+        if (b.StartsWith("hp ", StringComparison.Ordinal)) return slot + "hp";
+        if (b.StartsWith("ehp ", StringComparison.Ordinal))
+        {
+            int sp = b.IndexOf(' ', 4);
+            return sp > 4 ? slot + b.Substring(0, sp) : null;
+        }
+        return null;
+    }
+    // A weapon's sound or shot: of the moment, nothing to catch up on.
+    static bool EvMomentary(string text)
+    {
+        var b = EvBody(text, out var slot);
+        return b.StartsWith("wsnd ", StringComparison.Ordinal) || b == "wshot" || b.StartsWith("wshot ", StringComparison.Ordinal);
+    }
+
+    // Events to a friend go the old way (each whole on Steam's reliable channel) once its plugin had EvCapsWaitMs to say
+    // it takes quick ones and never did - or did, and hasn't for EvSend.GiveUpMs. (It was 10 s, CapsKeepMs: a gap that
+    // long in the link sent everything waiting again as whole events, also what had arrived unanswered - twice then, R8E1
+    // has no numbers - and of an event in pieces only the pieces not answered yet, as an event of its own. Through a gap
+    // quick packets are sent again till answered, and the friend's plugin hands each on once.)
+    internal static bool EvOldWayNow(bool saidOnce, long sinceSaidMs, long sinceMadeMs) =>
+        sinceMadeMs >= EvCapsWaitMs && (!saidOnce || sinceSaidMs > EvSend.GiveUpMs);
+
+    // A world is taken only when our game asked for one, and only that one (it took any with id 0 when none was asked:
+    // a megabyte unpacked and written to disk at a friend's word).
+    internal static bool WorldWanted(uint asked, uint id) => asked != 0 && id == asked;
+
+    // A friend's sample is used only with numbers a player can have: a NaN or a position 10^30 m away went into the
+    // friend's body, the marker and every distance to "the friend" (who is nearer to an enemy...).
+    static bool Num(float v, float max) => float.IsFinite(v) && v >= -max && v <= max;
+    internal static bool SaneSample(double t, float px, float py, float pz, float qx, float qy, float qz, float qw, float frame, float yaw, float pitch) =>
+        double.IsFinite(t) && Num(px, 1e6f) && Num(py, 1e6f) && Num(pz, 1e6f)
+        && Num(qx, 2f) && Num(qy, 2f) && Num(qz, 2f) && Num(qw, 2f) && Num(frame, 1e7f) && Num(yaw, 1e6f) && Num(pitch, 1e6f);
+
+    // The config file's text. A damaged one (cut off by a crash or a full disk: co-op said "start failed" at every
+    // launch from then on) is put aside as coopnet_config.json.bad, and the last one that read well
+    // (coopnet_config.json.bak, kept at every good start) takes its place - or new Steam settings, as the installer's.
+    static bool ConfigReads(string text)
+    {
+        try { return !string.IsNullOrWhiteSpace(text) && JsonSerializer.Deserialize<Config>(text) != null; }
+        catch (JsonException) { return false; }
+    }
+    static void WriteWhole(string path, string text)
+    {
+        File.WriteAllText(path + ".tmp", text);
+        File.Move(path + ".tmp", path, true);
+    }
+    internal static string LoadConfigText(string path)
+    {
+        var text = File.ReadAllText(path);
+        if (ConfigReads(text))
+        {
+            try { if (!File.Exists(path + ".bak") || File.ReadAllText(path + ".bak") != text) WriteWhole(path + ".bak", text); }
+            catch (Exception) { }
+            return text;
+        }
+        string kept = null;
+        try { if (File.Exists(path + ".bak")) kept = File.ReadAllText(path + ".bak"); } catch (Exception) { }
+        bool fromKept = kept != null && ConfigReads(kept);
+        if (!fromKept) kept = JsonSerializer.Serialize(new Config { mode = "steam" }, new JsonSerializerOptions { WriteIndented = true });
+        try { File.Move(path, path + ".bad", true); } catch (Exception) { }
+        try { WriteWhole(path, kept); } catch (Exception) { }
+        API.LogWarning("[CoopNet] coopnet_config.json couldn't be read (kept as coopnet_config.json.bad): "
+            + (fromKept ? "the settings of the last good start are used" : "new Steam settings are used; pick your friend again (F9)"));
+        return kept;
+    }
 
     static void PumpEventsOut(string path)
     {
@@ -1199,16 +1320,8 @@ public class CoopNet
         catch (FileNotFoundException) { if (s_evOutLast < 0) s_evOutLast = 0; return; }   // nothing sent yet
         catch (IOException) { s_wEv.Retry = true; return; }
         catch (UnauthorizedAccessException) { s_wEv.Retry = true; return; }
-        // First look after a (re)start: what's already in the file was sent before.
-        bool first = s_evOutLast < 0;
-        foreach (var line in lines)
+        foreach (var text in EvOutNew(lines, ref s_evOutLast))
         {
-            var tab = line.IndexOf('\t');
-            if (tab <= 0 || !long.TryParse(line.AsSpan(0, tab), NumberStyles.None, Inv, out var id)) continue;
-            if (first) { s_evOutLast = Math.Max(s_evOutLast, id); continue; }
-            if (id <= s_evOutLast) continue;
-            s_evOutLast = id;
-            var text = line.Substring(tab + 1).TrimEnd('\r');
             // to every friend, the way its plugin takes them (EvFlush, see "Events in quick packets")
             if (IsSteam || s_sock != null) { if (WorldLane.AskedId(text) is var ask && ask != 0) s_worldAsked = ask; if (EvQueue(text)) s_evSent++; }
             // The bot copies our moves, so it also holds what we hold.
@@ -1217,7 +1330,43 @@ public class CoopNet
                 || text.StartsWith("gsnd ") || text.StartsWith("gshot ") || text.StartsWith("gfx ") || text.StartsWith("gswing ")))
                 Bot.QueueEvent(s_cfg, text);
         }
-        if (s_evOutLast < 0) s_evOutLast = 0;
+    }
+
+    // The lines of Lua's file not sent yet, in order (last: the highest id sent, kept by the caller). On the first look
+    // after this plugin (re)started in a running game (last < 0) what's in the file was sent before: only noted.
+    internal static List<string> EvOutNew(string[] lines, ref long last)
+    {
+        var send = new List<string>();
+        bool first = last < 0;
+        foreach (var line in lines)
+        {
+            var tab = line.IndexOf('\t');
+            if (tab <= 0 || !long.TryParse(line.AsSpan(0, tab), NumberStyles.None, Inv, out var id)) continue;
+            if (first) { last = Math.Max(last, id); continue; }
+            if (id <= last) continue;
+            last = id;
+            send.Add(line.Substring(tab + 1).TrimEnd('\r'));
+        }
+        if (last < 0) last = 0;
+        return send;
+    }
+    // Where the count of Lua's events starts when this plugin starts (audit 2026-12-18). A file an EARLIER run of the game
+    // left holds that run's ids, and nothing in it is this run's: it is deleted and the count starts at 0, so every line
+    // Lua writes is new. (Before, its highest id counted as "sent before". Lua's ids came from (os.time() % 1000000) * 1000
+    // up to v0.5.16, starting again from 0 every 11.57 days: in the first run after such a moment every event was skipped,
+    // all run long, with no word in the log - the moves and snapshots still flowed.) A file written in THIS run (the
+    // plugin was reloaded in the running game) was sent before: -1, its lines are only noted (EvOutNew).
+    internal static long EvOutStart(string path, DateTime processStartUtc)
+    {
+        try
+        {
+            var fi = new FileInfo(path);
+            if (!fi.Exists) return 0;
+            if (fi.LastWriteTimeUtc >= processStartUtc) return -1;
+            fi.Delete();
+            return 0;
+        }
+        catch (Exception) { return -1; }      // (can't tell: as before)
     }
 
     static void WriteEventsInIfDirty(string path)
@@ -1259,7 +1408,7 @@ public class CoopNet
     static readonly EvTake[] s_evTake = new EvTake[MaxSlots + 1];
     static readonly ulong[] s_caps2Peer = new ulong[MaxSlots + 1];   // who in each slot said "R8K2" (0: nobody yet)
     static readonly long[] s_caps2At = new long[MaxSlots + 1];       // and when it last did (Environment.TickCount64)
-    static long s_evE1, s_evOldSent, s_evOldResent, s_evOldAcked, s_evOldExpired, s_evOldDup, s_evOldSkipped;
+    static long s_evE1, s_evOldSent, s_evOldResent, s_evOldAcked, s_evOldExpired, s_evOldDup, s_evOldSkipped, s_evOldTooLong;
 
     internal static bool IsEv2(byte[] d) => HasMagic(d, Ev2Magic);
     static bool HasMagic(byte[] d, byte[] m) => d.Length >= 4 && d[0] == m[0] && d[1] == m[1] && d[2] == m[2] && d[3] == m[3];
@@ -1304,7 +1453,7 @@ public class CoopNet
     static void RetireTake(int i)
     {
         var t = s_evTake[i];
-        if (t != null) { s_evOldDup += t.Dup; s_evOldSkipped += t.Skipped; }
+        if (t != null) { s_evOldDup += t.Dup; s_evOldSkipped += t.Skipped; s_evOldTooLong += t.TooLong; }
         s_evTake[i] = null;
     }
 
@@ -1312,6 +1461,11 @@ public class CoopNet
     static bool EvQueue(string text)
     {
         var body = Encoding.UTF8.GetBytes(text);
+        if (body.Length > MaxEventBytes)      // (the friend's plugin wouldn't take it either)
+        {
+            if (Interlocked.Increment(ref s_evTooLong) == 1) API.LogWarning($"[CoopNet] an event of {body.Length} bytes isn't sent (the most is {MaxEventBytes}): {text.Substring(0, Math.Min(40, text.Length))}...");
+            return false;
+        }
         long now = Environment.TickCount64;
         bool any = false;
         lock (s_evLock)
@@ -1345,8 +1499,10 @@ public class CoopNet
                 if (l == null || l.Waiting == 0) continue;
                 if (!EvSlotLive(i) || l.Peer != EvPeerOf(i)) { RetireOut(i); continue; }
                 long expired = l.Expired;
-                if (Caps2(i)) quick = l.Due(l.Run, now);
-                else if (now - l.Made >= EvCapsWaitMs)
+                bool said = s_caps2Peer[i] != 0 && s_caps2Peer[i] == EvPeerOf(i);
+                long sinceSaid = now - s_caps2At[i];
+                if (said && sinceSaid <= EvSend.GiveUpMs) quick = l.Due(l.Run, now);
+                else if (EvOldWayNow(said, sinceSaid, now - l.Made))
                 {
                     whole = l.TakeWhole();
                     s_evE1 += whole.Count;
@@ -1421,7 +1577,7 @@ public class CoopNet
 
     static void OnWorldPart(byte[] data, int slot)
     {
-        if (slot != 1 || data.Length < WorldLane.Header || GetU32(data, 4) != s_worldAsked) return;
+        if (slot != 1 || data.Length < WorldLane.Header || !WorldWanted(s_worldAsked, GetU32(data, 4))) return;
         byte[] answer, body;
         lock (s_worldLock)
         {
@@ -1506,17 +1662,17 @@ public class CoopNet
         lock (s_evLock)
         {
             long sent = s_evOldSent, resent = s_evOldResent, acked = s_evOldAcked, expired = s_evOldExpired, dup = s_evOldDup,
-                skipped = s_evOldSkipped, waiting = 0, on = 0;
+                skipped = s_evOldSkipped, waiting = 0, on = 0, tooLong = Interlocked.Read(ref s_evTooLong) + s_evOldTooLong;
             for (int i = 1; i <= MaxSlots; i++)
             {
                 var l = s_evOut[i];
                 if (l != null) { sent += l.Sent; resent += l.Resent; acked += l.Acked; expired += l.Expired; waiting += l.Waiting; }
                 var t = s_evTake[i];
-                if (t != null) { dup += t.Dup; skipped += t.Skipped; }
+                if (t != null) { dup += t.Dup; skipped += t.Skipped; tooLong += t.TooLong; }
                 if (EvSlotLive(i) && Caps2(i)) on++;
             }
             return $"evE2On={on}\nevE2Sent={sent}\nevResent={resent}\nevAcked={acked}\nevExpired={expired}\nevWaiting={waiting}\n" +
-                   $"evE1Sent={s_evE1}\nevDup={dup}\nevSkipped={skipped}\n";
+                   $"evE1Sent={s_evE1}\nevDup={dup}\nevSkipped={skipped}\nevTooLong={tooLong}\n";
         }
     }
 
@@ -1700,7 +1856,7 @@ public class CoopNet
     // events (a join's catch-up) right after a link started made it guess wrong, and handle every event here again.
     static readonly int s_rxRun = 1 + (int)(BitConverter.ToUInt32(Guid.NewGuid().ToByteArray(), 4) % 2000000000u);
     static long s_evAck;
-    static void WriteRxIfDirty(string path)
+    internal static void WriteRxIfDirty(string path)
     {
         string text;
         lock (s_lock)
@@ -1733,8 +1889,12 @@ public class CoopNet
             text = sb.ToString();
         }
         var tmp = path + ".tmp";
-        File.WriteAllText(tmp, text);
-        File.Move(tmp, path, true);
+        try
+        {
+            File.WriteAllText(tmp, text);
+            File.Move(tmp, path, true);
+        }
+        catch (Exception) { lock (s_lock) s_evInDirty = true; throw; }   // (what was new is still to write: the next pass)
     }
 
     // Save backups ------------------------------------------------------------------
@@ -1876,14 +2036,15 @@ public class CoopNet
     static void SaveConfig()
     {
         var path = Path.Combine(s_dataDir, "coopnet_config.json");
-        File.WriteAllText(path, JsonSerializer.Serialize(s_cfg, new JsonSerializerOptions { WriteIndented = true }));
+        // (whole or not at all: a crash halfway through writing in place left a file that stopped co-op for good)
+        WriteWhole(path, JsonSerializer.Serialize(s_cfg, new JsonSerializerOptions { WriteIndented = true }));
     }
     static bool IsSteam => s_cfg != null && s_cfg.mode == "steam";
     static string PeerText => IsSteam ? $"steam:{s_peerSteam}" : s_peer?.ToString() ?? "-";
     static string SlotFile(string baseName, int slot) => slot <= 1 ? baseName + ".txt" : baseName + "_" + slot.ToString(Inv) + ".txt";
 
     static void OnPacket(byte[] data, string from) => OnPacket(data, from, 1);
-    static void OnPacket(byte[] data, string from, int slot)
+    internal static void OnPacket(byte[] data, string from, int slot)
     {
         if (slot < 1 || slot > MaxSlots) return;
         if (data.Length >= 4 && data[0] == PartyMagic[0] && data[1] == PartyMagic[1] && data[2] == PartyMagic[2] && data[3] == PartyMagic[3])
@@ -1891,9 +2052,15 @@ public class CoopNet
             OnParty(Encoding.UTF8.GetString(data, 4, data.Length - 4));
             return;
         }
-        if (IsEvent(data)) { OnEvent(Encoding.UTF8.GetString(data, 4, data.Length - 4), slot); return; }
+        if (IsEvent(data))
+        {
+            if (data.Length - 4 > MaxEventBytes) { Interlocked.Increment(ref s_evTooLong); return; }
+            OnEvent(Encoding.UTF8.GetString(data, 4, data.Length - 4), slot);
+            return;
+        }
         if (IsSnap(data))
         {
+            if (data.Length - 4 > MaxEventBytes) { Interlocked.Increment(ref s_snapTooBig); return; }
             lock (s_lock) { s_snapInS[slot] = Encoding.UTF8.GetString(data, 4, data.Length - 4); s_snapRecv++; }
             return;
         }
@@ -1961,7 +2128,7 @@ public class CoopNet
             File.WriteAllText(path, JsonSerializer.Serialize(def, new JsonSerializerOptions { WriteIndented = true }));
             return def;
         }
-        return JsonSerializer.Deserialize<Config>(File.ReadAllText(path)) ?? new Config();
+        return JsonSerializer.Deserialize<Config>(LoadConfigText(path)) ?? new Config();
     }
 
     // Receive thread ----------------------------------------------------------
@@ -2167,17 +2334,19 @@ public class CoopNet
         var outPath = Path.Combine(s_dataDir, "coopnet_out.txt");
         var inPath = Path.Combine(s_dataDir, "coopnet_in.txt");
         var evOutPath = Path.Combine(s_dataDir, "coopnet_ev_out.txt");
+        try { s_evOutLast = EvOutStart(evOutPath, Process.GetCurrentProcess().StartTime.ToUniversalTime()); }
+        catch (Exception) { }                 // (the process's start can't be read: as before)
         var esOutPath = Path.Combine(s_dataDir, "coopnet_es_out.txt");
         var esInPath = Path.Combine(s_dataDir, "coopnet_es_in.txt");
-        try { File.Delete(esInPath); } catch (IOException) { }   // no stale enemy positions from a past session
+        try { File.Delete(esInPath); } catch (Exception) { }   // no stale enemy positions from a past session
         var evInPath = Path.Combine(s_dataDir, "coopnet_ev_in.txt");
-        try { File.Delete(evInPath); } catch (IOException) { }   // a new count starts at 1; Lua notices the reset
+        try { File.Delete(evInPath); } catch (Exception) { }   // a new count starts at 1; Lua notices the reset
         var txPath = Path.Combine(s_dataDir, "coopnet_tx.txt");   // v0.65: Lua's sample + snapshot (see PumpTx)
         var rxPath = Path.Combine(s_dataDir, "coopnet_rx.txt");   // v0.65: everything received for Lua (WriteRxIfDirty)
-        try { File.Delete(txPath); } catch (IOException) { }
-        try { File.Delete(rxPath); } catch (IOException) { }
+        try { File.Delete(txPath); } catch (Exception) { }
+        try { File.Delete(rxPath); } catch (Exception) { }
         foreach (var f in new[] { "coopnet_world_out.txt", "coopnet_world_in.txt", "coopnet_world_state.txt" })
-            try { File.Delete(Path.Combine(s_dataDir, f)); } catch (IOException) { }
+            try { File.Delete(Path.Combine(s_dataDir, f)); } catch (Exception) { }
         var period = TimeSpan.FromMilliseconds(1000.0 / Math.Max(1, s_cfg.sendHz));
         var lastStatus = Stopwatch.StartNew();
         var lastFriends = Stopwatch.StartNew();
@@ -2185,8 +2354,8 @@ public class CoopNet
         var lastCaps = Stopwatch.StartNew();
         for (int k = 2; k <= MaxSlots; k++)
         {
-            try { File.Delete(Path.Combine(s_dataDir, SlotFile("coopnet_es_in", k))); } catch (IOException) { }
-            try { File.Delete(Path.Combine(s_dataDir, SlotFile("coopnet_in", k))); } catch (IOException) { }
+            try { File.Delete(Path.Combine(s_dataDir, SlotFile("coopnet_es_in", k))); } catch (Exception) { }
+            try { File.Delete(Path.Combine(s_dataDir, SlotFile("coopnet_in", k))); } catch (Exception) { }
         }
         // The per-friend file names, built once (the fast pass runs 500 times a second).
         var inPaths = new string[MaxSlots + 1];
@@ -2234,7 +2403,7 @@ public class CoopNet
                 }
             }
             catch (ObjectDisposedException) { return; }
-            catch (Exception e) { WriteStatusSafe("io error: " + e.Message); }
+            catch (Exception e) { NoteIoError(e); }
 
             // Until the next full pass, look every FastStepMs at what must not wait (see FastStepMs).
             while (s_running)
@@ -2252,7 +2421,7 @@ public class CoopNet
                     // (events: in coopnet_rx.txt since v0.66)
                 }
                 catch (ObjectDisposedException) { return; }
-                catch (Exception e) { WriteStatusSafe("io error: " + e.Message); break; }   // once per pass, not 500 times a second
+                catch (Exception e) { NoteIoError(e); break; }   // once per pass, not 500 times a second
             }
         }
     }
@@ -2327,9 +2496,9 @@ public class CoopNet
             if (s_cfg.mode == "bot") text += $"botExpect={Bot.Expect}\n";
             if (s_steamReady)
                 text += $"steamSelf={Steam.SelfId}\nsteamName={Steam.SelfName}\nrelayStatus={Steam.RelayStatus()}\n";
-            if (IsSteam) text += $"lastSendResult={Steam.LastSendResult}\npeerName={Steam.PeerName(s_slot[1])}\n";
+            if (IsSteam) text += $"lastSendResult={Steam.LastSendResult}\npeerName={CoopSession.Short(Steam.PeerName(s_slot[1]), 32)}\n";
             for (int k = 2; k <= MaxSlots; k++)
-                if (IsSteam && s_slot[k] != 0) text += $"peer{k}=steam:{s_slot[k]}\npeer{k}Name={Steam.PeerName(s_slot[k])}\n";
+                if (IsSteam && s_slot[k] != 0) text += $"peer{k}=steam:{s_slot[k]}\npeer{k}Name={CoopSession.Short(Steam.PeerName(s_slot[k]), 32)}\n";
             if (s_cfg.mode == "bot") text += $"botCount={Math.Max(1, Math.Min(MaxSlots, s_cfg.botCount))}\n";
             text += $"lastCommand={s_lastCommand}\nlastBackup={s_lastBackup}\nbackups={s_backupCount}\nsaveFiles={SaveFiles()}\nversion={Version}\nevSent={s_evSent}\nevRecv={s_evRecv}\nsnapSent={s_snapSent}\nsnapRecv={s_snapRecv}\n"
                 + $"evPartial={s_evPartial}\nsnapPartial={s_snapPartial}\nsnapTooBig={s_snapTooBig}\n";
@@ -2337,6 +2506,7 @@ public class CoopNet
             text += $"snapParts={s_snapParts}\nsnapJoined={s_snapJoined}\nsnapLost={s_snapLost}\nsnapPartsOn={partsOn}\n";
             if (s_cfg.udpSim) text += $"simKilled={s_simKilled}\n";
             text += EvStatus();     // events in quick packets (playtest 2026-12-05)
+            text += $"evInLost={s_evInLost}\nioErrors={s_ioErrors}\nioError={s_ioError}\n";
             text += $"fullModels={FullModels()}\n";
             text += $"modelsMoved={s_modelsMoved}\n";
         }
@@ -2527,6 +2697,19 @@ public class CoopNet
     {
         try { if (s_dataDir != null) File.WriteAllText(Path.Combine(s_dataDir, "coopnet_status.txt"), text); } catch { }
     }
+    // An error in the IO loop's pass: counted, in the log (at most every 10 s) and in the status file's ioError line.
+    // (It replaced the whole status file with one line: Lua read no friend, no version and no save count from it.)
+    static long s_ioErrors, s_ioErrorSaidAt;
+    static string s_ioError = "";
+    static void NoteIoError(Exception e)
+    {
+        s_ioErrors++;
+        s_ioError = e.GetType().Name + ": " + e.Message.Replace('\n', ' ').Replace('\r', ' ');
+        long now = Environment.TickCount64;
+        if (s_ioErrorSaidAt != 0 && now - s_ioErrorSaidAt < 10000) return;
+        s_ioErrorSaidAt = now;
+        API.LogWarning($"[CoopNet] io error ({s_ioErrors} so far): {s_ioError}");
+    }
 
     // Text line <-> sample: "seq t px py pz qx qy qz qw bank id frame" ----------
 
@@ -2582,7 +2765,7 @@ public class CoopNet
         s.Qx = r.ReadSingle(); s.Qy = r.ReadSingle(); s.Qz = r.ReadSingle(); s.Qw = r.ReadSingle();
         s.Bank = r.ReadUInt32(); s.Id = r.ReadUInt32(); s.Frame = r.ReadSingle();
         s.LookYaw = r.ReadSingle(); s.LookPitch = r.ReadSingle();
-        return true;
+        return SaneSample(s.T, s.Px, s.Py, s.Pz, s.Qx, s.Qy, s.Qz, s.Qw, s.Frame, s.LookYaw, s.LookPitch);
     }
 }
 
@@ -2844,6 +3027,7 @@ internal sealed class WorldTake
         if (!_any || id != Id || sum != _sum || count != Count)
         {
             if (_any && id == _before && id != Id) return null;      // a late one of the world before this one
+            if (_any && id == Id && Whole) return null;              // this world is in: no other body under its id
             if (_any) _before = Id;
             _any = true;
             Id = id; _sum = sum; _parts = new byte[count][]; Have = 0; Whole = false;
@@ -2881,7 +3065,7 @@ internal sealed class EvSend
 {
     internal const int Window = 256;
     internal const long GiveUpMs = 30000;
-    sealed class Msg { public uint Seq; public byte More; public byte[] Body; public long SentAt; public int Sends; }
+    sealed class Msg { public uint Seq; public byte More; public byte[] Body; public long SentAt; public int Sends; public bool Got; }
     public readonly ulong Peer;      // the friend it is for (made again when another friend takes the slot)
     public readonly long Made;       // when (ms): the friend's plugin has CoopNet.EvCapsWaitMs to say how it takes them
     public uint Run;                 // this link's run (CoopNet: random, so a late answer meant for another link fits none)
@@ -2893,7 +3077,8 @@ internal sealed class EvSend
 
     public EvSend(ulong peer, long now) { Peer = peer; Made = now; _progress = now; }
     public int Waiting => _q.Count;
-    public uint Base => _q.Count > 0 ? _q[0].Seq : _next;   // the oldest event the friend still has to take
+    // the oldest event the friend still has to take
+    public uint Base { get { foreach (var m in _q) if (!m.Got) return m.Seq; return _next; } }
 
     public void Add(byte[] text, long now)
     {
@@ -2909,14 +3094,18 @@ internal sealed class EvSend
         } while (at < text.Length);
     }
 
-    // The friend has every event up to got.
+    // The friend has every event up to got. The answered pieces of an event it doesn't have whole yet stay (Got), so
+    // TakeWhole can still send that event whole (audit 2026-12-18: its tail alone went out as an event of its own).
     public void Ack(uint got, long now)
     {
-        int k = 0;
-        while (k < _q.Count && _q[k].Seq <= got) k++;
-        if (k == 0) return;
-        _q.RemoveRange(0, k);
-        Acked += k;
+        int k = 0, fresh = 0;
+        for (; k < _q.Count && _q[k].Seq <= got; k++)
+            if (!_q[k].Got) { _q[k].Got = true; fresh++; }
+        if (fresh == 0) return;
+        int cut = k;
+        while (cut > 0 && _q[cut - 1].More != 0) cut--;
+        _q.RemoveRange(0, cut);
+        Acked += fresh;
         _progress = now;
     }
 
@@ -2928,15 +3117,17 @@ internal sealed class EvSend
         var list = new List<byte[]>();
         if (_q.Count > 0 && now - _progress > GiveUpMs)
         {
-            Expired += _q.Count;
+            foreach (var m in _q) if (!m.Got) Expired++;
             _q.Clear();
             _progress = now;
             return list;
         }
         uint baseSeq = Base;
         List<Msg> cur = null;
-        int size = CoopNet.Ev2Header, n = Math.Min(_q.Count, Window);
-        for (int i = 0; i < n; i++)
+        int size = CoopNet.Ev2Header, first = 0;
+        while (first < _q.Count && _q[first].Got) first++;      // (answered pieces kept for TakeWhole: not in the window)
+        int n = Math.Min(_q.Count, first + Window);
+        for (int i = first; i < n; i++)
         {
             var m = _q[i];
             if (m.Sends > 0 && now - m.SentAt < Rto(m.Sends)) continue;
@@ -3004,7 +3195,8 @@ internal sealed class EvTake
     bool _any;
     readonly Dictionary<uint, (byte more, byte[] body)> _held = new Dictionary<uint, (byte, byte[])>();
     MemoryStream _piece;
-    public long Dup, Skipped;
+    bool _tooLong;      // the rest of an event dropped for its size is still coming
+    public long Dup, Skipped, TooLong;
 
     // One "R8E2" packet in: the events it lets us hand on, in order (maybe none); null when it isn't one to answer (not
     // whole, or a late one of the friend's earlier run). The answer ("R8A2"): every event of run up to got is here.
@@ -3034,6 +3226,7 @@ internal sealed class EvTake
             _next = baseSeq;
             _held.Clear();
             _piece = null;
+            _tooLong = false;
         }
         if (baseSeq > _next)
         {
@@ -3041,6 +3234,7 @@ internal sealed class EvTake
             foreach (var k in new List<uint>(_held.Keys)) if (k < baseSeq) _held.Remove(k);
             _next = baseSeq;
             _piece = null;
+            _tooLong = false;
         }
         foreach (var rec in recs)
         {
@@ -3055,6 +3249,16 @@ internal sealed class EvTake
         {
             _held.Remove(_next);
             _next++;
+            // An event in pieces past CoopNet.MaxEventBytes is dropped whole (it grew without end while every piece said
+            // "more"); the pieces still coming are answered and thrown away up to its last.
+            if (_tooLong) { if (m.more == 0) _tooLong = false; continue; }
+            if ((_piece?.Length ?? 0) + m.body.Length > CoopNet.MaxEventBytes)
+            {
+                _piece = null;
+                TooLong++;
+                _tooLong = m.more != 0;
+                continue;
+            }
             if (m.more != 0) { (_piece ??= new MemoryStream()).Write(m.body, 0, m.body.Length); continue; }
             if (_piece == null) { list.Add(Encoding.UTF8.GetString(m.body)); continue; }
             _piece.Write(m.body, 0, m.body.Length);
@@ -3140,13 +3344,14 @@ internal sealed class CoopSession
     static long UnixNow() => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
     // Text another player wrote (a public lobby's data, a friend's presence or name): printable only, no invisible or
     // direction marks, and short (final review 2026-11-29: a stranger's lobby could carry kilobytes or fake a name).
-    static string Short(string s, int max)
+    internal static string Short(string s, int max)
     {
         var sb = new StringBuilder();
         foreach (char ch in s ?? "")
         {
             if (ch < 0x20 || ch == 0x7F || (ch >= 0x200B && ch <= 0x200F) || (ch >= 0x202A && ch <= 0x202E)
                 || (ch >= 0x2066 && ch <= 0x2069) || ch == 0x2028 || ch == 0x2029 || ch == 0xFEFF) continue;
+            if (ch == '<' || ch == '>') continue;      // the game's text takes <tags> (audit 2026-12-18: a name could carry them)
             if (sb.Length >= max) break;
             sb.Append(ch);
         }

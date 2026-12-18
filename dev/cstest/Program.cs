@@ -1008,10 +1008,253 @@ static class Tests
             Expect(bad, !WorldLane.ReadOut("", out var s3, out var t3), "an empty file read");
             return bad;
         });
+        Run("ev_out_old_run_file", () =>
+        {
+            // (audit 2026-12-18) Lua numbers its events from the clock. Up to v0.5.16 the number started again from 0 every
+            // 11.57 days ((os.time() % 1000000) * 1000), and the plugin took the highest id in the file an EARLIER run of
+            // the game left as "sent before": after such a moment every event of the new run was skipped, all run long.
+            var bad = new List<string>();
+            var dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "cstest_evout_" + Guid.NewGuid().ToString("N"));
+            System.IO.Directory.CreateDirectory(dir);
+            try
+            {
+                var path = System.IO.Path.Combine(dir, "coopnet_ev_out.txt");
+                var now = DateTime.UtcNow;
+                // a file from an earlier run, with high ids: gone at the start, and this run's lower ids all go out
+                System.IO.File.WriteAllText(path, "999999998001\told one\n999999998002\told two\n");
+                System.IO.File.SetLastWriteTimeUtc(path, now.AddHours(-3));
+                long last = CoopNet.EvOutStart(path, now.AddMinutes(-1));
+                Expect(bad, last == 0, "an earlier run's file: the count doesn't start at 0 (" + last + ")");
+                Expect(bad, !System.IO.File.Exists(path), "an earlier run's file is still there");
+                var sent = CoopNet.EvOutNew(new[] { "5001\thello", "5002\tdoor 1" }, ref last);
+                Expect(bad, sent.Count == 2 && sent[0] == "hello" && sent[1] == "door 1", "this run's events not sent: " + string.Join("|", sent));
+                Expect(bad, CoopNet.EvOutNew(new[] { "5001\thello", "5002\tdoor 1", "5003\tx" }, ref last).Count == 1, "an event sent twice, or the new one not at all");
+                // no file at the start: Lua's first lines are new (they were only noted before, if written before the first look)
+                long none = CoopNet.EvOutStart(path, now.AddMinutes(-1));
+                Expect(bad, none == 0, "no file: the count doesn't start at 0");
+                // written in this run of the game (the plugin was reloaded): its lines were sent before, only later ones go out
+                System.IO.File.WriteAllText(path, "7001\ta\n7002\tb\n");
+                long re = CoopNet.EvOutStart(path, now.AddHours(-1));
+                Expect(bad, re < 0 && System.IO.File.Exists(path), "this run's file was dropped at a reload");
+                Expect(bad, CoopNet.EvOutNew(new[] { "7001\ta", "7002\tb" }, ref re).Count == 0 && re == 7002, "a reload sent the old lines again");
+                Expect(bad, CoopNet.EvOutNew(new[] { "7002\tb", "7003\tc" }, ref re).Count == 1, "after a reload the next line isn't sent");
+                // half lines and junk never count
+                long l2 = 0;
+                Expect(bad, CoopNet.EvOutNew(new[] { "x\ty", "\tz", "12", "13\tok\r" }, ref l2).SequenceEqual(new[] { "ok" }), "junk lines");
+            }
+            finally { try { System.IO.Directory.Delete(dir, true); } catch (Exception) { } }
+            return bad;
+        });
+        // audit 2026-12-18: what another player's packets may cost this game, and what a bad link loses
+        Run("ev_take_oversized_event_dropped", () =>
+        {
+            // an event in pieces that never ends (every piece "more") grew without limit; over 64 KB it is dropped whole,
+            // and the events after it come through
+            var bad = new List<string>();
+            var send = new EvSend(1, 0); var take = new EvTake();
+            send.Add(U(new string('x', 200000)), 0);
+            send.Add(U("after"), 0);
+            var got = new List<string>();
+            long now = 0;
+            for (int i = 0; i < 400 && send.Waiting > 0; i++)
+            {
+                now += 300;
+                foreach (var pkt in send.Due(7, now))
+                {
+                    var l = take.Take(pkt, out var run, out var g);
+                    if (l == null) continue;
+                    got.AddRange(l);
+                    send.Ack(g, now);
+                }
+            }
+            Expect(bad, send.Waiting == 0, "the sender still waits (" + send.Waiting + ")");
+            Expect(bad, got.Count == 1 && got[0] == "after", "handed on: " + got.Count + " events, first " + (got.Count > 0 ? got[0].Length + " chars" : "-"));
+            Expect(bad, take.TooLong == 1, "not counted as too long: " + take.TooLong);
+            // one of 60000 bytes (a long list) still comes whole
+            var s2 = new EvSend(1, 0); var t2 = new EvTake(); var g2 = new List<string>();
+            var long1 = new string('y', 60000);
+            s2.Add(U(long1), 0);
+            for (int i = 0; i < 200 && s2.Waiting > 0; i++)
+            {
+                now += 300;
+                foreach (var pkt in s2.Due(9, now)) { var l = t2.Take(pkt, out var run, out var g); if (l != null) { g2.AddRange(l); s2.Ack(g, now); } }
+            }
+            Expect(bad, g2.Count == 1 && g2[0] == long1, "a 60000-byte event didn't come whole");
+            return bad;
+        });
+        Run("ev_whole_after_answered_pieces", () =>
+        {
+            // the first pieces of a long event were answered, then the friend stops saying R8K2: that event goes whole on
+            // the reliable channel (TakeWhole made an event of its tail alone: the answered pieces were gone)
+            var bad = new List<string>();
+            var send = new EvSend(1, 0);
+            send.Add(U(new string('a', 3000)), 0);      // 3 pieces
+            send.Add(U("next one"), 0);
+            send.Due(5, 10);
+            send.Ack(2, 20);                            // pieces 1 and 2 are in
+            Expect(bad, send.Base == 3, "the oldest event the friend still has to take: " + send.Base);
+            var due = send.Due(5, 5000);                // only what isn't in yet goes again
+            Expect(bad, due.Count == 1 && due[0][12] == 2 && CoopNet.GetU32(due[0], 8) == 3, "sent again: " + due.Count + " packets, " + (due.Count > 0 ? due[0][12] + " records from " + CoopNet.GetU32(due[0], 8) : "-"));
+            var whole = send.TakeWhole();
+            Expect(bad, whole.Count == 2 && whole[0] == new string('a', 3000) && whole[1] == "next one", "sent as whole events: " + string.Join("|", whole.Select(w => w.Length + ":" + w.Substring(0, Math.Min(8, w.Length)))));
+            Expect(bad, send.Waiting == 0, "still waiting after going whole");
+            // an event longer than the window of 256 pieces still gets through (answered pieces don't fill the window)
+            var s3 = new EvSend(1, 0); var t3 = new EvTake(); var g3 = new List<string>();
+            var big = new string('b', 60000) ;
+            for (int i = 0; i < 6; i++) s3.Add(U(big + i), 0);      // 6 x 51 pieces
+            long now = 0;
+            for (int i = 0; i < 600 && s3.Waiting > 0; i++)
+            {
+                now += 300;
+                var pk = s3.Due(11, now);
+                for (int j = 0; j < pk.Count; j += 2) { var l = t3.Take(pk[j], out var run, out var g); if (l != null) { g3.AddRange(l); s3.Ack(g, now); } }   // every 2nd packet lost
+            }
+            Expect(bad, g3.Count == 6 && g3[5] == big + 5 && s3.Waiting == 0, "6 long events with half the packets lost: " + g3.Count + " came, " + s3.Waiting + " waiting");
+            return bad;
+        });
+        Run("ev_old_way_only_when_never_quick", () =>
+        {
+            var bad = new List<string>();
+            Expect(bad, !CoopNet.EvOldWayNow(false, 0, 2999) && CoopNet.EvOldWayNow(false, 0, 3000), "a friend that never said R8K2: the reliable channel after 3 s");
+            // one that did and went quiet (a gap in the link): its events wait; the old way only once it gave up answering
+            Expect(bad, !CoopNet.EvOldWayNow(true, 10001, 600000), "10 s without R8K2 from a friend that takes quick ones: everything went out again on the reliable channel");
+            Expect(bad, !CoopNet.EvOldWayNow(true, 30000, 600000) && CoopNet.EvOldWayNow(true, 30001, 600000), "30 s without it: the old way (another plugin took its place)");
+            // the same friend back after a long while: its plugin gets its 3 s to say so again
+            Expect(bad, !CoopNet.EvOldWayNow(true, 900000, 1000) && CoopNet.EvOldWayNow(true, 900000, 3000), "a friend back after 15 min: no 3 s to say R8K2");
+            return bad;
+        });
+        Run("ev_in_keeps_what_matters", () =>
+        {
+            // over 400 waiting for Lua (a long load while the friend fights): the oldest went, whatever it was, with no count.
+            // Now: first the ones Lua took, then a state line a later one replaces (hp, ehp <id>), then sounds and shots;
+            // only then the oldest, counted as lost
+            var bad = new List<string>();
+            var l = new List<(long n, long t, string text)>();
+            long n = 0;
+            l.Add((++n, 0, "door 5 1")); l.Add((++n, 0, "ekill a/b")); l.Add((++n, 0, "@2 hp 0.50"));
+            for (int i = 0; i < 250; i++) { l.Add((++n, 0, "wsnd 1 2 3")); l.Add((++n, 0, "ehp x/y " + (900 - i) + ".5")); }
+            int lost = CoopNet.EvInTrim(l, 400, 0);
+            Expect(bad, l.Count == 400, "kept " + l.Count);
+            Expect(bad, l[0].text == "door 5 1" && l[1].text == "ekill a/b" && l[2].text == "@2 hp 0.50", "the door, the kill or the only health line went: " + l[0].text + " / " + l[1].text + " / " + l[2].text);
+            Expect(bad, l.Count(e => e.text.StartsWith("ehp")) == 147 && l.Count(e => e.text.StartsWith("wsnd")) == 250, "not the replaced enemy health lines first: ehp " + l.Count(e => e.text.StartsWith("ehp")) + " wsnd " + l.Count(e => e.text.StartsWith("wsnd")));
+            Expect(bad, l[l.Count - 1].text == "ehp x/y 651.5", "the newest enemy health went: " + l[l.Count - 1].text);
+            Expect(bad, lost == 0, "counted as lost: " + lost);
+            Expect(bad, l.Select(e => e.n).SequenceEqual(l.Select(e => e.n).OrderBy(x => x)), "out of order");
+            // another enemy's, another friend's line isn't "replaced" by this one
+            var o = new List<(long n, long t, string text)> { (1, 0, "door 1 1"), (2, 0, "ehp a/b 5.0"), (3, 0, "ehp a/c 5.0"), (4, 0, "@2 ehp a/b 4.0"), (5, 0, "hp 0.3"), (6, 0, "@2 hp 0.2"), (7, 0, "ehp a/b 3.0") };
+            lost = CoopNet.EvInTrim(o, 6, 0);
+            Expect(bad, o.Count == 6 && o[0].n == 1 && o[1].n == 3 && lost == 0, "which line a later one replaces: " + string.Join(",", o.Select(e => e.n)) + " lost " + lost);
+            // then sounds and shots
+            var m = new List<(long n, long t, string text)> { (1, 0, "door 9 1") };
+            for (int i = 2; i <= 451; i++) m.Add((i, 0, i % 2 == 0 ? "wsnd 4 5 6" : "wshot 1"));
+            lost = CoopNet.EvInTrim(m, 400, 0);
+            Expect(bad, m.Count == 400 && m[0].text == "door 9 1" && m[1].n == 53 && lost == 0, "sounds and shots not before the rest: first " + m[0].text + ", then " + m[1].n + ", lost " + lost);
+            // ones Lua already took go before anything else
+            var a = new List<(long n, long t, string text)>();
+            for (int i = 1; i <= 410; i++) a.Add((i, 0, "door " + i + " 1"));
+            lost = CoopNet.EvInTrim(a, 400, 50);
+            Expect(bad, a.Count == 400 && a[0].n == 11 && lost == 0, "taken ones not dropped first: first " + a[0].n + " lost " + lost);
+            // nothing else to drop: the oldest, counted
+            var d = new List<(long n, long t, string text)>();
+            for (int i = 1; i <= 405; i++) d.Add((i, 0, "door " + i + " 1"));
+            lost = CoopNet.EvInTrim(d, 400, 0);
+            Expect(bad, d.Count == 400 && d[0].n == 6 && lost == 5, "the oldest not dropped and counted: first " + d[0].n + " lost " + lost);
+            return bad;
+        });
+        Run("world_only_the_asked_one", () =>
+        {
+            var bad = new List<string>();
+            Expect(bad, !CoopNet.WorldWanted(0, 0), "a world nobody asked for (id 0) is taken");
+            Expect(bad, CoopNet.WorldWanted(77, 77) && !CoopNet.WorldWanted(77, 78), "the asked one");
+            // a world that came whole isn't started over by parts with another sum (each one unpacked and written to disk)
+            var A = Bytes(900); var B = Bytes(901);
+            var take = new WorldTake(); byte[] got = null; int wholes = 0;
+            foreach (var pk in new WorldSend(4, A).Due(0)) { take.Add(pk, 0, out var b1); if (b1 != null) { got = b1; wholes++; } }
+            Expect(bad, take.Whole && got != null && got.SequenceEqual(A), "the first world didn't come whole");
+            foreach (var pk in new WorldSend(4, B).Due(0)) { var ans = take.Add(pk, 0, out var b2); if (b2 != null) wholes++; Expect(bad, ans == null, "a part of another body with the same id was answered"); }
+            Expect(bad, wholes == 1 && take.Whole, "a second world with the same id was taken (" + wholes + ")");
+            // the next asked world (another id) is taken as before
+            foreach (var pk in new WorldSend(5, B).Due(0)) { take.Add(pk, 0, out var b3); if (b3 != null) { got = b3; wholes++; } }
+            Expect(bad, wholes == 2 && got.SequenceEqual(B), "the next world (a new id) wasn't taken");
+            return bad;
+        });
+        Run("names_carry_no_markup", () =>
+        {
+            var bad = new List<string>();
+            Expect(bad, CoopNet_Short("<COLOR FF0000>Bob</COLOR>", 32) == "COLOR FF0000Bob/COLOR", "tags kept: " + CoopNet_Short("<COLOR FF0000>Bob</COLOR>", 32));
+            Expect(bad, CoopNet_Short("<>", 32) == "-", "only tags: " + CoopNet_Short("<>", 32));
+            Expect(bad, CoopNet_Short("Ana <3", 32) == "Ana 3", "a heart: " + CoopNet_Short("Ana <3", 32));
+            return bad;
+        });
+        Run("samples_with_wild_numbers_refused", () =>
+        {
+            var bad = new List<string>();
+            Expect(bad, CoopNet.SaneSample(12.5, 100f, -34f, 91f, 0f, 0.7f, 0f, 0.7f, 33.5f, 1.2f, -0.4f), "an ordinary sample refused");
+            Expect(bad, !CoopNet.SaneSample(1, float.NaN, 0, 0, 0, 0, 0, 1, 0, 0, 0), "NaN position");
+            Expect(bad, !CoopNet.SaneSample(1, 0, float.PositiveInfinity, 0, 0, 0, 0, 1, 0, 0, 0), "infinite position");
+            Expect(bad, !CoopNet.SaneSample(1, 1e30f, 0, 0, 0, 0, 0, 1, 0, 0, 0), "a position 1e30 m away");
+            Expect(bad, !CoopNet.SaneSample(1, 0, 0, 0, float.NaN, 0, 0, 1, 0, 0, 0), "NaN turn");
+            Expect(bad, !CoopNet.SaneSample(1, 0, 0, 0, 0, 0, 0, 1, float.NaN, 0, 0), "NaN frame");
+            Expect(bad, !CoopNet.SaneSample(1, 0, 0, 0, 0, 0, 0, 1, 0, float.NegativeInfinity, 0), "infinite look");
+            Expect(bad, !CoopNet.SaneSample(double.NaN, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0), "NaN time");
+            return bad;
+        });
+        Run("config_damaged_file", () =>
+        {
+            // a config cut off by a crash mid-write stopped co-op for good ("start failed" at every launch)
+            var bad = new List<string>();
+            var dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "cstest_cfg_" + Guid.NewGuid().ToString("N"));
+            System.IO.Directory.CreateDirectory(dir);
+            try
+            {
+                var path = System.IO.Path.Combine(dir, "coopnet_config.json");
+                System.IO.File.WriteAllText(path, "{ \"mode\": \"steam\", \"peerSte");
+                string text = null;
+                try { text = CoopNet.LoadConfigText(path); } catch (Exception e) { bad.Add("threw " + e.GetType().Name); }
+                Expect(bad, text != null && text.Contains("\"steam\"") && System.Text.Json.JsonDocument.Parse(text) != null, "a cut file didn't give a usable config (steam mode): " + text);
+                Expect(bad, System.IO.Directory.GetFiles(dir, "coopnet_config.json.bad*").Length == 1, "the damaged file wasn't kept aside");
+                System.IO.File.WriteAllText(path, "{ \"mode\": \"steam\", \"sendHz\": 30 }");
+                Expect(bad, CoopNet.LoadConfigText(path).Contains("30"), "a good file changed");
+                System.IO.File.WriteAllText(path, "");
+                Expect(bad, CoopNet.LoadConfigText(path).Contains("\"steam\""), "an empty file");
+            }
+            finally { try { System.IO.Directory.Delete(dir, true); } catch (Exception) { } }
+            return bad;
+        });
+        Run("rx_write_retried_and_oversized_dropped", () =>
+        {
+            var bad = new List<string>();
+            var dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "cstest_rx_" + Guid.NewGuid().ToString("N"));
+            System.IO.Directory.CreateDirectory(dir);
+            try
+            {
+                // a write that failed (the folder isn't there) lost what was new: the event was only written with the next one
+                CoopNet.OnPacket(U("R8E1door 77 1"), "t", 1);
+                try { CoopNet.WriteRxIfDirty(System.IO.Path.Combine(dir, "nodir", "rx.txt")); bad.Add("no error for a folder that isn't there"); } catch (Exception) { }
+                var good = System.IO.Path.Combine(dir, "rx.txt");
+                CoopNet.WriteRxIfDirty(good);
+                Expect(bad, System.IO.File.Exists(good) && System.IO.File.ReadAllText(good).Contains("door 77 1"), "after a failed write the event wasn't written at the next pass");
+                // an event or a snapshot of 70000 bytes from the friend isn't kept (64 KB at most; ours are far smaller)
+                CoopNet.OnPacket(U("R8E1" + new string('z', 70000)), "t", 1);
+                CoopNet.OnPacket(U("R8E1ok event 123"), "t", 1);
+                CoopNet.OnPacket(U("R8S1" + new string('q', 70000)), "t", 1);
+                CoopNet.WriteRxIfDirty(good);
+                var text = System.IO.File.ReadAllText(good);
+                Expect(bad, !text.Contains(new string('z', 1000)), "a 70000-byte event kept");
+                Expect(bad, text.Contains("ok event 123"), "the event after it lost");
+                Expect(bad, !text.Contains(new string('q', 1000)), "a 70000-byte snapshot kept");
+                CoopNet.OnPacket(U("R8S1" + new string('s', 20000)), "t", 1);
+                CoopNet.WriteRxIfDirty(good);
+                Expect(bad, System.IO.File.ReadAllText(good).Contains(new string('s', 20000)), "a 20000-byte snapshot (an older version's) dropped");
+            }
+            finally { try { System.IO.Directory.Delete(dir, true); } catch (Exception) { } }
+            return bad;
+        });
         Console.WriteLine(s_failed == 0 ? "ALL PASS" : s_failed + " FAILED");
         return s_failed == 0 ? 0 : 1;
     }
     static byte[] U(string s) => System.Text.Encoding.UTF8.GetBytes(s);
+    static string CoopNet_Short(string s, int max) => CoopSession.Short(s, max);
     static List<string> TakeAll(EvTake t, byte[] p) => t.Take(p, out var run, out var got);   // ("_" is a namespace here)
     // n bytes of text, its pattern shifting along (a part put back in the wrong place shows)
     static byte[] Bytes(int n) { var b = new byte[n]; for (int i = 0; i < n; i++) b[i] = (byte)('a' + (i + i / 997) % 26); return b; }

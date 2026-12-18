@@ -11,7 +11,7 @@ from t_hostworld_menu_lib import FAKE, to_menu  # noqa: E402
 
 DATA = v8bots.data_dir("A")
 AUTORUN = os.path.join(v8bots.COPIES["A"], "reframework", "autorun")
-MINE = ("coop8_coopsaves.txt", "coop8_coopsave_now.txt", "coop8_coopsave_pending.txt", "coop8_kit.txt", "coop8_kit_slot20.txt")
+MINE = ("coop8_coopsaves.txt", "coop8_coopsaves_backup.txt", "coop8_coopsave_now.txt", "coop8_coopsave_pending.txt", "coop8_kit.txt", "coop8_kit_slot20.txt")
 ST = "local C = coop8_coopsave return tostring(C.coop) .. ' ' .. tostring(C.slot) .. ' ' .. tostring(C.alone)"
 MONEY = INV + "local i = INV(sdk.get_managed_singleton('app.InventoryManager')) return tostring(i and i:call('getMoney'))"
 POINT = "local c, s = coop8_coopsave_point() return tostring(c) .. ' ' .. tostring(s)"
@@ -82,7 +82,7 @@ def main(backup):
     new, moved = None, None
     try:
         # the guest in the host's world, with no co-op save yet
-        for f in ("coop8_coopsaves.txt", "coop8_coopsave_pending.txt"):
+        for f in ("coop8_coopsaves.txt", "coop8_coopsaves_backup.txt", "coop8_coopsave_pending.txt"):
             open(os.path.join(DATA, f), "w").close()
         lua("A", "coop8_coopsave.list, coop8_coopsave.pending = {}, nil BOT_WALK.follow2 = false return 1")
         lua("B", "BOT_WALK.follow2 = false coop8_join_force('host') coop8_join_state.role = 'host' return 1")

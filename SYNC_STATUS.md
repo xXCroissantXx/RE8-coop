@@ -257,6 +257,40 @@ Found by reading other RE Engine co-op mods (`dev/re8_coop_map/other_mods.md`), 
 
 `lycans.py` brings lycans out from a save made after the barn (slot 3): the old barn checkpoint is gone from "latest".
 
+## Full audit 2026-12-18 (after v0.5.16; not released)
+
+Every shipped script, the network plugin and both installers were read again; each finding was checked before a
+change, and each fix has a test that failed first. The record is dev/audit/2026-12-18-ledger.md (status per item).
+
+- Network (CoopNet): event numbers no longer wrap every 11.6 days; size limits on events and snapshots; no duplicate
+  re-sends after a quiet spell; received events past the limit dropped in a known order (counted); a damaged config
+  is put aside instead of stopping the plugin; IO errors no longer replace the status file; wild numbers in player
+  samples refused; the two games' mod versions are compared at the hello ("modver").
+- Saves: the co-op save list has a backup copy and survives a BOM or a bad read; an unknown loaded slot no longer
+  counts as the guest's own save; chapter order for checkpoints by story order; "Continue co-op game" waits for the
+  main menu and handles a finished save as the game's own Continue does.
+- Enemies and revive: spawn and kill requests wait for a settled world; a real death while the friend is down is
+  told ("gameover"); being down pauses during cutscenes and loads; a friend in another chapter can't count as
+  coming to revive; a friend's waiting marks are forgotten when we load alone.
+- Story and goals: a joiner not following keeps its own goals; a jump to a node our tree lacks is dropped; the
+  pool list and played-scene list start again after our own Restart / load.
+- Items: key items checked by category and count; a guest's re-sync sends no key items (the host leads); "each
+  your own" judged on our own rolled item too; a gift the friend never took comes back after 120 s; a supply pick
+  is sent only with "Supplies: One shared world" set here.
+- Doors: a friend's shut isn't applied while our player is in the doorway; the door re-sync reads only doors still
+  in the scene.
+- Friend's body, guns, carried baby: a downed friend's body no longer stands up for a moment; muzzle flashes with a
+  negative effect id; the gun goes on the joint the friend's game uses (it was always the right hand); the baby's
+  blinks no longer rebuild the whole model; the resource line can't break on an empty path; non-finite hip numbers
+  dropped; the game-update callbacks are guarded whole and repeating errors are logged once.
+- World check: a difference it left is tried again when its values change.
+- Installers: a Steam library path with non-ASCII letters is found (Windows); an interrupted .NET extraction is
+  put in again whole (Linux); an earlier dinput8.dll backup is never overwritten, and uninstall names the backups.
+
+Left for the owner to decide (not built): one kit record across playthroughs (C2), the host's Restart removing
+supplies it picked since the checkpoint (C9), a former guest handing out its own world (D8), a friend's party list
+in direct play (E15), the guest keeping its own key items in the host's world, parties of 3-4, the DLC.
+
 ## Not shared yet (to do, roughly in order)
 - **The host's world for the guest** (below): parties of 3-4 (CoopNet's world lane goes to friend 1 only), the DLC, a guest with
   no save, keeping story progress made in the host's world. Not tried: over real Steam.

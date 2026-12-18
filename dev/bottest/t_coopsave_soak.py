@@ -9,7 +9,7 @@ import load_slot
 from t_hostworld_menu_lib import FAKE
 
 N = int(next(iter(sys.argv[1:]), "20"))
-KIT = "coop8_kit.txt", "coop8_kit_slot4.txt", "coop8_coopsaves.txt", "coop8_coopsave_now.txt"
+KIT = "coop8_kit.txt", "coop8_kit_slot4.txt", "coop8_coopsaves.txt", "coop8_coopsaves_backup.txt", "coop8_coopsave_now.txt"
 before = saves()
 lua("A", "CSP = {} for _, f in ipairs({ '%s' }) do CSP[f] = fs.read(f) or '' end return 1" % "', '".join(KIT))
 lua("A", """CSK = { w = {} }

@@ -122,6 +122,26 @@ local function each_own(item)
     return v ~= nil and OWN_CATS[v] == true
 end
 coop8_items_each_own = each_own      -- (for the tests)
+-- An item's app.ItemCategory value (KeyItem 6, Money 8...), or nil.
+function coop8_items_category(item)
+    local s = sdk.get_managed_singleton("app.ItemSpecification")
+    local spec = s and item and item ~= 0 and safe(s.call, s, "findItemSpec", item)
+    local c = spec and safe(spec.call, spec, "categoryOf")
+    return c and safe(c.get_field, c, "V") or nil
+end
+-- (audit 2026-12-18) The friend's "ikey" line names the item: only a key item is put in our bag that way, at most
+-- KEY_MAX of it (it trusted the id and count: a weapon put in with createAndAddItem is the 11-30 crash case).
+-- -> the count to give, or nil. Pure.
+local KEY_MAX = 30
+function coop8_items_key_ok(cat, count)
+    if cat ~= 6 then return nil end
+    count = math.floor(tonumber(count) or 1)
+    return math.max(1, math.min(KEY_MAX, count))
+end
+-- A guest's re-sync doesn't send its key items (audit 2026-12-18): the world swap keeps the guest's own bag, so the key
+-- items of its own playthrough went into the host's bag ("ever": never held there) and opened the host's world out of
+-- order. The host's lead; the key items the guest picks up in the host's world still go over as it gets them. Pure.
+function coop8_items_resync_keys(role) return role ~= "guest" end
 -- What the friend picked up from a placement that isn't a supply is handed over (put in our bag, and our copy taken
 -- out of the world) only when it is a key item (app.ItemCategory KeyItem 6: keys, crests, the chain cutter). Every
 -- weapon, map, upgrade part, recipe or hint lying in the world stays each player's own, like Lei and treasures (owner
@@ -159,6 +179,11 @@ local function examining_now()
 end
 I.examine = {}
 local function hands_off(now) return coop8_items_examine_busy(I.examine, now, examining_now()) end
+-- (audit 2026-12-18) a placement that rolls its item (ChooseRandomItem) can hold Lei here and ammo in the friend's game:
+-- our own item is judged too, and Lei / a treasure here stays for us. mine: our placement's item; own: each_own.
+function coop8_items_keep_mine(mine, item, own)
+    return mine ~= nil and mine ~= 0 and mine ~= item and own(mine) == true
+end
 -- The friend picked up placement `id` (item, count). Returns true when it's settled here.
 local function apply(id, item, count, c)
     if not c then return false end
@@ -181,12 +206,18 @@ local function apply(id, item, count, c)
     end
     if safe(c.call, c, "get_isCompleted") == true then return true end
     if safe(c.call, c, "get_isSpawned") ~= true then return false end      -- not out here yet: wait
+    if coop8_items_keep_mine(safe(c.call, c, "get_spawnItemId"), item, each_own) then return true end
     I.done[id] = true                        -- (not sent back)
     local ok = pcall(c.call, c, "requestKill", nil)
     if ok then I.applied = I.applied + 1 log("friend picked up " .. id .. ": gone here too") end
     return ok
 end
 
+-- (audit 2026-12-18) a supply picked up here is sent only with "Supplies: One shared world" set here: a friend set to it
+-- took ours out of their world while their pick-ups stayed in ours (one-way). Key items are always sent.
+function coop8_items_send_pick(supply, share)
+    return not supply or share == true
+end
 local last_poll = -100
 re.on_frame(function()
     if coop8_items_gen ~= GEN then return end
@@ -203,7 +234,7 @@ re.on_frame(function()
             -- only a change seen here counts (a placement that comes in already done is a loaded save or a new area)
             if done and was == false and not I.done[id] then
                 I.done[id] = true
-                if coop8_send_event then
+                if coop8_send_event and coop8_items_send_pick(is_supply(id), coop8_share_supplies) then
                     local item = safe(c.call, c, "get_spawnItemId") or 0
                     local count = safe(c.call, c, "get_spawnStackNum") or 1
                     coop8_send_event(string.format("ipick %s %d %d", id, item, count))
@@ -372,6 +403,7 @@ coop8_resync_providers[#coop8_resync_providers + 1] = function()
     if coop8_items_gen ~= GEN then return nil end
     local cur = key_items()
     local out = {}
+    if not coop8_items_resync_keys(coop8_join_role and coop8_join_role() or nil) then return nil end
     for id, c in pairs(cur or {}) do out[#out + 1] = string.format("ikey = %d %d", id, c) end
     return out
 end
@@ -402,6 +434,11 @@ local function apply_inv(q)
     if q.kind == "give" then                             -- one of ours given to the friend (see "Give an item" below)
         if I.apply_give then I.apply_give(q, os.clock()) end
         return
+    end
+    if q.kind == "ever" or q.kind == "now" then
+        local n = coop8_items_key_ok(coop8_items_category(q.item), q.count)
+        if not n then log("friend's item " .. q.item .. " (" .. q.why .. ") isn't a key item: not put in the bag") return end
+        q.count = n
     end
     if q.kind == "ever" then
         if inventory_has(q.item) then return end
@@ -847,6 +884,14 @@ I.apply_give = function(q, now)
     I.gave = (I.gave or 0) + 1
     say_own(string.format("%s x%d: on its way to your friend", name, gone))
 end
+-- Does a discard / gift of ours the friend's game hasn't taken come back to our bag (audit 2026-12-18)? After `wait` s
+-- with the friend here, or ABSENT_BACK s with the friend gone (it waited only while the friend was here: with a friend
+-- who never came back it was lost). Cost: a friend who took it and whose answer was lost, gone 2 minutes, has a copy too.
+local ABSENT_BACK = 120
+function coop8_items_out_back(got, waited, absent, wait)
+    if got then return false end
+    return (waited or 0) > wait or (absent or 0) > ABSENT_BACK
+end
 local function send_steps(now)
     discard_steps(now)
     for i = #D.q, 1, -1 do
@@ -858,9 +903,11 @@ local function send_steps(now)
     local present = coop8_friend_pos and coop8_friend_pos(now) ~= nil
     local wait = coop8_items_test_drop_wait or DROP_WAIT
     for tok, o in pairs(D.out) do
-        if present then o.waited = (o.waited or 0) + math.max(0, now - (o.last or now)) end
+        if present then o.waited = (o.waited or 0) + math.max(0, now - (o.last or now))
+            o.absent = nil
+        else o.absent = (o.absent or 0) + math.max(0, now - (o.last or now)) end
         o.last = now
-        if not o.got and (o.waited or 0) > wait then
+        if coop8_items_out_back(o.got, o.waited, o.absent, wait) then
             D.out[tok] = nil
             I.inv_queue[#I.inv_queue + 1] = { kind = "back", item = o.id, count = o.n, why = "your friend's game didn't take it", give = o.give }
         elseif o.got and now - o.t > GOT_KEEP then

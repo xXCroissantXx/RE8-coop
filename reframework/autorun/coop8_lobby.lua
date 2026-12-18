@@ -670,7 +670,9 @@ local function guest_continue(host, bare)
     end
     local theirs = w ~= nil and w.ok and coop8_hostworld_arm(false)
     if coop8_coopsave_aim then coop8_coopsave_aim(theirs and "coop" or "own", theirs and coop8_hostworld.text_host or nil) end
-    local ok = coop8_gamemenu_call ~= nil and coop8_gamemenu_call("main", "onContinueDecide") == true
+    local ok                              -- (coop8_coopsave_continue: the game's New Game+ question goes to the aimed save)
+    if coop8_coopsave_continue then ok = coop8_coopsave_continue()
+    else ok = coop8_gamemenu_call ~= nil and coop8_gamemenu_call("main", "onContinueDecide") == true end
     if not ok and coop8_coopsave_load_next then coop8_coopsave_load_next(nil) end
     if theirs and not ok then coop8_hostworld_disarm("Continue didn't start") theirs = false end
     L.guest = { phase = "loading", t = os.clock(), host = host }
@@ -695,6 +697,8 @@ local function over_menu_name(name) return OVER_MENU[name] == true or name:find(
 -- starts 1.2 s after were fine). (The title itself stays, hidden, while the menu is up: Back goes to it.) So a start waits till
 -- the menu has been there MENU_SETTLE s (L.menu_since, noted every 0.2 s below). Nothing is said.
 local TITLE_CLOSING, MENU_SETTLE = "the title screen", 1.5
+-- for a start from one of the mod's own pages (coop8_coopsave.lua's "Continue co-op game")
+function coop8_lobby_menu_settled() return L.menu_since ~= nil and os.clock() - L.menu_since >= MENU_SETTLE end
 local function screen_over_menu()
     local sc = safe(sdk.call_native_func, sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene")
     if not L.menu_since or os.clock() - L.menu_since < MENU_SETTLE then return TITLE_CLOSING end

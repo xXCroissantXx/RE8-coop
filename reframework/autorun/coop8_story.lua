@@ -64,6 +64,16 @@ function coop8_story_scene_other_chapter(scene_name, mine)
 end
 coop8_scenes_played_here = coop8_scenes_played_here or {}
 local played_here = coop8_scenes_played_here
+-- Our world going back (a Restart, a load, a new game: coop8_enemies.lua's jump hooks) forgets them (audit 2026-12-18:
+-- after a Restart to before a scene, the friend's playing of it was refused here for the whole run).
+coop8_world_jump_listeners = coop8_world_jump_listeners or {}
+coop8_world_jump_listeners.story = function(kind)
+    if coop8_story_gen ~= GEN then return end
+    local n = 0
+    if coop8_story_pool_flush then coop8_story_pool_flush() end
+    for k in pairs(played_here) do played_here[k] = nil n = n + 1 end
+    if n > 0 then log("our world goes back (" .. tostring(kind) .. "): " .. n .. " scenes played here forgotten") end
+end
 local RESEND_GUARD = 30     -- s: a scene we just played or applied isn't sent / applied again (no echo loops)
 local recent = {}           -- scene name -> os.clock() when we last started it (ours or the friend's)
 local applying = nil        -- the friend's scene we are starting right now (its own request must not be sent back)
@@ -83,7 +93,14 @@ local function event_manager() return event_managers()[1] end
 -- A lycan-pool event stuck "running" in the bot's game (folder .../c02_1_CharacterPool/c02_1_AsyncCharacterPool/
 -- em1240Pool, 2026-11-27 12:22) held the bot's following, its story follower and the friend's body as if a cutscene
 -- played. Managers under a "CharacterPool" folder are left out (looked up once per manager, by address).
-local pool_mgr = {}
+-- (audit 2026-12-18) A chapter load frees managers and their addresses come back as others: the list starts again
+-- every POOL_FOR s and at our world's jumps (coop8_world_jump_listeners.story, below).
+local pool_mgr, pool_mgr_t, POOL_FOR = {}, os.clock(), 30
+function coop8_story_pool_cache()      -- (dev test t_pool_cache)
+    return { list = pool_mgr, set_t = function(t) pool_mgr_t = t end }
+end
+local function pool_flush() pool_mgr, pool_mgr_t = {}, os.clock() end
+coop8_story_pool_flush = pool_flush
 local function is_pool_manager(g)
     local a = safe(g.get_address, g)
     if a == nil then return false end
@@ -125,6 +142,7 @@ function coop8_event_running(now)
     if now - ev_run_t < 0.2 then return ev_run end
     ev_run_t = now
     ev_run = false
+    if os.clock() - pool_mgr_t > POOL_FOR then pool_flush() end
     for _, g in ipairs(event_managers()) do
         if safe(g.call, g, "isRunningEvent(System.Boolean)", false) == true and not is_pool_manager(g) then
             if manager_playing(g, now) then ev_run = true break end
@@ -479,6 +497,14 @@ coop8_story_flows = function()
     for k, v in pairs(t) do out[k] = v.node end
     return out
 end
+local function has_node(bt, node)
+    return safe(function()
+        for _, n in ipairs(bt:get_tree(0):get_tree_object():get_nodes()) do
+            if n:get_full_name() == node then return true end
+        end
+        return false
+    end)
+end
 local function next_of(bt, node)
     return safe(function()
         for _, n in ipairs(bt:get_tree(0):get_tree_object():get_nodes()) do
@@ -493,11 +519,13 @@ end
 -- owner's game reached 700 by itself; it was taken for "not ahead" and the owner's story was put back on 550, and the
 -- cellar scene's two lycans came out 10 ms later, outside their scene (the scene had none). Node names are numbers
 -- that grow along a flow, which also tells "behind" where the flow can't be read.
-function coop8_story_step_action(ahead, behind, ours, theirs)
+-- (audit 2026-12-18) `exists`: theirs is a node of our flow's tree (false: it isn't - a corrupt line, another game
+-- version - and the flow is never put on it; nil: the tree couldn't be read, as before).
+function coop8_story_step_action(ahead, behind, ours, theirs, exists)
     if ahead then return "push" end
     if behind then return "drop" end
     local o, t = tonumber(ours), tonumber(theirs)
-    if o and t and t > o then return "jump" end
+    if o and t and t > o and exists ~= false then return "jump" end
     return "drop"               -- not provably forward: our story stays (review 2026-11-30)
 end
 -- Which waiting step goes next (playtest 2026-12-05, the farmhouse): the index in the list. Some story nodes move
@@ -615,7 +643,7 @@ local function poll_flow(now)
             if m2 == f.node then behind = true break end
         end
     end
-    local act = coop8_story_step_action(ahead, behind, f.node, p.node)
+    local act = coop8_story_step_action(ahead, behind, f.node, p.node, (not ahead and not behind) and has_node(f.bt, p.node) or nil)
     if act == "push" then
         -- The 90 s below count from the last step this flow made, not from when the friend's step arrived
         -- (2026-11-28, drop-in bot test: catching up c02_1_Main 550 -> 1800 walked ~15 nodes and scenes, and the
@@ -655,6 +683,10 @@ local function poll_flow(now)
     table.remove(flow_pending, 1)
     story_hop_t = now
     if act == "drop" then
+        if not ahead and not behind and tonumber(p.node) and tonumber(f.node) and tonumber(p.node) > tonumber(f.node) then
+            log("flow " .. p.name .. " " .. p.node .. ": no such node in our story here: dropped")
+            return
+        end
         if not p.ahead_only then
             log("flow " .. p.name .. " " .. p.node .. ": we're past it (on " .. f.node .. "), not going back")
             -- Our own steps on this flow weren't sent while the friend's step waited here ("following" above): the
@@ -804,8 +836,10 @@ re.on_frame(function()
         -- gets there itself, map and all.
         if not CHAPTER_JUMPS then
             pending_chapter = nil
-            if not told_chapters[pc.to] then
-                told_chapters[pc.to] = true
+            -- (once per way, not per chapter: the village hub, Chapter2_6, is gone to four times - audit 2026-12-18)
+            local way = tostring(pc.from) .. ">" .. pc.to
+            if not told_chapters[way] then
+                told_chapters[way] = true
                 local msg = "Your friend went on to " .. pc.to .. ": play on to catch up"
                 log(msg)
                 if coop8_join_say then pcall(coop8_join_say, msg) end

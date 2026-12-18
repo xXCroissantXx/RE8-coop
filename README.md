@@ -141,8 +141,8 @@ can play together: the connection goes through Steam either way.
 > friend), and in playtests by two real players (the latest on 2026-12-05, one in first person, one in third), whose
 > fixes are in this build. Sessions (v0.4) were tested on one Steam account: hosting each kind, Steam's public list, the pages,
 > both games starting together (over the test link). A second player joining a session through Steam needs two
-> accounts and is the next thing to try. Not shared yet: bosses' fights checked by eye, the merchant and upgrades (each your own), saving
-> (each game saves its own). A first-person player doesn't get the third-person-only cutscenes.
+> accounts and is the next thing to try. Not shared yet: bosses' fights checked by eye, the merchant and upgrades (each your own).
+> A first-person player doesn't get the third-person-only cutscenes.
 
 ## What you both need
 
@@ -229,8 +229,8 @@ To remove it: `bash uninstall-linux.sh`, then clear the launch option.
 
 ## If something's wrong
 
-Send each other these two files from the game folder (they hold no passwords; they do show your Steam name
-and SteamID):
+Send each other these two files from the game folder. They hold no passwords, but they do show both players' Steam
+names and SteamIDs, and the game folder's full path (which can include your Windows user name):
 
 - `reframework\data\coopnet_status.txt`: the connection (`state`, `recv`, `relayStatus`).
 - `re2_framework_log.txt`: REFramework's log, with `[CoopNet]` and `[coop8_...]` lines.

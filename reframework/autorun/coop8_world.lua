@@ -84,6 +84,12 @@ local function door_request(d, name, front, angle)
     pcall(d.sp.set_field, d.sp, "OverrideAngle", math.abs(angle or 0) + 0.0)
     return pcall(d.c.call, d.c, "RequestStateChange", REQ[name], d.sp)
 end
+-- (audit 2026-12-18) the friend's shut is applied only while our player isn't at the door: their game shut it by itself
+-- once they were out of its keep-open box (2-4 m past the hinge: still "near" there, so it was sent), and it shut on
+-- our player in the doorway. Ours keeps it open while we're in its box and shuts it by itself once we're out.
+function coop8_world_close_here(cur_state, me_near)
+    return not SHUT_LIKE[cur_state] and not me_near
+end
 local function apply(d, m)
     local cur = read(d.c)
     -- The friend opened this door while standing at it: their body puts a hand on it (coop8_ghost.lua gesture).
@@ -136,7 +142,9 @@ local function apply(d, m)
     elseif AJAR[m.state] then
         ok = door_request(d, "RequestLittleOpenState", m.front, angle)
     elseif SHUT_LIKE[m.state] then
-        if not SHUT_LIKE[cur.state] then ok = door_request(d, "RequestCloseState", m.front, nil) end
+        local near = coop8_world_near_me and coop8_world_near_me(d.id)
+        if coop8_world_close_here(cur.state, near) then ok = door_request(d, "RequestCloseState", m.front, nil)
+        elseif near and not SHUT_LIKE[cur.state] then log("door " .. d.id .. ": the friend's shut left to this game (our player is at it)") end
     end
     -- The friend opened it: how it swings and shuts here from now on is the friend's, not ours, even with our player
     -- a few m away (playtest 2026-12-05: the friend opened a locked door with his key; the owner's copy shut by
@@ -213,6 +221,13 @@ local function near_door(id, me)
     if not p then return true end            -- unknown place: as before
     if not me then return false end
     return (me.x - p[1]) ^ 2 + (me.z - p[3]) ^ 2 <= DOOR_NEAR * DOOR_NEAR and math.abs(me.y - p[2]) <= DOOR_NEAR_Y
+end
+-- our player at this door (its keep-open box); false when either place is unknown
+function coop8_world_near_me(id)
+    local me = my_pos()
+    if not me then return false end
+    near_door(id, nil)
+    return door_xyz[id] and near_door(id, me) or false
 end
 -- Lock-ins (2026-11-29, playtest, the barricade house c02_1_BarnFirstHouse): the friend's game ran a story that
 -- shuts the player in a room (door kept shut and locked for a fight); shared, it locked the door here with the owner
@@ -320,8 +335,10 @@ local function poll(now)
 end
 
 coop8_resync_providers = coop8_resync_providers or {}
-coop8_resync_providers[#coop8_resync_providers + 1] = function()
+-- (audit 2026-12-18) only doors found in the scene now: one kept from an unloaded area is freed memory
+function coop8_world_resync()
     if coop8_world_gen ~= GEN then return nil end
+    if not validate(os.clock()) then return {} end
     local out = {}
     for id, d in pairs(W.doors) do
         local cur = read(d.c)
@@ -332,6 +349,10 @@ coop8_resync_providers[#coop8_resync_providers + 1] = function()
         end
     end
     return out
+end
+coop8_resync_providers[#coop8_resync_providers + 1] = function()   -- (this load's only: GEN)
+    if coop8_world_gen ~= GEN then return nil end
+    return coop8_world_resync()
 end
 
 coop8_event_handlers = coop8_event_handlers or {}

@@ -21,6 +21,7 @@ local function check(what, got, want)
 end
 local was = { coop = C.coop, host = C.host, slot = C.slot, alone = C.alone, list = C.list }
 local now_file, list_file = fs.read("coop8_coopsave_now.txt"), fs.read("coop8_coopsaves.txt")
+local copy_file = fs.read("coop8_coopsaves_backup.txt")          -- (the list's copy, written with it: put back too)
 local stamps_f, say_f, host_f = coop8_coopsave_stamps, coop8_join_say, W.host
 local said, stamps = {}, nil
 coop8_join_say = function(t) said[#said + 1] = t end
@@ -31,6 +32,7 @@ local function finish()
     C.coop, C.host, C.slot, C.alone, C.list, C.pending, C.said_behind = was.coop, was.host, was.slot, was.alone, was.list, nil, nil
     pcall(fs.write, "coop8_coopsave_now.txt", now_file or "own\n")
     pcall(fs.write, "coop8_coopsaves.txt", list_file or "coopsaves 1\n")
+    pcall(fs.write, "coop8_coopsaves_backup.txt", copy_file or "")
     local text = (bad == 0 and "PASS " or "FAIL ") .. (#out - bad) .. "/" .. #out
     for _, l in ipairs(out) do if l:sub(1, 3) == "BAD" then text = text .. " | " .. l end end
     T.result = text

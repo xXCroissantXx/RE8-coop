@@ -51,7 +51,9 @@ def main():
         end = time.time() + 30
         while time.time() < end and not (linked("A") and linked("B")):
             time.sleep(1)
-        time.sleep(12)     # B heard A's own plugin say "R8K2" just before: quick ones go to it for 10 s after
+        # B heard A's own plugin say "R8K2" just before: quick ones go to it for EvSend.GiveUpMs (30 s) after
+        # (10 s before the audit of 2026-12-18, E6: a quiet spell that long sent everything again the old way)
+        time.sleep(32)
         tag = str(int(time.time()))
         print("receivers:", lua("A", ARM_LUA % tag), lua("B", ARM_LUA % tag))
         s0 = v8bots.read_status("B")

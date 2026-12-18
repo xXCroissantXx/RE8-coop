@@ -16,7 +16,9 @@ local real = { giveable = coop8_items_giveable, give = coop8_items_give, pos = c
 local ok, err = pcall(function()
     -- F9
     local f9 = {}
-    for _, it in ipairs(coop8_menu_items_now()) do f9[#f9 + 1] = it.label end
+    -- (2026-12-18) a guest's own lines (v0.5.12+) come between, by design: left out of the order check
+    local GUEST_ONLY = { ["Catch up to the host"] = true, ["Load the host's world"] = true }
+    for _, it in ipairs(coop8_menu_items_now()) do if not GUEST_ONLY[it.label] then f9[#f9 + 1] = it.label end end
     local go, give = nil, nil
     for i, l in ipairs(f9) do if l == "Go to my friend" then go = i elseif l == "Give an item" then give = i end end
     if not (go and give == go + 1) then bad[#bad + 1] = "F9: " .. table.concat(f9, ",") end

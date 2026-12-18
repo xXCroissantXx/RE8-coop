@@ -65,6 +65,24 @@ local function set_parts(go, csv)
         if now ~= nil and now ~= want then safe(m.call, m, "setPartsEnable", i, want) end
     end
 end
+-- the joint our gun hangs from, by name (Transform.get_ParentJoint gives a string: bots 2026-11-30; read as an object
+-- it was always "R_Wep", audit 2026-12-18); "R_Wep" when unreadable or not one word (the wequip line's)
+function coop8_weapons_joint_name(j)
+    if type(j) == "userdata" then j = safe(j.call, j, "get_Name") end
+    if type(j) == "string" and j:match("^%S+$") then return j end
+    return "R_Wep"
+end
+-- one word of a line we send: "-" for nothing, an empty string or one with spaces (an empty DataContainerPath made
+-- "a  b" and the friend's game dropped the whole wres line; audit 2026-12-18)
+function coop8_weapons_word(x)
+    if type(x) == "string" and x:match("^%S+$") then return x end
+    return "-"
+end
+-- a blend's frames as "wlegs" sends them: digits and a point only (%g printed 1e-05, which the friend's game didn't read)
+function coop8_weapons_frames(f)
+    local t = string.format("%.2f", f):gsub("0+$", ""):gsub("%.$", "")
+    return t
+end
 local my = { addr = nil, name = nil, sig = nil }
 local function read_my_gun()
     local go = player()
@@ -92,10 +110,11 @@ local function read_my_gun()
         local p2 = h and safe(h.call, h, "get_ResourcePath")
         if p2 then snd[#snd + 1] = p2 end
     end
-    local res = string.format("%s %s %s %s", bank and safe(bank.call, bank, "get_ResourcePath") or "-", jm and safe(jm.call, jm, "get_ResourcePath") or "-",
-        fxm and safe(fxm.get_field, fxm, "DataContainerPath") or "-", #snd > 0 and table.concat(snd, ";") or "-")
+    local res = string.format("%s %s %s %s", coop8_weapons_word(bank and safe(bank.call, bank, "get_ResourcePath")),
+        coop8_weapons_word(jm and safe(jm.call, jm, "get_ResourcePath")),
+        coop8_weapons_word(fxm and safe(fxm.get_field, fxm, "DataContainerPath")), coop8_weapons_word(#snd > 0 and table.concat(snd, ";") or nil))
     return { go = wgo, addr = safe(wgo.get_address, wgo), name = safe(wgo.call, wgo, "get_Name"), path = path, res = res,
-        joint = joint and safe(joint.call, joint, "get_Name") or "R_Wep", lp = lp, lr = lr }
+        joint = coop8_weapons_joint_name(joint), lp = lp, lr = lr }
 end
 local equip_t = 0
 local function poll_equip(now)
@@ -147,13 +166,15 @@ local function is_leg_action(id) return id ~= nil and not is_walking(id) end
 local legs_sent, ext_sent, jack_sent = nil, nil, nil
 -- which MotionJackFsm2 drives our player (looked for only while we are jacked; remembered by address)
 local jack_cache = { addr = nil, key = nil, t = -100 }
+coop8_weapons_jack_cache = jack_cache      -- (for the tests)
 local function jack_id(jgo)
     local p = jgo:call("get_Transform"):call("get_Position")
     return string.format("%s@%.1f,%.1f,%.1f", jgo:call("get_Name"):gsub("%s", "_"), p.x, p.y, p.z)
 end
 function jack_key_for(player_go)
     local now = os.clock()
-    if jack_cache.key and now - jack_cache.t < 1.0 then return jack_cache.key end
+    -- (a miss is kept 0.25 s too: jacked by a cutscene actor's jack, the search ran every frame; audit 2026-12-18)
+    if now - jack_cache.t < (jack_cache.key and 1.0 or 0.25) then return jack_cache.key end
     jack_cache.t = now
     local me = player_go:get_address()
     for _, j in ipairs(find_all("via.motion.MotionJackFsm2")) do
@@ -328,7 +349,7 @@ local function layer_blend(mo, i)
     local c = L and tonumber(safe(L.call, L, "get_InterpolationCurve"))
     local m = L and tonumber(safe(L.call, L, "get_InterpolationMode"))
     if type(f) ~= "number" or f < 0 or f > 120 then return nil end
-    return string.format("%g %d %d", f, (c and c >= 0 and c <= 3) and c or 0, (m and m >= 0 and m <= 7) and m or 2)
+    return string.format("%s %d %d", coop8_weapons_frames(f), (c and c >= 0 and c <= 3) and c or 0, (m and m >= 0 and m <= 7) and m or 2)
 end
 W.layer_blend = layer_blend
 local function fp_pose(go, mo, now)
@@ -824,6 +845,8 @@ local function friend_gun_pose()
     if not root or not F.info then return nil end
     local tr = safe(root.call, root, "get_Transform")
     local j = tr and safe(tr.call, tr, "getJointByName", F.info.joint)
+    -- (a joint this body doesn't have: the right hand, as every gun was put before; audit 2026-12-18)
+    if not j and tr and F.info.joint ~= "R_Wep" then j = safe(tr.call, tr, "getJointByName", "R_Wep") end
     local jp = j and safe(j.call, j, "get_Position")
     local jr = j and safe(j.call, j, "get_Rotation")
     if not jp or not jr then return nil end
@@ -1077,6 +1100,13 @@ local function eff_id(container, element)
     v:set_field("ElementID", element)
     return v
 end
+-- (audit 2026-12-18) the game's "no effect" is -1: such a pair isn't asked for, and the line is still taken
+function coop8_weapons_parse_shot(text)
+    local sn, fc, fe, sc, se = tostring(text):match("^wshot (%S+) (%-?%d+) (%-?%d+) (%-?%d+) (%-?%d+)$")
+    if not sn then return nil end
+    return sn, tonumber(fc), tonumber(fe), tonumber(sc), tonumber(se)
+end
+function coop8_weapons_effect_playable(c, e) return c ~= nil and e ~= nil and c >= 0 and e >= 0 end
 local function play_friend_shot(name, fc, fe, sc, se)
     if not req_effect or not F.go then return end
     local mgr = F.fx or effect_manager(name)
@@ -1086,8 +1116,8 @@ local function play_friend_shot(name, fc, fe, sc, se)
     local pos = (j and safe(j.call, j, "get_Position")) or (tr and safe(tr.call, tr, "get_Position"))
     local rot = (j and safe(j.call, j, "get_Rotation")) or (tr and safe(tr.call, tr, "get_Rotation"))
     if not pos or not rot then return end
-    pcall(req_effect.call, req_effect, mgr, eff_id(fc, fe), pos, rot, nil, nil, nil)
-    pcall(req_effect.call, req_effect, mgr, eff_id(sc, se), pos, rot, nil, nil, nil)
+    if coop8_weapons_effect_playable(fc, fe) then pcall(req_effect.call, req_effect, mgr, eff_id(fc, fe), pos, rot, nil, nil, nil) end
+    if coop8_weapons_effect_playable(sc, se) then pcall(req_effect.call, req_effect, mgr, eff_id(sc, se), pos, rot, nil, nil, nil) end
     W.flashes = (W.flashes or 0) + 1
 end
 
@@ -1113,8 +1143,8 @@ end
 coop8_event_handlers = coop8_event_handlers or {}
 coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
     if coop8_weapons_gen ~= GEN then return end
-    local sn, fc, fe, sc, se = text:match("^wshot (%S+) (%d+) (%d+) (%d+) (%d+)$")
-    if sn then play_friend_shot(sn, tonumber(fc), tonumber(fe), tonumber(sc), tonumber(se)) return end
+    local sn, fc, fe, sc, se = coop8_weapons_parse_shot(text)
+    if sn then play_friend_shot(sn, fc, fe, sc, se) return end
     local n, id = text:match("^wsnd (%S+) (%d+)$")
     if n then play_friend_sound(n, tonumber(id)) return end
     if text == "wjack -" then if coop8_ghost_jack then coop8_ghost_jack(nil) end return end
@@ -1161,6 +1191,9 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
     if text == "wext -" then if coop8_ghost_ext then coop8_ghost_ext(nil) end return end
     local xp, xb, xc = text:match("^wext (%S+) (%d+) (%d+)$")
     if xp then if coop8_ghost_ext then coop8_ghost_ext(xp, tonumber(xb), tonumber(xc)) end return end
+    -- (audit 2026-12-18) while the friend is down their body's pose is coop8_revive.lua's (sitting, held on a frame):
+    -- their own leg clips would take the hold off, and the body stood up for up to a second
+    if text:sub(1, 6) == "wlegs " and coop8_revive and coop8_revive.friend_down then return end
     if text == "wlegs -" then if coop8_ghost_legs then coop8_ghost_legs(nil) end return end
     -- (the blend is optional: a v0.5.5 game sends none, and the body takes its 4 frames)
     local lc, lbt, lrest = text:match("^wlegs (%d+) (%d+)(.*)$")
@@ -1233,14 +1266,14 @@ re.on_frame(function()
     local ok, err = true, nil
     if reading_ok() then
         ok, err = pcall(poll_equip, now)
-        if not ok then log("equip error: " .. tostring(err)) end
+        if not ok and (not coop8_err_new or coop8_err_new("weapons equip", err)) then log("equip error: " .. tostring(err)) end
         ok, err = pcall(poll_pose, now)
-        if not ok then log("pose error: " .. tostring(err)) end
+        if not ok and (not coop8_err_new or coop8_err_new("weapons pose", err)) then log("pose error: " .. tostring(err)) end
         ok, err = pcall(poll_back, now)
         if not ok and not W.back_err then W.back_err = true log("stowed gun error: " .. tostring(err)) end
     end
     ok, err = pcall(move_gun)
-    if not ok then log("gun error: " .. tostring(err)) end
+    if not ok and (not coop8_err_new or coop8_err_new("weapons gun", err)) then log("gun error: " .. tostring(err)) end
     -- the friend's body built again (a pick of theirs, a load): their arm pose on the new one (review 2026-11-30)
     local root = coop8_ghost_body and coop8_ghost_body()
     if root ~= W.pose_root then
@@ -1274,11 +1307,11 @@ local function place_on_body()
         if tr then pcall(tr.call, tr, "set_Position", pos) pcall(tr.call, tr, "set_Rotation", rot) end
     end
 end
-re.on_pre_application_entry("PrepareRendering", function()
+re.on_pre_application_entry("PrepareRendering", (coop8_guard or function(_, f) return f end)("weapons place", function()
     if coop8_weapons_gen ~= GEN or not reading_ok() then return end
     local ok, err = pcall(place_on_body)
     if not ok and not W.place_err then W.place_err = true log("the friend's models before the drawing: " .. tostring(err)) end
-end)
+end))
 destroy_all(OLD_F)                 -- the previous copy's models (a reload)
 pcall(re.on_script_reset, function()
     if coop8_weapons_gen ~= GEN then return end

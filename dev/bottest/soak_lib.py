@@ -8,7 +8,7 @@ from t_hostworld_menu_lib import FAKE, to_menu
 
 TPS = "tps" in sys.argv[1:]
 LOGS = {"A": "C:/RE8-coop-test2/re2_framework_log.txt", "B": "C:/RE8-coop-test/re2_framework_log.txt"}
-KIT = "coop8_kit.txt", "coop8_kit_slot4.txt", "coop8_coopsaves.txt", "coop8_coopsave_now.txt", "coop8_coopsave_pending.txt"
+KIT = "coop8_kit.txt", "coop8_kit_slot4.txt", "coop8_coopsaves.txt", "coop8_coopsaves_backup.txt", "coop8_coopsave_now.txt", "coop8_coopsave_pending.txt"
 ROOM = {"Chapter2_2", "Chapter2_3", "Chapter2_4", "Chapter2_5", "Chapter2_6", "Chapter2_7"}
 BAG = "return tostring(sdk.get_managed_singleton('app.InventoryManager'):call('getActiveInventoryName'):get_field('V'))"
 MONEY = INV + "INV(sdk.get_managed_singleton('app.InventoryManager')):call('setMoney', %d) return 1"

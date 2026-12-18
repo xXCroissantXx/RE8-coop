@@ -721,12 +721,29 @@ local function on_wrec(key, kind, rest, now)
         if not old or old[1] ~= v[1] or old[2] ~= v[2] then d.logged = false end
         if old and old[2] ~= v[2] then d.friend_change_t = now end
     end
+    coop8_check_values_changed(d, fields)
     d.fields = fields
     d.tu = meta["~u"]
     d.base = meta["~pre"] == "1" or is_pre(key, e)    -- a guest's record from before the join: the host's value wins
     local c = tonumber(meta["~c"])                    -- the friend's own change, that long ago
     if c and now - c > (d.friend_change_t or -1e9) then d.friend_change_t = now - c end
     if meta["~fix"] then apply_record(key, d, now, meta["~ask"] == "1") else try_fix(key, d, now) end
+end
+
+-- A difference left (a fix fight, or a fix that changed nothing) whose values then change is a new one: tried again
+-- (it stayed left while any difference remained; audit 2026-12-18). d.tries is kept: a fight is left again at once.
+-- One left because its driver doesn't share it, or it can't be set here, stays left. (d: the record before `fields`.)
+function coop8_check_values_changed(d, fields)
+    if not (d.fields and (d.gave_up or d.skip_retry)) then return false end
+    local changed = false
+    for f, v in pairs(fields) do
+        local old = d.fields[f]
+        if old and (old[1] ~= v[1] or old[2] ~= v[2]) then changed = true end
+    end
+    if not changed then return false end
+    d.gave_up, d.sig = nil, nil
+    if d.skip_retry then d.skip, d.skip_retry = nil, nil end
+    return true
 end
 
 -- ===== fixes =====
@@ -993,7 +1010,7 @@ try_fix = function(key, d, now)
     table.sort(sig)
     sig = table.concat(sig, ";")
     if #h > 0 and d.sig == sig then
-        d.skip = true
+        d.skip, d.skip_retry = true, true
         log(string.format("left %s %s: the fix changed nothing here (no way to set it): reported", d.kind, at_of(d)))
         return
     end

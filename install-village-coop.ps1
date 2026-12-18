@@ -16,7 +16,8 @@
 # Options: -GameDir <folder with re8.exe>  -ZipDir <folder searched first for the REFramework / .NET files>
 #          -FriendId <SteamID64, for F9 > Join a friend>  -Uninstall  -NoPause
 # For the tests only: -TestNoDotnet (act as if .NET 10 were missing) and -TestDotnetExit <code> (don't start
-# Microsoft's installer; act as if it had returned <code>; 0 when -TestNoDotnet comes without it).
+# Microsoft's installer; act as if it had returned <code>; 0 when -TestNoDotnet comes without it), -TestSteamPath
+# <folder> (Steam's folder, in place of the one in the registry).
 
 param(
     [string]$GameDir = "",
@@ -25,7 +26,8 @@ param(
     [switch]$Uninstall,
     [switch]$NoPause,
     [switch]$TestNoDotnet,
-    [int]$TestDotnetExit = -1
+    [int]$TestDotnetExit = -1,
+    [string]$TestSteamPath = ""
 )
 $ErrorActionPreference = "Stop"
 function Say($m) { Write-Host $m }
@@ -115,13 +117,13 @@ if ($FriendId -and $FriendId -notmatch '^7656119\d{10}$') {
 
 function Find-Game {
     $roots = @()
-    $steam = (Get-ItemProperty "HKCU:\Software\Valve\Steam" -ErrorAction SilentlyContinue).SteamPath
+    $steam = if ($TestSteamPath) { $TestSteamPath } else { (Get-ItemProperty "HKCU:\Software\Valve\Steam" -ErrorAction SilentlyContinue).SteamPath }
     if ($steam) {
         $steam = $steam -replace '/', '\'
         $roots += $steam
         $vdf = Join-Path $steam "steamapps\libraryfolders.vdf"
         if (Test-Path -LiteralPath $vdf) {
-            foreach ($line in Get-Content -LiteralPath $vdf) {
+            foreach ($line in Get-Content -LiteralPath $vdf -Encoding UTF8) {   # (Steam writes it in UTF-8, no BOM)
                 if ($line -match '"path"\s+"(.+)"') { $roots += ($Matches[1] -replace '\\\\', '\') }
             }
         }
@@ -139,7 +141,8 @@ if (-not $GameDir -or -not (Test-Path -LiteralPath (Join-Path $GameDir "re8.exe"
 }
 Say "Resident Evil Village found: $GameDir"
 $exeHere = (Resolve-Path -LiteralPath (Join-Path $GameDir "re8.exe")).Path
-$running = Get-Process re8 -ErrorAction SilentlyContinue | Where-Object { $_.Path -and ($_.Path -ieq $exeHere) }
+# (a re8 whose path can't be read - the game run as administrator - counts as this one)
+$running = Get-Process re8 -ErrorAction SilentlyContinue | Where-Object { -not $_.Path -or ($_.Path -ieq $exeHere) }
 if ($running) { Fail "Resident Evil Village is running. Close the game and run this again." }
 
 $Rf = Join-Path $GameDir "reframework"
@@ -166,6 +169,8 @@ if ($Uninstall) {
         if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force; Say "Removed $f" }
     }
     Remove-OldScripts
+    $baks = @(Get-ChildItem -LiteralPath $GameDir -Filter "dinput8.dll.backup*" -File -ErrorAction SilentlyContinue | Sort-Object Name | ForEach-Object { $_.Name })
+    if ($baks.Count -gt 0) { Say "Kept from before: $($baks -join ', ') (the dinput8.dll files this installer replaced). Rename one to dinput8.dll to use it again." }
     Say "village-coop is off. Your settings and the reframework folder are left in place (it does nothing without dinput8.dll); delete it if you like."
     Say "Microsoft .NET stays installed (other programs may use it; Windows Settings > Apps removes it)."
     Finish 0
@@ -242,10 +247,15 @@ try {
         $cur = (Get-FileHash -LiteralPath $dGame -Algorithm SHA256).Hash.ToLower()
         if ($cur -eq $OurDinput) { $replace = $false; Say "REFramework (the tested version) is already installed." }
         else {
+            # (an earlier backup is never overwritten: the next free name, dinput8.dll.backup2, 3...)
+            $bak = "$dGame.backup"; $n = 2
+            while (Test-Path -LiteralPath $bak) { $bak = "$dGame.backup$n"; $n++ }
+            $bakName = Split-Path $bak -Leaf
             Warn "A different dinput8.dll is already in the game folder (another REFramework version or another mod)."
-            $a = Read-Host "Replace it with the tested REFramework? The old one is kept as dinput8.dll.backup (y/n)"
+            $a = Read-Host "Replace it with the tested REFramework? The old one is kept as $bakName (y/n)"
             if ([string]$a -notmatch '^[yY]') { Fail "Stopped: nothing was changed." }   # no answer (closed input) = no
-            Copy-Item -LiteralPath $dGame -Destination "$dGame.backup" -Force
+            Copy-Item -LiteralPath $dGame -Destination $bak
+            Say "The old dinput8.dll is kept as $bakName."
         }
     }
     Add-Type -AssemblyName System.IO.Compression.FileSystem

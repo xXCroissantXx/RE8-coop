@@ -305,6 +305,24 @@ def group_win(r):
         r.check(".NET installer failed: the mod is installed, Microsoft's download page shown",
                 code == 0 and not mod_differs(pkg, g5) and "https://dotnet.microsoft.com/download/dotnet/10.0" in out, tail(out))
 
+        # (audit 2026-12-18, E5) a Steam library whose folder name isn't plain ASCII: Steam writes libraryfolders.vdf in
+        # UTF-8 without a BOM, which Windows PowerShell's Get-Content reads in the ANSI code page
+        steam = os.path.join(base, "steam")
+        lib_u = os.path.join(base, "Jeux \u00e9t\u00e9")
+        g13 = os.path.join(lib_u, "steamapps", "common", GAME)
+        os.makedirs(g13)
+        put(g13, "re8.exe", b"")
+        os.makedirs(os.path.join(steam, "steamapps"))
+        esc = lambda p: p.replace("\\", "\\\\")
+        with open(os.path.join(steam, "steamapps", "libraryfolders.vdf"), "w", encoding="utf-8", newline="\n") as f:
+            f.write('"libraryfolders"\n{\n\t"0"\n\t{\n\t\t"path"\t\t"%s"\n\t}\n\t"1"\n\t{\n\t\t"path"\t\t"%s"\n\t}\n}\n'
+                    % (esc(steam), esc(lib_u)))
+        code, out = run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                         os.path.join(pkg, "install-village-coop.ps1"), "-TestSteamPath", steam, "-NoPause", *zd, *net,
+                         "-TestDotnetExit", "0"])
+        r.check("the game in a Steam library with a non-ASCII folder name: found and installed",
+                code == 0 and not mod_differs(pkg, g13), tail(out))
+
         lone = os.path.join(base, "lone")
         os.makedirs(lone)
         shutil.copy(os.path.join(pkg, "install-village-coop.ps1"), lone)
@@ -351,6 +369,18 @@ def group_win(r):
         r.check("another mod's dinput8.dll, answer y: replaced, the old one kept as dinput8.dll.backup",
                 code == 0 and d is not None and hashlib.sha256(d).hexdigest() == OUR_DINPUT
                 and get(g8, "dinput8.dll.backup") == OTHER_DINPUT, tail(out))
+
+        # (audit 2026-12-18, E18) a second other dinput8.dll later: the first backup kept, the new one beside it; uninstall
+        # says where they are
+        put(g8, "dinput8.dll", OTHER_DINPUT + b" 2")
+        code, out = ps(pkg, g8, *zd, *net, stdin=b"y\r\n")
+        r.check("a second other dinput8.dll, answer y: the first backup kept, the new one kept as dinput8.dll.backup2",
+                code == 0 and get(g8, "dinput8.dll.backup") == OTHER_DINPUT
+                and get(g8, "dinput8.dll.backup2") == OTHER_DINPUT + b" 2" and "dinput8.dll.backup2" in out, tail(out))
+        code, out = ps(pkg, g8, "-Uninstall")
+        r.check("uninstall with backups: they are left and named",
+                code == 0 and get(g8, "dinput8.dll.backup") == OTHER_DINPUT and "dinput8.dll.backup2" in out
+                and "dinput8.dll.backup," in out, tail(out))
 
         if BUNDLE_DOTNET:                                   # damage the bundled installer in a copy of the package
             script_dir = os.path.join(base, "bad")
@@ -427,8 +457,29 @@ def fake_library(base, name, prefix=True, dinput=None):
 
 
 def prefix_net(pfx):
+    """a whole .NET 10 runtime in the prefix: hostfxr.dll, and a 10.x folder with every file its deps.json names"""
+    dn = os.path.join(pfx, "drive_c", "Program Files", "dotnet")
+    d = os.path.join(dn, "shared", "Microsoft.NETCore.App")
+    fxr = os.path.join(dn, "host", "fxr")
+    if not (os.path.isdir(d) and os.path.isdir(fxr)
+            and any(os.path.isfile(os.path.join(fxr, v, "hostfxr.dll")) for v in os.listdir(fxr))):
+        return False
+    for v in (n for n in os.listdir(d) if n.startswith("10.")):
+        try:
+            with open(os.path.join(d, v, "Microsoft.NETCore.App.deps.json"), encoding="utf-8-sig") as f:
+                deps = json.load(f)
+        except Exception:
+            continue
+        names = {k.split("/")[-1] for t in deps.get("targets", {}).values() for lib in t.values()
+                 for kind in ("runtime", "native") for k in lib.get(kind, {})}
+        if names and all(os.path.isfile(os.path.join(d, v, n)) for n in names):
+            return True
+    return False
+
+
+def net_runtime_dir(pfx):
     d = os.path.join(pfx, "drive_c", "Program Files", "dotnet", "shared", "Microsoft.NETCore.App")
-    return os.path.isdir(d) and any(n.startswith("10.") for n in os.listdir(d))
+    return os.path.join(d, sorted(n for n in os.listdir(d) if n.startswith("10."))[-1])
 
 
 def group_lin(r):
@@ -482,6 +533,13 @@ def group_lin(r):
         r.check(f"the same version again: 'Reinstalling village-coop v{VERSION}', .NET already in the prefix",
                 code == 0 and f"Reinstalling village-coop v{VERSION}" in out
                 and "already in the game's Proton prefix" in out, tail(out))
+        # (audit 2026-12-18, E16) an extraction cut short left a 10.x folder that counted as installed for good
+        os.remove(os.path.join(net_runtime_dir(pfx1), "System.Private.CoreLib.dll"))
+        code, out = sh(pkg, "--game-dir", fwd(g1), *zd)
+        dn1 = os.path.join(pfx1, "drive_c", "Program Files", "dotnet")
+        r.check("a .NET 10 in the prefix missing a file: put in again, whole, nothing left over",
+                code == 0 and "incomplete" in out and prefix_net(pfx1)
+                and not any(n.startswith(".village-coop") for n in os.listdir(dn1)), tail(out))
 
         lib2, g2, pfx2 = fake_library(base, "lib2", dinput=ours)
         make_older(g2, pkg, b'local VERSION = "0.3"')
@@ -563,6 +621,17 @@ def group_lin(r):
             r.check(f"another mod's dinput8.dll, {'--yes' if args else 'answer y'}: replaced, the old one kept as dinput8.dll.backup",
                     code == 0 and d is not None and hashlib.sha256(d).hexdigest() == OUR_DINPUT
                     and get(gy, "dinput8.dll.backup") == OTHER_DINPUT, tail(out))
+            if not args:                                    # (audit 2026-12-18, E18) a second other dinput8.dll later
+                put(gy, "dinput8.dll", OTHER_DINPUT + b" 2")
+                code, out = sh(pkg, "--game-dir", fwd(gy), *zd, stdin=b"y\n")
+                r.check("a second other dinput8.dll, answer y: the first backup kept, the new one as dinput8.dll.backup2",
+                        code == 0 and get(gy, "dinput8.dll.backup") == OTHER_DINPUT
+                        and get(gy, "dinput8.dll.backup2") == OTHER_DINPUT + b" 2" and "dinput8.dll.backup2" in out,
+                        tail(out))
+                code, out = sh(pkg, "--game-dir", fwd(gy), "--uninstall")
+                r.check("uninstall with backups: they are left and named",
+                        code == 0 and get(gy, "dinput8.dll.backup") == OTHER_DINPUT and "dinput8.dll.backup2" in out
+                        and "dinput8.dll.backup," in out, tail(out))
 
         lone = os.path.join(base, "lone")
         os.makedirs(lone)

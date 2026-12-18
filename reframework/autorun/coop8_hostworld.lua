@@ -389,9 +389,11 @@ end
 -- (bare: a load without a save was asked for; count: the records read from a save. With any, it is a save the player loads after all.)
 function coop8_hostworld_at_load(s, now)
     if not s.world then return "own" end
-    if s.bare then return s.count == 0 and "swap" or "own" end
+    local restart = s.borrowed and s.retry_t and now >= s.retry_t and now - s.retry_t < RETRY_FOR
+    -- (a load without a save that never came, then a Restart in the host's world: the host's again - audit 2026-12-18)
+    if s.bare then return (s.count == 0 or restart) and "swap" or "own" end
     if s.arm_t and now >= s.arm_t and now - s.arm_t < ARM_FOR then return "swap" end
-    if s.borrowed and s.retry_t and now >= s.retry_t and now - s.retry_t < RETRY_FOR then return "swap" end
+    if restart then return "swap" end
     return "own"
 end
 -- The game makes a New Game+ of a save made after the credits, whatever else is in it: it goes by that slot's own mark. Not
@@ -1000,6 +1002,12 @@ function coop8_hostworld_may_save(info)
     if yes ~= true then W.blocked = W.blocked + 1 end
     return yes == true
 end
+-- (audit 2026-12-18) each hook is put in on its own: one that fails (a type or method missing in another game version)
+-- is logged, and the others and the rest of this script still load (an error here stopped the whole script).
+local function install(what, f)
+    local ok, e = pcall(f)
+    if not ok then log("hook not installed (" .. what .. "): " .. tostring(e)) end
+end
 if not coop8_hostworld_hooked then
     coop8_hostworld_hooked = true
     local function hook(tn, names, pre)
@@ -1017,7 +1025,7 @@ if not coop8_hostworld_hooked then
     end)
     -- A typewriter's save (SlotSaveFlow: checkend returns 1 once a slot is picked, 2 when the screen was closed): a slot that
     -- isn't for the co-op save ends it as if it had been closed.
-    sdk.hook(sdk.find_type_definition("app.SlotSaveFlow"):get_method("checkend"), function(args)
+    install("SlotSaveFlow.checkend", function() sdk.hook(sdk.find_type_definition("app.SlotSaveFlow"):get_method("checkend"), function(args)
         thread.get_hook_storage().flow = args[2]
     end, function(r)
         pcall(function()
@@ -1030,7 +1038,7 @@ if not coop8_hostworld_hooked then
             r = sdk.to_ptr(2)
         end)
         return r
-    end)
+    end) end)
     local function restart() if coop8_hostworld_on_retry() == true then return sdk.PreHookResult.SKIP_ORIGINAL end end        -- (void)
     for _, tn in ipairs({ "app.GUIPauseMenu", "app.GUICh10PauseMenu" }) do hook(tn, { onRestartDecide = true }, restart) end
     for _, tn in ipairs({ "app.GUIGameOver", "app.GUICh10GameOver" }) do hook(tn, { onRestart = true }, restart) end
@@ -1044,12 +1052,35 @@ function coop8_hostworld_lap(ret)                       -- GameRecordManager.can
     log("our save is a finished game: the host's world is loaded all the same, no New Game+")
     return sdk.to_ptr(0)
 end
+-- The slot those questions are about, for a load coop8_coopsave.lua aims at another save than the game's pick.
+function coop8_hostworld_lap_aim(args)
+    if coop8_hostworld_gen ~= GEN or not coop8_coopsave_lap_slot then return end
+    local asked = sdk.to_int64(args[3]) & 0xFFFFFFFF
+    if asked >= 0x80000000 then asked = asked - 0x100000000 end
+    local to = coop8_coopsave_lap_slot(asked)
+    if math.type(to) ~= "integer" or to < 0 or to == asked then return end
+    args[3] = sdk.to_ptr(to)
+    log("the game asks whether slot " .. asked .. " is a finished game: asked about slot " .. to .. ", where this load goes")
+end
+if not coop8_hostworld_lap_aim_hooked then
+    coop8_hostworld_lap_aim_hooked = true
+    for _, n in ipairs({ "canLapNewGame", "isLapContinuousGame" }) do
+        install("GameRecordManager." .. n, function() sdk.hook(sdk.find_type_definition("app.GameRecordManager"):get_method(n), function(args)
+            local ok, e = pcall(coop8_hostworld_lap_aim, args)
+            if not ok then log(n .. ": " .. tostring(e)) end
+        end, function(r) return r end) end)
+    end
+    install("GUIMainMenu.onCancelDifficulty", function() sdk.hook(sdk.find_type_definition("app.GUIMainMenu"):get_method("onCancelDifficulty"), function()          -- (void, never skipped)
+        local ok, e = pcall(function() if coop8_coopsave_difficulty_cancelled then coop8_coopsave_difficulty_cancelled() end end)
+        if not ok then log("onCancelDifficulty: " .. tostring(e)) end
+    end, function(r) return r end) end)
+end
 if not coop8_hostworld_lap_hooked then
     coop8_hostworld_lap_hooked = true
-    sdk.hook(sdk.find_type_definition("app.GameRecordManager"):get_method("canLapNewGame"), function() end, function(r)
+    install("GameRecordManager.canLapNewGame (answer)", function() sdk.hook(sdk.find_type_definition("app.GameRecordManager"):get_method("canLapNewGame"), function() end, function(r)
         local ok, v = pcall(coop8_hostworld_lap, r)
         return ok and v or r
-    end)
+    end) end)
 end
 
 local err_t = -100

@@ -81,6 +81,63 @@ check("steps read as text", behind({ chapter = "Chapter2_3", step = 100, steps =
 check("the save's chapter not in the list: by number", behind({ chapter = "Chapter2_7", step = 0, steps = { c02_7_Main = 0 } }, HUB), false)
 check("Chapter 3-122's own flow", behind({ chapter = "Chapter3_2", step = 0, steps = { c03_122_Main = 300 } }, { host = "h1", stamp = 63, chapter = "Chapter3_122", step = 300 }), false)
 check("a finished game, whatever the list says", behind({ chapter = "Chapter2_6", step = 900, steps = { c02_6_Main = 900 } }, { host = "h1", stamp = 64, chapter = "TheEnd", step = 0 }), true)
+-- audit 2026-12-18 ---------------------------------------------------------------------------------------------------------
+-- When the progress list says nothing about the save's chapter (the world made no step there; the stronghold, 2-8, has no main
+-- flow at all: read on bot B, 73 flows, never-entered ones at 0), the chapters' NUMBERS decided: the hub (2_6) counted as later
+-- than 2-3 / 2-4 / 2-5 and the stronghold as later than 2-5 / 2-7, so a checkpoint could go over a later co-op save, and a save
+-- made in the stronghold refused every checkpoint in the factory and after. Now the order the story first enters them.
+local function S(ch, step) return { host = "h1", stamp = 70, chapter = ch, step = step } end
+check("the hub's first visit, the side area's save at its first step", behind({ chapter = "Chapter2_6", step = 200, steps = { c02_6_Main = 200, c02_3_Main = 0 } }, S("Chapter2_3", 0)), true)
+check("the hub, the factory's flow missing from the list", behind({ chapter = "Chapter2_6", step = 300, steps = { c02_6_Main = 300 } }, S("Chapter2_5", 2200)), true)
+check("the hub, no list at all", behind({ chapter = "Chapter2_6", step = 300 }, S("Chapter2_5", 2200)), true)
+check("the stronghold before the factory's save", behind({ chapter = "Chapter2_8", step = 0, steps = { c02_5_Main = 0, c02_6_Main = 1200 } }, S("Chapter2_5", 0)), true)
+check("the stronghold before the last village part's save", behind({ chapter = "Chapter2_8", step = 0, steps = { c02_7_Main = 0 } }, S("Chapter2_7", 0)), true)
+check("the stronghold after the reservoir's save", behind({ chapter = "Chapter2_8", step = 0, steps = { c02_4_Main = 1500 } }, S("Chapter2_4", 1200)), false)
+check("the factory after the stronghold's save", behind({ chapter = "Chapter2_5", step = 100, steps = { c02_5_Main = 100, c02_6_Main = 1300 } }, S("Chapter2_8", 0)), false)
+check("the last village part after the stronghold's save", behind({ chapter = "Chapter2_7", step = 0, steps = { c02_7_Main = 0 } }, S("Chapter2_8", 0)), false)
+check("the hub after the stronghold's save: not known, so behind", behind({ chapter = "Chapter2_6", step = 1400, steps = { c02_6_Main = 1400 } }, S("Chapter2_8", 0)), true)
+check("the reservoir before the stronghold's save", behind({ chapter = "Chapter2_4", step = 900, steps = { c02_4_Main = 900 } }, S("Chapter2_8", 0)), true)
+check("Chris after the village's last save", behind({ chapter = "Chapter3_1", step = 0, steps = { c03_1_Main = 0, c02_7_Main = 0 } }, S("Chapter2_7", 0)), false)
+check("the village before Chris's save", behind({ chapter = "Chapter2_7", step = 500, steps = { c03_1_Main = 0, c02_7_Main = 500 } }, S("Chapter3_1", 0)), true)
+check("Chapter 3-2 after the scene's save at its first step", behind({ chapter = "Chapter3_2", step = 0, steps = { c03_122_Main = 0 } }, S("Chapter3_122", 0)), false)
+check("the castle before the hub's save", behind({ chapter = "Chapter2_2", step = 900 }, S("Chapter2_6", 0)), true)
+-- The list file is the only record of which slots are co-op saves: one that didn't read (cut off, empty, or opened and saved
+-- by an editor with a byte-order mark) made every co-op save "the player's own" - loaded as that, its checkpoints go to the
+-- autosave. Now a copy is kept (coop8_coopsaves_backup.txt) and read when the list doesn't.
+local read_list = coop8_coopsave_read_list
+if not read_list then check("coop8_coopsave_read_list", nil, "a function") else
+    local good = "coopsaves 1\nslot 7 stamp 50 step 300 chapter Chapter2_2 host h1\n"
+    local older = "coopsaves 1\nslot 9 stamp 40 step 100 chapter Chapter2_1 host h1\n"
+    local function from(main, backup) local l, which = read_list(main, backup) return which .. ":" .. (l[7] and "7" or "") .. (l[9] and "9" or "") end
+    check("the list as it is", from(good, older), "main:7")
+    check("the list with a byte-order mark", from("\239\187\191" .. good, nil), "main:7")
+    check("an empty file: the copy", from("", older), "backup:9")
+    check("a cut-off file (no first line): the copy", from("slot 7 stamp 50 st", older), "backup:9")
+    check("no file: the copy", from(nil, older), "backup:9")
+    check("an emptied list stays empty (a slot taken off it)", from("coopsaves 1\n", older), "main:")
+    check("neither", from(nil, nil), "none:")
+    check("neither reads", from("junk", "junk"), "none:")
+end
+-- A save was loaded and the game doesn't say which slot (the field unreadable, or still -1 with no table to look in): it was
+-- taken for the player's own. If it is a co-op save, its world's checkpoints then go over the player's autosave. Now: with no
+-- co-op save on the list it is the player's own; with any, nothing is saved till the next load says which it is.
+local kind = coop8_coopsave_loaded_kind
+if not kind then check("coop8_coopsave_loaded_kind", nil, "a function") else
+    local L7 = { [7] = E }
+    local function k(list, stamps, slot) local what, n = kind(list, stamps, slot) return tostring(what) .. ":" .. tostring(n) end
+    check("a listed slot, its stamp", k(L7, { [0] = 40, [7] = 50 }, 7), "coop:7")
+    check("a listed slot, another stamp", k(L7, { [0] = 40, [7] = 51 }, 7), "changed:7")
+    check("a listed slot, stamps unknown", k(L7, nil, 7), "coop:7")
+    check("the autosave", k(L7, { [0] = 40, [7] = 50 }, 0), "own:0")
+    check("an own slot", k(L7, { [3] = 45, [7] = 50 }, 3), "own:3")
+    check("-1: the newest, a co-op save", k(L7, { [0] = 40, [7] = 50 }, -1), "coop:7")
+    check("-1: the newest, our own", k(L7, { [0] = 60, [7] = 50 }, -1), "own:0")
+    check("-1 and no table, a co-op save listed: in doubt", k(L7, nil, -1), "doubt:nil")
+    check("no slot, a co-op save listed: in doubt", k(L7, { [0] = 40, [7] = 50 }, nil), "doubt:nil")
+    check("no slot, no co-op save at all: our own", k({}, nil, nil), "own:nil")
+    check("-1 and no table, no co-op save at all: our own", k({}, nil, -1), "own:nil")
+    check("a slot that isn't a number", k(L7, { [7] = 50 }, "7"), "doubt:nil")
+end
 local text = (bad == 0 and "PASS " or "FAIL ") .. (#out - bad) .. "/" .. #out
 if bad > 0 then for _, l in ipairs(out) do if l:sub(1, 3) == "BAD" then text = text .. " | " .. l end end end
 return text

@@ -161,6 +161,8 @@ TESTS = [
     ("t_nosave_rules", None, 0, None), ("t_nosave_swap", "TNW", 60, None), ("t_nosave_start", None, 0, None), ("t_nosave_retry", None, 0, None), ("t_nosave_words", "TNWO", 10, None),
     ("t_chapter_newgame", None, 0, None), ("t_finished", None, 0, None),
     ("t_coopsave_write", "TCW", 60, None), ("t_coopsave_kit", "TCK", 90, None),
+    # audit 2026-12-18 (after v0.5.16): one line per fix, see dev/audit/2026-12-18-ledger.md
+    ("t_ev_seq", None, 0, None), ("t_modver", None, 0, None), ("t_enemy_gates", None, 0, None), ("t_revive_rules", None, 0, None), ("t_goals_rules", None, 0, None), ("t_scene_reset", None, 0, None), ("t_pool_cache", None, 0, None), ("t_joindone_role", None, 0, None), ("t_key_rules", None, 0, None), ("t_gift_back", None, 0, None), ("t_shot_line", None, 0, None), ("t_down_legs", None, 0, None), ("t_posec_finite", None, 0, None), ("t_door_resync", None, 0, None), ("t_door_keep", None, 0, None), ("t_roll_own", None, 0, None), ("t_supply_send", None, 0, None), ("t_jack_miss", None, 0, None), ("t_wep_joint", None, 0, None), ("t_carry_face", None, 0, None), ("t_guard", None, 0, None), ("t_wres_text", None, 0, None), ("t_err_once", None, 0, None), ("t_check_retry", None, 0, None),
 ]
 
 

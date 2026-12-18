@@ -24,7 +24,7 @@ local THE_END = "TheEnd"           -- the place of a finished game, in the list 
 function coop8_coopsave_parse(text)
     local list = {}
     if type(text) ~= "string" then return list end
-    text = text:gsub("\r", "")
+    text = text:gsub("^\239\187\191", ""):gsub("\r", "")          -- (a byte-order mark: the file opened and saved in an editor)
     if not (text .. "\n"):find("^coopsaves 1\n") then return list end
     for l in text:gmatch("[^\n]+") do
         local n, stamp, step, chapter, host = l:match("^slot (%d+) stamp (%-?%d+) step (%d+) chapter (%S+) host (%S+)$")
@@ -40,6 +40,18 @@ function coop8_coopsave_write_list(list)
         if e then out[#out + 1] = string.format("slot %d stamp %d step %d chapter %s host %s", n, e.stamp, e.step, e.chapter, e.host) end
     end
     return table.concat(out, "\n") .. "\n"
+end
+-- Is this text a list at all (its first line)? One that isn't - cut off, empty, missing - mustn't count as "no co-op saves".
+local function is_list(text)
+    return type(text) == "string" and (text:gsub("^\239\187\191", ""):gsub("\r", "") .. "\n"):find("^coopsaves 1\n") ~= nil
+end
+-- The list from its file, or from the copy kept beside it when the file doesn't read (audit 2026-12-18: the file was the only
+-- record of which slots are co-op saves; one bad read made each of them "the player's own", whose checkpoints go to the
+-- autosave). -> the list, and where from: "main", "backup" or "none". An emptied list is a list.
+function coop8_coopsave_read_list(main, backup)
+    if is_list(main) then return coop8_coopsave_parse(main), "main" end
+    if is_list(backup) then return coop8_coopsave_parse(backup), "backup" end
+    return {}, "none"
 end
 -- the slot's entry, while it still holds what we saw written there
 function coop8_coopsave_listed(list, slot, stamp)
@@ -74,18 +86,25 @@ end
 -- The village goes back and forth (2-2 -> 2-6 -> 2-3 -> 2-6 -> 2-4 -> 2-6 -> 2-8 -> 2-6 -> 2-5 -> 2-7): a chapter's number isn't its place
 -- in the story. steps (the game's progress list: every flow's step, kept for the chapters the world isn't in) says how far the
 -- world went in the save's chapter; the numbers decide only when that says nothing.
+-- When the list says nothing - the world made no step in the save's chapter, or that chapter has no main flow (the stronghold,
+-- 2-8: bot B's list, 2026-12-18, 73 flows, the never-entered ones at 0) - the order the story FIRST enters the chapters decides
+-- (PLACE). It was their numbers: the hub (2_6) passed for later than 2-3 / 2-4 / 2-5 and the stronghold for later than 2-5 / 2-7,
+-- so a checkpoint could go over a later co-op save; and a save made in the stronghold refused every checkpoint in the factory.
+-- (The hub after a save in the stronghold can't be told from the hub before it: behind. A typewriter still saves.)
+local PLACE = { Chapter2_1 = 201, Chapter2_2 = 202, Chapter2_6 = 203, Chapter2_3 = 204, Chapter2_4 = 205, Chapter2_8 = 206, Chapter2_5 = 207,
+    Chapter2_7 = 208, Chapter3_122 = 301.5 }
+local function place(chapter) return PLACE[chapter] or coop8_chapter_rank(chapter) end
 function coop8_coopsave_behind(world, entry)
     local a, b = coop8_chapter_rank(world.chapter), coop8_chapter_rank(entry.chapter)
     if a == 0 or b == 0 then return true end
-    if a ~= b and type(world.steps) == "table" and math.type(entry.step) == "integer" then
+    if a == b then return not world.step or not entry.step or world.step < entry.step end
+    if type(world.steps) == "table" and math.type(entry.step) == "integer" then
         local there = math.tointeger(tonumber(world.steps[main_flow(entry.chapter)]))
         if there and there > entry.step then return false end
         if there and there < entry.step then return true end
         if there and there > 0 then return false end          -- (left that chapter where the save is)
     end
-    if a < b then return true end
-    if a > b then return false end
-    return not world.step or not entry.step or world.step < entry.step
+    return not (place(world.chapter) > place(entry.chapter))
 end
 -- May the game write this slot? s: coop (in the host's world or a co-op save), slot, used (nil: not known), entry (listed),
 -- host (whose world this is), auto (a checkpoint, not the player), behind. -> true, or false and why
@@ -105,9 +124,17 @@ end
 -- whose world it is. Kept in a file too: "Reset scripts" starts a new Lua state in the middle of it, and the next autosave
 -- would write the host's world over the player's own.
 local LIST_FILE, NOW_FILE, PENDING_FILE = "coop8_coopsaves.txt", "coop8_coopsave_now.txt", "coop8_coopsave_pending.txt"
+local LIST_COPY = "coop8_coopsaves_backup.txt"      -- (written after every good write of the list: coop8_coopsave_read_list)
 coop8_coopsave = coop8_coopsave or {}
 local C = coop8_coopsave
-C.list = C.list or coop8_coopsave_parse(safe(fs.read, LIST_FILE))
+if not C.list then
+    local main, from = safe(fs.read, LIST_FILE), nil
+    C.list, from = coop8_coopsave_read_list(main, safe(fs.read, LIST_COPY))
+    if from == "backup" then
+        log("the list of co-op saves didn't read (" .. (main and #main .. " bytes" or "no file") .. "): its copy is used")
+        safe(fs.write, LIST_FILE, coop8_coopsave_write_list(C.list))
+    end
+end
 
 local SERVICE = sdk.find_type_definition("via.storage.saveService.SaveService")
 -- No saves at all? (a friend who has just installed the game, 2026-12-16) Three have to say so: the game's table of slots
@@ -200,22 +227,43 @@ if C.coop == nil then coop8_coopsave_restore() end
 -- A save slot was loaded and not changed for the host's world: a co-op save, or the player's own? (-1: the newest one)
 -- The player's own game saved over a co-op slot takes it off the list. So one still there with another stamp was saved by a
 -- game that couldn't (another PC through Steam Cloud, the mod off): in doubt it is co-op, and no checkpoint is written.
+-- Which save is it? -> "coop" (a listed slot holding what we saw written), "changed" (listed, another stamp), "own", or "doubt"
+-- (the game doesn't say which slot - the field unreadable, or -1 with no table to look in - and there are co-op saves: taken
+-- for the player's own, a co-op save's world would send its checkpoints over the player's autosave); and the slot. Pure.
+function coop8_coopsave_loaded_kind(list, stamps, slot)
+    if slot == -1 and stamps then
+        slot = nil
+        for n, t in pairs(stamps) do if slot == nil or t > stamps[slot] then slot = n end end
+    end
+    if math.type(slot) ~= "integer" or slot < 0 then
+        if next(list) == nil then return "own", nil end
+        return "doubt", nil
+    end
+    local e = list[slot]
+    if not e then return "own", slot end
+    if not stamps or stamps[slot] == e.stamp then return "coop", slot end
+    return "changed", slot
+end
 function coop8_coopsave_loaded(slot)
     coop8_coopsave_settle()
     local stamps = coop8_coopsave_stamps()
     local was = C.coop and C.alone and C.slot or nil
-    if slot == -1 and stamps then
-        for n, t in pairs(stamps) do if slot == -1 or t > stamps[slot] then slot = n end end
-    end
+    local kind, asked = nil, slot
+    kind, slot = coop8_coopsave_loaded_kind(C.list, stamps, slot)
     local e = slot and C.list[slot]
-    if e and (not stamps or stamps[slot] == e.stamp) then
+    if kind == "doubt" then
+        coop8_coopsave_enter(nil, nil, true)
+        C.landing = true
+        log("a save was loaded and the game doesn't say which slot (" .. tostring(asked) .. "): nothing is saved till the next load")
+        C.tell = "The mod couldn't tell which save this is. Nothing is saved until you load a save again."
+    elseif kind == "coop" then
         coop8_coopsave_enter(e.host, slot, true)
         C.landing = true             -- (the main menu's player is still there for a moment)
         if e.chapter == THE_END then          -- (the game starts a New Game+ from it)
             C.said_behind = true
             C.tell = "This is a new game from your finished co-op save (slot " .. slot .. "). Checkpoints aren't saved: save at a typewriter, in an empty slot."
         elseif was ~= slot then C.tell = "You're in your co-op save (slot " .. slot .. "). Checkpoints save there." end
-    elseif e then
+    elseif kind == "changed" then
         coop8_coopsave_enter(e.host, slot, true)
         C.slot, C.from, C.landing = nil, slot, true
         write_now()
@@ -234,14 +282,41 @@ end
 -- Loading ------------------------------------------------------------------------------------------------------------------
 -- The game's own Continue and Restart ask for slot -1: the game picks the save, from the disk (bots, 2026-12-16; not always the newest).
 local AIM_FOR = 120                -- s the next load may take to come
-function coop8_coopsave_load_next(slot) C.next = slot and { slot = slot, t = os.clock() } or nil end
+function coop8_coopsave_load_next(slot) C.next, C.asking = slot and { slot = slot, t = os.clock() } or nil, nil end
 -- A load is asked for (StartLoad): the slot it goes to. One the player picked stays.
 function coop8_coopsave_to_load(slot)
     local n = C.next
     C.next = nil
-    if not n or slot > 0 or os.clock() - n.t > AIM_FOR or os.clock() < n.t then return slot end
+    if not n or slot > 0 or os.clock() - n.t > AIM_FOR or os.clock() < n.t then C.asking = nil return slot end
+    if C.asking then C.asking.loaded_t = os.clock() end
     log("this load goes to slot " .. n.slot)
     return n.slot
+end
+-- The game's Continue asks whether ITS OWN pick is a finished game (GameRecordManager.canLapNewGame(slot)): once before it
+-- asks for the load, and again 0.1 s after, with isLapContinuousGame(slot) (bot A 2026-12-18, lap_look.py). A finished one
+-- gets the New Game+ difficulty screen first; the load, and the questions after it, come once a difficulty is picked.
+-- A load aimed at another slot must be asked about THAT slot: with slot 0 marked finished, "Continue co-op game" aimed at
+-- slot 3 gave the difficulty screen; picked, the co-op save was loaded and a New Game+ made of it. So, for a Continue of ours
+-- (C.asking): as long as the aim lasts, and ASK_AFTER s after the load is asked for. A slot the player picks on the load
+-- screen is asked about as it is; a difficulty screen backed out of calls the aim off (the next Continue is the player's).
+local ASK_AFTER = 5
+function coop8_coopsave_continue()          -- the menu's own Continue, by us -> did it run?
+    C.asking = C.next and { slot = C.next.slot, t = os.clock() } or nil
+    local ok = coop8_gamemenu_call ~= nil and coop8_gamemenu_call("main", "onContinueDecide") == true
+    if not ok then C.asking = nil end
+    return ok
+end
+function coop8_coopsave_lap_slot(slot)      -- the slot the game's question is to be about
+    local a, now = C.asking, os.clock()
+    if not a then return slot end
+    local t, life = a.loaded_t or a.t, a.loaded_t and ASK_AFTER or AIM_FOR
+    if now - t > life or now < t then C.asking = nil return slot end
+    return a.slot
+end
+function coop8_coopsave_difficulty_cancelled()        -- (GUIMainMenu.onCancelDifficulty: coop8_hostworld.lua's hook)
+    if not C.asking then return end
+    log("the difficulty screen was backed out of: the load aimed at slot " .. tostring(C.asking.slot) .. " is off")
+    coop8_coopsave_load_next(nil)
 end
 local function aim_own(stamps)
     local slot, newest = coop8_coopsave_own(C.list, stamps), coop8_coopsave_own({}, stamps)
@@ -288,8 +363,13 @@ function coop8_coopsave_menu_line()
     if not slot then return nil end
     local who = coop8_lobby_friend_name and coop8_lobby_friend_name(C.list[slot].host)
     return { label = "Continue co-op game", value = "Slot " .. slot, hint = "Your co-op save with " .. (who or "a friend") .. ".", run = function()
+        -- (a start by script while the title screen is still closing leaves it half destroyed: coop8_lobby.lua, MENU_SETTLE)
+        if coop8_lobby_menu_settled and not coop8_lobby_menu_settled() then
+            if coop8_join_say then coop8_join_say("One moment: the main menu is still opening.") end
+            return
+        end
         coop8_coopsave_load_next(slot)
-        if coop8_gamemenu_call and coop8_gamemenu_call("main", "onContinueDecide") == true then
+        if coop8_coopsave_continue() then
             if coop8_join_say then coop8_join_say("Loading your co-op save (slot " .. slot .. ")...") end
             return
         end
@@ -444,7 +524,7 @@ end
 local function save_list()           -- -> is it there?
     local text = coop8_coopsave_write_list(C.list)
     safe(fs.write, LIST_FILE, text)
-    if safe(fs.read, LIST_FILE) == text then return true end
+    if safe(fs.read, LIST_FILE) == text then safe(fs.write, LIST_COPY, text) return true end
     log("the list couldn't be written")
     return false
 end

@@ -13,10 +13,14 @@ local CASES = {
     { false, false, "gone", "550", "drop", "our node isn't a number, theirs not on our chain: not provably forward" },
     { false, false, "550", "550b", "drop", "theirs isn't a number" },
     { false, true, "Start", "End", "drop", "behind on the chain, names not numbers" },
+    -- (audit 2026-12-18, B12) the 5th: is theirs a node of our flow's tree at all (nil: couldn't read)
+    { false, false, "300", "9000", "drop", "far ahead by number, but no such node in our tree", false },
+    { false, false, "300", "9000", "jump", "far ahead, the node is in our tree", true },
+    { true, false, "500", "550", "push", "found going on (so it exists)", nil },
 }
 local bad = {}
 for _, c in ipairs(CASES) do
-    local got = f(c[1], c[2], c[3], c[4])
+    local got = f(c[1], c[2], c[3], c[4], c[7])
     if got ~= c[5] then bad[#bad + 1] = string.format("%s: %s, want %s", c[6], tostring(got), c[5]) end
 end
 return (#bad == 0 and "PASS " or "FAIL ") .. string.format("%d cases; wrong: %s", #CASES, #bad == 0 and "none" or table.concat(bad, "; "))

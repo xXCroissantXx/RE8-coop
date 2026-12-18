@@ -219,7 +219,6 @@ if not coop8_enemy_rank then
     math.randomseed(os.time() + math.floor((os.clock() % 1000) * 1000000))
     coop8_enemy_rank = math.random(1, 1073741823)
 end
-E.friend_rank = nil
 local function is_host()
     -- the session's host (coop8_join.lua) leads ties too, so one game leads both the objectives and the enemies
     local role = coop8_join_role and coop8_join_role()
@@ -406,6 +405,14 @@ local function appear_of(info)
     return n and tostring(n) or ""
 end
 E.appear_of = appear_of    -- (dev test t_crash_guards)
+-- Bringing an enemy out on the friend's word: only in a settled game, and never two within SPAWN_GAP s (coop8_story.lua's
+-- coop8_settled: bot B crashed 2.5 s after 10 came out in one frame while a chapter loaded). Every way to spawn_here goes by
+-- it (audit 2026-12-18: the waiting spawns did; the asking-again - every 4 s, all of a burst at the same moment, settled or
+-- not, a Restart's loading included - and an "espawn" arriving in a settled game, many at once after a re-sync, didn't).
+local SPAWN_GAP = 0.2
+function coop8_enemies_spawn_now(settled, last, now)
+    return settled == true and (last == nil or now - last >= SPAWN_GAP or now < last)
+end
 local function spawn_here(id, l, why)
     if safe(l.info.call, l.info, "get_isSpawned") == true or safe(l.info.call, l.info, "get_isCompleted") == true then return end
     local ap = E.appear[id] or appear_of(l.info)
@@ -421,6 +428,7 @@ local function spawn_here(id, l, why)
     local st = spawn_state()
     if not st then return end
     E.spawn_applying[id] = os.clock()
+    E.spawn_t = E.spawn_applying[id]
     local ok = pcall(l.info.call, l.info, "requestSpawn", st, nil)
     E.presence.applied = E.presence.applied + 1
     -- requestSpawn can return without the enemy coming out (pool full, see SPAWN_RETRIES): looked at again, asked again
@@ -466,6 +474,7 @@ function coop8_enemies_pending_done_action(settled, scene_now, out_in_scene)
     if not settled or scene_now then return "wait" end
     return "apply"
 end
+coop8_enemies_done_now = coop8_enemies_pending_done_action      -- (the same rule when the enemy is already out here)
 local function done_here(id, l, why)
     if safe(l.info.call, l.info, "get_isCompleted") == true then return true end
     if safe(l.info.call, l.info, "get_isSpawned") ~= true then return false end     -- not out here: wait
@@ -518,7 +527,6 @@ local function poll_presence(now)
     presence_t = now
     local first = next(E.spawned) == nil
     local settled = coop8_settled == nil or coop8_settled(now) == true      -- (coop8_story.lua)
-    local spawned_one = false
     for id, l in pairs(E.live or {}) do
         local sp = safe(l.info.call, l.info, "get_isSpawned") == true
         local was = E.spawned[id]
@@ -557,7 +565,7 @@ local function poll_presence(now)
             if sp or dn then
                 if r.n > 0 then log("came out here after " .. r.n .. " more tries: " .. id) end
                 E.spawn_retry[id] = nil
-            elseif now - r.t > SPAWN_RETRY_GAP then
+            elseif now - r.t > SPAWN_RETRY_GAP and coop8_enemies_spawn_now(settled, E.spawn_t, os.clock()) then
                 r.n = r.n + 1
                 if r.n > SPAWN_RETRIES then
                     -- get_isLatestRequestFaild (the game's spelling) = the game refused the request (bot test
@@ -569,9 +577,9 @@ local function poll_presence(now)
         end
         -- the friend's waiting spawns: only once this game has settled, and one per look (0.25 s), never a burst
         local want = E.pending_spawn[id]
-        if want and settled and not spawned_one then
+        if want and coop8_enemies_spawn_now(settled, E.spawn_t, os.clock()) then
             E.pending_spawn[id] = nil
-            if now - want < 120 then spawn_here(id, l, "the friend's game brought it out before it was loaded here") spawned_one = true end
+            if now - want < 120 then spawn_here(id, l, "the friend's game brought it out before it was loaded here") end
         end
     end
     for id in pairs(E.spawned) do if not (E.live or {})[id] then E.spawned[id] = nil E.done[id] = nil end end
@@ -679,7 +687,13 @@ local function finish_kill(e, dead, now)
     local ok = pcall(e.dc.call, e.dc, "setHealth(System.Single, System.Single)", 0.0, mx + 0.0)
     log("the friend's kill did nothing to " .. e.id .. ": its health taken, ok=" .. tostring(ok) .. " dead=" .. tostring(safe(e.dc.call, e.dc, "get_isDead")))
 end
+-- The friend's kill or hit is made with the game's own damage, from OUR player: with no player out (a load, a scene that
+-- parks it) it was asked with no attacker at all (audit 2026-12-18). It waits till we're in play: a kill is kept
+-- (E.pending_kill, looked at by poll), a hit is left to the next one.
+function coop8_enemies_kill_now(in_play, has_player) return in_play == true and has_player == true end
+local function can_hit() return coop8_enemies_kill_now(coop8_in_play == nil or coop8_in_play() == true, player() ~= nil) end
 kill_here = function(e, why)
+    if not can_hit() then E.pending_kill[e.id] = true return false end
     if safe(e.dc.call, e.dc, "get_isDead") then return false end
     if e.kill_t and os.clock() - e.kill_t < 2 * KILL_LANDS then return false end      -- (one is landing: its lines say "dead" every time)
     e.applying = os.clock()
@@ -694,6 +708,7 @@ kill_here = function(e, why)
     E.applied = E.applied + 1
     return ok
 end
+E.kill_here = kill_here    -- (dev test t_enemy_gates)
 
 local poll_t = 0
 local function poll(now)
@@ -723,7 +738,7 @@ local function poll(now)
         end
         local known = e.target or e.hp              -- the friend's game's value (or the one it is getting)
         -- (see the aggro hit below: its own AI back, it is hit again, by 1, from our player)
-        if e.provoke_t and now >= e.provoke_t then
+        if e.provoke_t and now >= e.provoke_t and can_hit() then
             e.provoke_t = nil
             if not dead and not E.puppets[id] then
                 pcall(e.dc.call, e.dc, "addManualDamage(via.GameObject, System.Single)", player(), 1.0)
@@ -841,8 +856,10 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
     end
     local sid = text:match("^espawn (%S+)$")
     if sid then
-        if validate(os.clock()) and E.live and E.live[sid] and (coop8_settled == nil or coop8_settled()) then spawn_here(sid, E.live[sid], "the friend's game brought it out")
-        else E.pending_spawn[sid] = os.clock() end
+        local t = os.clock()
+        if validate(t) and E.live and E.live[sid] and coop8_enemies_spawn_now(coop8_settled == nil or coop8_settled() == true, E.spawn_t, t) then
+            spawn_here(sid, E.live[sid], "the friend's game brought it out")
+        else E.pending_spawn[sid] = t end
         return
     end
     local did = text:match("^edone (%S+)$")
@@ -851,7 +868,9 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
         local now = os.clock()
         E.spawn_retry[did] = nil                -- finished in the friend's game: no more asking for it here
         E.friend_done[did] = true
-        if not (validate(now) and E.live and E.live[did] and done_here(did, E.live[did], "the friend's game finished it")) then
+        -- (while loading or in a scene here it waits, like one not out yet: poll_presence looks at it, and at whose actor it is)
+        local act = coop8_enemies_done_now(coop8_settled == nil or coop8_settled(now) == true, coop8_event_running ~= nil and coop8_event_running(now) == true, E.out_in_scene[did] == true)
+        if not (act == "apply" and validate(now) and E.live and E.live[did] and done_here(did, E.live[did], "the friend's game finished it")) then
             E.pending_done[did] = now
         end
         return
@@ -889,7 +908,7 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
     end
     local e = E.tracked[hid]
     hp = tonumber(hp)
-    if e and hp and not e.dead then
+    if e and hp and not e.dead and can_hit() then
         local mine, mx = safe(e.dc.call, e.dc, "get_health"), safe(e.dc.call, e.dc, "get_maxHealth")
         if mine and mx and mine > hp + 0.5 then
             e.applying = os.clock()
@@ -1681,8 +1700,15 @@ end)
 -- asked while a Restart waits for its scene change is the Restart's own (the pause menu's may fade out first).
 local JUMP_FOR = 30.0
 E.jump = nil
+-- Other scripts hear our world's jumps too (coop8_world_jump_listeners[name] = function(kind): "retry", "load", "new";
+-- the story script forgets the scenes played here, audit 2026-12-18): the hooks below are installed once, this is not.
+coop8_world_jump_listeners = coop8_world_jump_listeners or {}
 function coop8_enemies_on_jump(kind)
     if coop8_enemies_gen ~= GEN then return end
+    for name, f in pairs(coop8_world_jump_listeners) do
+        local ok, err = pcall(f, kind)
+        if not ok then log("jump listener " .. tostring(name) .. ": " .. tostring(err)) end
+    end
     if kind == "load" and E.jump and E.jump.kind == "retry" then return end
     E.jump = { kind = kind, t = os.clock() }
 end
@@ -1717,6 +1743,20 @@ if not coop8_enemies_jump_hooked then
         end
     end
 end
+-- (audit 2026-12-18, B8) The friend's marks for enemies not out here yet are of their world. Our own load or new game
+-- with no friend here brings another world (our own save): kept, a friend long gone killed that save's enemies as
+-- they came out. With the friend here the worlds stay one (the host's world, the re-sync), and a Restart is the same
+-- world back: kept. Pure.
+function coop8_enemies_forget_friend_marks(kind, friend_here)
+    return kind ~= "retry" and not friend_here
+end
+function E.forget_friend_marks(why)
+    local n = 0
+    for _, k in ipairs({ "pending_kill", "pending_done", "friend_done", "pending_spawn", "spawn_retry" }) do
+        for id in pairs(E[k]) do E[k][id] = nil n = n + 1 end
+    end
+    log("the friend's marks forgotten (" .. why .. "): " .. n)
+end
 local function tell_world_restart(now)
     local j = E.jump
     local stm = sdk.get_managed_singleton("app.SceneTransitionManager")
@@ -1725,6 +1765,9 @@ local function tell_world_restart(now)
         if coop8_send_event then coop8_send_event("eworld " .. j.kind) end
         local n = coop8_enemies_our_restart(j.kind, now)
         E.left_off = {}                          -- (those bodies go with it)
+        if coop8_enemies_forget_friend_marks(j.kind, coop8_friend_pos ~= nil and coop8_friend_pos(now) ~= nil) then
+            E.forget_friend_marks("our " .. j.kind .. " with no friend here")
+        end
         log("our world restarts (" .. j.kind .. "): the friend's game forgets what it kept of our old one"
             .. (j.kind == "retry" and (", but the kills and finishes waiting there (" .. n .. " of ours looked at again once we're in play)") or ""))
     elseif now - j.t > JUMP_FOR then

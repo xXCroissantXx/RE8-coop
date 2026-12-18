@@ -8,7 +8,7 @@ import load_slot
 from t_hostworld_menu_lib import FAKE, to_menu  # noqa: E402
 
 LOGS = {"A": "C:/RE8-coop-test2/re2_framework_log.txt", "B": "C:/RE8-coop-test/re2_framework_log.txt"}
-KIT = "coop8_kit.txt", "coop8_kit_slot4.txt", "coop8_coopsaves.txt", "coop8_coopsave_now.txt", "coop8_coopsave_pending.txt"
+KIT = "coop8_kit.txt", "coop8_kit_slot4.txt", "coop8_coopsaves.txt", "coop8_coopsaves_backup.txt", "coop8_coopsave_now.txt", "coop8_coopsave_pending.txt"
 NONE = "return tostring(coop8_coopsave_none())"
 MSG = "return tostring(NJ_SAID)"
 MONEY = INV + "INV(sdk.get_managed_singleton('app.InventoryManager')):call('setMoney', %d) return 1"

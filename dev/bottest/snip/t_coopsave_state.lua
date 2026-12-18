@@ -11,6 +11,7 @@ local C = coop8_coopsave
 local NOW, LIST = "coop8_coopsave_now.txt", "coop8_coopsaves.txt"
 local was = { coop = C.coop, host = C.host, slot = C.slot, alone = C.alone, list = C.list }
 local now_file, list_file, pend_file = fs.read(NOW), fs.read(LIST), fs.read("coop8_coopsave_pending.txt")
+local copy_file = fs.read("coop8_coopsaves_backup.txt")          -- (the list's copy, written with it: put back too)
 local stamps_f, fake = coop8_coopsave_stamps, coop8_session_fake
 local ok, err = pcall(function()
     C.list = { [7] = { host = "h1", stamp = 50, chapter = "Chapter2_2", step = 300 }, [9] = { host = "h2", stamp = 60, chapter = "Chapter2_2", step = 10 } }
@@ -63,6 +64,25 @@ local ok, err = pcall(function()
     check("stamps unknown, a slot on the list: co-op to be safe", tostring(C.coop) .. " " .. tostring(C.slot), "true 7")
     coop8_coopsave_enter("h1", nil, false)
     check("stamps unknown: no slot to write to", C.slot, nil)
+    -- audit 2026-12-18: the game doesn't say which slot, and there are co-op saves: nothing is saved till the next load says
+    local L0 = C.list
+    coop8_coopsave_loaded(-1)
+    check("stamps unknown, no slot named (-1), co-op saves listed: in doubt", tostring(C.coop) .. " " .. tostring(C.slot) .. " " .. tostring(C.host) .. " " .. tostring(C.alone), "true nil nil true")
+    check("  told in play", tostring(coop8_coopsave_landed()), "The mod couldn't tell which save this is. Nothing is saved until you load a save again.")
+    check("  no checkpoint", select(2, coop8_coopsave_gate({ coop = C.coop, slot = 0, host = C.host })), "none")
+    check("  no typewriter save in an empty slot", select(2, coop8_coopsave_gate({ coop = C.coop, slot = 5, used = false, host = C.host })), "unknown")
+    check("  nor over a save of our own", select(2, coop8_coopsave_gate({ coop = C.coop, slot = 3, used = true, host = C.host })), "own")
+    check("  whose things: nobody's record", coop8_coopsave_kit(), "none")
+    check("  the file says so", (fs.read(NOW) or ""):match("^[^\r\n]*"), "coop - 1 -")
+    coop8_coopsave_loaded(nil)
+    check("no slot at all: in doubt too", tostring(C.coop) .. " " .. tostring(C.host), "true nil")
+    coop8_coopsave_loaded(3)
+    check("the next load names an own slot: our own game again", C.coop, false)
+    C.list = {}
+    coop8_coopsave_loaded(nil)
+    check("no slot, no co-op save on the list: our own game", C.coop, false)
+    C.list = L0
+    coop8_coopsave_enter("h1", nil, false)
     -- the game died between a write and its listing (or "Reset scripts" then)
     local TICKS = 621355968000000000
     local function at(t) return TICKS + t * 10000000 end
@@ -103,6 +123,7 @@ coop8_coopsave_stamps, coop8_session_fake = stamps_f, fake
 C.coop, C.host, C.slot, C.alone, C.list = was.coop, was.host, was.slot, was.alone, was.list
 pcall(fs.write, NOW, now_file or "own\n")
 pcall(fs.write, LIST, list_file or "coopsaves 1\n")
+pcall(fs.write, "coop8_coopsaves_backup.txt", copy_file or "")
 C.pending, C.told = nil, nil
 pcall(fs.write, "coop8_coopsave_pending.txt", pend_file or "")
 if not ok then bad = bad + 1 out[#out + 1] = "BAD  error: " .. tostring(err) end

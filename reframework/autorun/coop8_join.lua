@@ -71,6 +71,9 @@ function coop8_join_forced() return J.forced end
 -- host's chapter catching up ("story"). Behind, ahead or still waiting for the host's chapter it plays its own chapter,
 -- maybe for hours: its own goals (review 2026-11-29).
 function coop8_join_following() return J.role == "guest" or (J.role == "joiner" and J.phase == "story") end
+-- A joiner in another chapter than the host's ("behind" / "ahead"): on another map, so neither can get the other up
+-- (coop8_revive.lua). The host hears it as joinbehind / joinahead, and that it's over as joindone.
+function coop8_join_apart() return (J.role == "joiner" and (J.phase == "behind" or J.phase == "ahead")) or J.friend_apart == true end
 
 -- What a joiner may send: only the join talk (and the enemy tie-break number, which carries no state).
 -- (2026-11-29) and the joiner's own body: its look (gparts) and its weapon / arms / sounds / what it carries (the w...
@@ -80,12 +83,42 @@ function coop8_join_following() return J.role == "guest" or (J.role == "joiner" 
 -- saw the joiner as Ethan for the whole join, and a host's discard came back to the host while the joiner kept it too
 -- (review).
 local ALLOW = { "^hello", "^join", "^erank ", "^goalsask$", "^gparts ", "^wequip ", "^wres ", "^wpose ", "^wsnd ", "^wshot ",
-    "^wlegs ", "^wext ", "^wjack ", "^wpick ", "^wcarry ", "^wback ", "^wparts ", "^lobbystart ", "^look ", "^idrop ", "^idropok ", "^hp ", "^edown ", "^worldask " }
+    "^wlegs ", "^wext ", "^wjack ", "^wpick ", "^wcarry ", "^wback ", "^wparts ", "^lobbystart ", "^look ", "^idrop ", "^idropok ", "^hp ", "^edown ", "^worldask ", "^modver ",
+    "^down$", "^up$", "^gameover$" }       -- (audit 2026-12-18: the joiner's down / up / real death, coop8_revive.lua)
 function coop8_join_allows(text)
     if coop8_join_gen ~= GEN or J.role ~= "joiner" then return true end
     for _, p in ipairs(ALLOW) do if tostring(text):find(p) then return true end end
     return false
 end
+
+-- The two games' mod versions (audit 2026-12-18). Nothing compared them: CoopNet's own version has said 0.80 since
+-- v0.4.1 (it only tells sessions apart), "Join a friend" checks none, and two different versions just played on while
+-- things didn't arrive. Each game sends "modver <version>" right before every hello (coop8_ghost.lua; a joining game
+-- too, see ALLOW); at the hello the two are compared, and a difference is said once, VERSION_NOTE_AFTER s later (the
+-- join's own message comes first) and in the log at once. A hello with no modver before it is an older version's.
+--   coop8_join_version_note(mine, theirs) -> the line, or nil (the same, or ours unknown). Pure.
+local VERSION_NOTE_AFTER = 8
+function coop8_join_version_note(mine, theirs)
+    if not mine or mine == theirs then return nil end
+    if not theirs then return "Your friend has an older Village co-op than your " .. mine .. ": use the same version" end
+    return "Your friend has Village co-op " .. theirs .. ", you have " .. mine .. ": use the same version"
+end
+-- One of the friend's lines (also called by the tests): its version is kept for the hello that follows it.
+function coop8_join_version_take(text)
+    if coop8_join_gen ~= GEN then return end
+    text = tostring(text)
+    local v = text:match("^modver (%d[%w%.%-]*)$")        -- (digits, letters, dots: never the game's <tags>)
+    if v then if #v <= 16 then J.ver = v end return end
+    if not text:match("^hello ?(%S*)$") then return end
+    local note = coop8_join_version_note(coop8_version, J.ver)
+    J.ver = nil
+    if not note or note == J.ver_said then return end
+    J.ver_said = note
+    J.note, J.note_t = note, os.clock() + VERSION_NOTE_AFTER
+    log(note)
+end
+coop8_event_handlers = coop8_event_handlers or {}
+coop8_event_handlers[#coop8_event_handlers + 1] = function(text) coop8_join_version_take(text) end
 
 -- The join is over; the joiner stays the GUEST for the rest of the session (2026-11-28, owner: "the joined guest
 -- follows the current host's objectives"): coop8_goals.lua shows the host's goals in the guest's game, and enemy
@@ -181,15 +214,24 @@ local function on_event(text)
     end
     local behind = text:match("^joinbehind (%S+)$")
     if behind then
+        J.friend_apart = true
         say("Your friend's game is in an earlier chapter (" .. behind .. "). They can join you with \"Load the host's world\" in their co-op menu.")
         return
     end
     local ahead = text:match("^joinahead (%S+)$")
     if ahead then
+        J.friend_apart = true
         say("Your friend's game is in a later chapter (" .. ahead .. "). They can join you with \"Load the host's world\" in their co-op menu.")
         return
     end
     if text == "joindone" then
+        J.friend_apart = nil
+        -- (audit 2026-12-18) only a game that isn't following becomes the host: a joiner / guest, or a game its session
+        -- made the joiner, stays so (both thinking themselves the joiner, the first "joindone" made one the host alone)
+        if J.role == "joiner" or J.role == "guest" or J.forced == "joiner" then
+            log("the friend says its join is over, but this game is the " .. tostring(J.role or J.forced) .. ": roles kept")
+            return
+        end
         local again = J.role == "host"
         J.role = "host"
         say(again and "Your friend caught up with you" or "Your friend has joined you and follows your objectives")
@@ -422,13 +464,15 @@ re.on_frame(function()
             if J.role and now - J.gone_t > LEAVE_AFTER then
                 log("the friend left (" .. tostring(J.role) .. ", " .. tostring(J.phase) .. ")")
                 if J.role == "guest" or J.role == "joiner" then say("The host left: you're on your own") end
-                J.role, J.phase = nil, nil        -- (a forced role stays: the session, not the link, decides it)
+                J.role, J.phase, J.friend_apart = nil, nil, nil   -- (a forced role stays: the session, not the link, decides it)
             end
             J.together = 0
             if playing then J.alone = J.alone + dt end
         end
         if J.role == "joiner" and here then joiner_step(now) end
         if J.role == "guest" then guest_step(now, here) end
+        -- the two versions differ (coop8_join_version_take): shown also with co-op messages off
+        if J.note and now >= (J.note_t or 0) then say(J.note) J.msg_force, J.note = true, nil end
     end)
     if not ok then log("frame error: " .. tostring(err)) end
     pcall(function()

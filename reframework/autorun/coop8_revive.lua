@@ -80,12 +80,35 @@ local function drop_stale_friend_down(now)
         log(string.format("the friend's down is %.0f s old with nothing after it: dropped", now - R.friend_down_t))
     end
 end
+-- Can the friend come and get us up (audit 2026-12-18)? Their body is here, they aren't down, they didn't die for real in
+-- the last DEAD_HOLD s, and they are in our chapter: a friend in another chapter (their "chapter" / "chapternow" lines,
+-- or a joiner behind / ahead of the host, coop8_join_apart) is on another map, and we waited 90 s down for nothing.
+-- Unknown chapters (an older friend, the scene between 3_1 and 3_2) count as here, as before. Pure.
+function coop8_revive_friend_can_come(here, friend_down, dead_ago, friend_ch, my_ch, apart)
+    if not here or friend_down or apart then return false end
+    if dead_ago < DEAD_HOLD then return false end
+    if friend_ch and my_ch and friend_ch ~= my_ch then return false end
+    return true
+end
 local function friend_up(now)
     drop_stale_friend_down(now)
-    if R.friend_down then return false end
-    if now - R.friend_dead_t < DEAD_HOLD then return false end
-    return friend_sample(now) ~= nil
+    local my_ch = coop8_current_chapter and coop8_current_chapter() or nil
+    local apart = coop8_join_apart ~= nil and coop8_join_apart() == true
+    return coop8_revive_friend_can_come(friend_sample(now) ~= nil, R.friend_down, now - R.friend_dead_t, R.friend_ch, my_ch, apart)
 end
+-- Our own death by the game (the friend was down, or couldn't come) is told as "gameover" once (audit 2026-12-18: only
+-- the mod's own real death was; the friend who was down waited on, and our dead body standing next to them got them up).
+-- "tell", "rearm" (alive again) or nil. Pure.
+function coop8_revive_tell_death(dead, told, allow_death, downed)
+    if dead then
+        if told or allow_death or downed then return nil end
+        return "tell"
+    end
+    return told and "rearm" or nil
+end
+-- While down, a scene or a load holds the 90 s and our place (audit 2026-12-18: the limit ran on, our player was pulled
+-- back to where it fell and its fall clip forced, all under the scene). Pure.
+function coop8_revive_down_hold(scene, in_play) return scene == true or in_play ~= true end
 local function should_go_down(now)
     if coop8_revive_off then return false end       -- dev switch (the bots' god mode sets it)
     if R.allow_death then return false end
@@ -122,6 +145,7 @@ coop8_revive_active_action = active_action    -- (for the tests)
 local function go_down(now)
     if R.downed then return end
     R.downed, R.down_t, R.near_t = true, now, nil
+    R.frame_t, R.held = nil, nil
     R.down_action = active_action()
     local go = player()
     local p = go and safe(function() return go:call("get_Transform"):call("get_Position") end)
@@ -222,6 +246,11 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
         R.friend_down, R.friend_dead_t = false, now
         if R.downed then die_for_real("the friend died for real", now) end
     else
+        -- where the friend is (see coop8_revive_friend_can_come)
+        local to = text:match("^chapter %S+ (%S+)$") or text:match("^chapternow (%S+)$")
+            or text:match("^joinbehind (%S+)$") or text:match("^joinahead (%S+)$")
+        if to then R.friend_ch = to return end
+        if text == "joindone" then R.friend_ch = nil return end     -- (the joiner is in the host's chapter now)
         local hp = text:match("^hp (%d[%d%.]*)$")
         if hp then R.friend_hp, R.friend_hp_t = math.max(0, math.min(1, tonumber(hp) or 0)), now end
     end
@@ -271,7 +300,23 @@ local function player_gone()
     log("our player is gone while down (a load): up again, the friend told")
 end
 coop8_revive_player_gone = player_gone        -- (for the tests)
+local function tell_death(now)
+    -- (the friend's chapter is forgotten 30 s after their body went: the next friend tells theirs in the re-sync)
+    if friend_sample(now) then R.no_friend_t = nil
+    else
+        R.no_friend_t = R.no_friend_t or now
+        if now - R.no_friend_t > 30 then R.friend_ch = nil end
+    end
+    local dc = player_dc()
+    local dead = dc ~= nil and safe(dc.call, dc, "get_isDead") == true
+    local act = coop8_revive_tell_death(dead, R.death_told == true, R.allow_death, R.downed)
+    if act == "tell" then
+        R.death_told = true
+        if friend_sample(now) then send("gameover") end
+    elseif act == "rearm" then R.death_told = nil end
+end
 local function frame(now)
+    tell_death(now)
     if R.allow_death then
         -- the real death is under way; re-arm once the player is alive again (retry / load)
         local dc = player_dc()
@@ -287,6 +332,19 @@ local function frame(now)
     -- held in place on 1 health
     local mx = safe(dc.call, dc, "get_maxHealth") or 1000
     if (safe(dc.call, dc, "get_health") or 0) ~= 1 then pcall(dc.call, dc, "setHealth(System.Single, System.Single)", 1.0, mx + 0.0) end
+    local last = R.frame_t or now
+    R.frame_t = now
+    local scene = coop8_event_running ~= nil and coop8_event_running(now) == true
+    if coop8_revive_down_hold(scene, coop8_in_play == nil or coop8_in_play() == true) then
+        if now > last then R.down_t = R.down_t + (now - last) end     -- (the limit waits)
+        R.near_t, R.held = nil, true
+        return
+    end
+    if R.held then                                  -- out of the scene: down where the scene left us
+        R.held = nil
+        local p = safe(function() return go:call("get_Transform"):call("get_Position") end)
+        if p then R.pos = Vector3f.new(p.x, p.y, p.z) end
+    end
     if R.pos then
         -- put back only when moved off the spot: a warp every frame reset the player's motion (the sitting pose
         -- never held: layer 0 went back to clip 4 each frame, bot test 2026-11-28)
@@ -298,8 +356,8 @@ local function frame(now)
             if mc and rot then pcall(mc.call, mc, "warp(via.vec3, via.Quaternion)", R.pos, rot) end
         end
     end
-    local s = friend_sample(now)
-    if s and not R.friend_down and R.pos and not R.no_revive then     -- (R.no_revive: test switch, off by default)
+    local s = friend_up(now) and friend_sample(now) or nil
+    if s and R.pos and not R.no_revive then     -- (R.no_revive: test switch, off by default)
         local dx, dy, dz = s.px - R.pos.x, s.py - R.pos.y, s.pz - R.pos.z
         if dx * dx + dy * dy + dz * dz <= REVIVE_DIST * REVIVE_DIST then
             R.near_t = R.near_t or now
@@ -348,6 +406,7 @@ local function own_pose(now)
     local mo = go and safe(go.call, go, "getComponent(System.Type)", sdk.typeof("via.motion.Motion"))
     local l = mo and safe(mo.call, mo, "getLayer", 0)
     if not l or not change_m then return end
+    if R.downed and R.held then return end          -- (a scene drives our body: see frame)
     if R.downed then
         R.own_t = R.own_t or now
         local clip, hold = DOWN_FALL, nil

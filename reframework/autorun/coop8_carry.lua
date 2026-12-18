@@ -91,6 +91,16 @@ local function read_mine()
     return nil
 end
 
+-- What counts as a different carried thing: its name, joint, body and parts, not the clips (the body's, " <n> ", and
+-- each animated part's, "@<n>" at its end: the face's blinks rebuilt the whole model; audit 2026-12-18). The clips
+-- still arrive with the re-sends and are played (pose).
+function coop8_carry_mask_parts(parts)
+    return (tostring(parts):gsub("@%d+;", "@#;"):gsub("@%d+$", "@#"))
+end
+function coop8_carry_key(sig)
+    if not sig then return nil end
+    return coop8_carry_mask_parts((sig:gsub(" %d+ ", " # ", 1)))
+end
 local mine, sent_t, poll_t = nil, -100, -100
 -- for coop8_weapons.lua: does our player carry something (the baby) as of the last look
 function coop8_carry_mine() return coop8_carry_gen == GEN and mine ~= nil end
@@ -99,8 +109,8 @@ local function poll_send(now)
     poll_t = now
     local sig = read_mine()
     -- the clip changes often (the baby's own idle variations): only the name/parts count as a change
-    local key = sig and sig:gsub(" %d+ ", " # ", 1) or nil
-    local mkey = mine and mine:gsub(" %d+ ", " # ", 1) or nil
+    local key = coop8_carry_key(sig)
+    local mkey = coop8_carry_key(mine)
     if key ~= mkey or (sig and now - sent_t > RESEND_EVERY) then
         mine, sent_t = sig, now
         if coop8_send_event then coop8_send_event("wcarry " .. (sig or "-")) end
@@ -181,7 +191,7 @@ local function build(info)
     -- parts: children of the body (hair, head), the head's own children under the head
     local gtr = go:call("get_Transform")
     local head_tr = nil
-    for _, p in ipairs(info.parts) do
+    for pi, p in ipairs(info.parts) do
         local under_head = p:sub(1, 1) == "+"
         local spec = under_head and p:sub(2) or p
         local path, pbank, pclip = spec:match("^([^@]+)@([^@]+)@(%d+)$")
@@ -192,7 +202,7 @@ local function build(info)
             if pbank then
                 -- its own animation (the real head plays the facial bank and also takes its joints from the body)
                 local fm = add_motion(pg, pbank)
-                if fm then B.motions[#B.motions + 1] = { mo = fm, clip = tonumber(pclip) } end
+                if fm then B.motions[#B.motions + 1] = { mo = fm, clip = tonumber(pclip), part = pi } end
             end
             local pcs = pg:call("createComponent(System.Type)", sdk.typeof("via.render.ComputeSkinning"))
             if pcs then pcs = pcs:add_ref(); safe(pcs.call, pcs, ".ctor()") end
@@ -275,9 +285,9 @@ re.on_frame(function()
     if coop8_carry_gen ~= GEN then return end
     local now = os.clock()
     local ok, err = pcall(poll_send, now)
-    if not ok then log("send error: " .. tostring(err)) end
+    if not ok and (not coop8_err_new or coop8_err_new("carry send", err)) then log("send error: " .. tostring(err)) end
     ok, err = pcall(move)
-    if not ok then log("move error: " .. tostring(err)) end
+    if not ok and (not coop8_err_new or coop8_err_new("carry move", err)) then log("move error: " .. tostring(err)) end
 end)
 -- The friend's carried object is placed again just before the drawing, from this frame's joint, as their guns are
 -- (coop8_weapons' place_on_body: the body is placed before LateUpdateBehavior, and an object set at the end of the frame
@@ -316,7 +326,7 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
     end
     local name, joint, body, bank, clip, parts = text:match("^wcarry (%S+) (%S+) (%S+) (%S+) (%d+) (%S+)$")
     if not name then return end
-    local key = name .. " " .. body .. " " .. parts
+    local key = name .. " " .. body .. " " .. coop8_carry_mask_parts(parts)
     local list = {}
     if parts ~= "-" then for p in parts:gmatch("[^;]+") do list[#list + 1] = p end end
     B.info = { name = name, joint = joint, body = body, bank = bank, clip = tonumber(clip) or 0, parts = list }
@@ -327,6 +337,11 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
         if in_play() then
             local ok, err = pcall(build, B.info)
             if not ok then log("build error: " .. tostring(err)) destroy() end
+        end
+    else                                 -- the same thing: its parts' clips from this line (the face's blinks...)
+        for _, e in ipairs(B.motions or {}) do
+            local pc = e.part and list[e.part] and list[e.part]:match("@[^@]+@(%d+)$")
+            if pc then e.clip = tonumber(pc) end
         end
     end                                  -- (pose() moves a Motion only when its clip differs)
 end

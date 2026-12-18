@@ -44,7 +44,7 @@ local function shown()
     local om = sdk.get_managed_singleton("app.ObjectiveManager")
     local en = om and safe(om.call, om, "getEnableObjectives")
     local out = {}
-    if not en then return out, om end
+    if not en then return nil, om end      -- (unreadable - a load - is not "no goals": audit 2026-12-18)
     for i = 0, (safe(en.call, en, "get_Count") or 0) - 1 do
         local d = safe(en.call, en, "get_Item", i)
         local k = d and key(safe(d.get_field, d, "MessageID"))
@@ -65,7 +65,7 @@ end
 -- this game's own story has added since.
 local function apply(want, remove)
     local have, om = shown()
-    if not om then return false end
+    if not om or not have then return false end
     local done = true
     for k, d in pairs(have) do
         if remove and not want[k] then
@@ -102,6 +102,15 @@ local function following()
     local r = role() return r == "guest" or r == "joiner"
 end
 coop8_goals_following = following
+coop8_goals_shown = shown          -- (dev test t_goals_rules)
+-- What to do with the friend's goals line: "host" (we lead: not taken), "old", "keep" (a joiner behind / ahead plays
+-- its own chapter: stored, shown once it follows - audit 2026-12-18, they replaced its own) or "apply". Pure.
+function coop8_goals_take(r, follows, seq, friend_seq)
+    if r == "host" then return "host" end
+    if seq <= friend_seq then return "old" end
+    if r == "joiner" and not follows then return "keep" end
+    return "apply"
+end
 
 local last_poll = -100
 re.on_frame(function()
@@ -115,7 +124,9 @@ re.on_frame(function()
             G.want.tried = true
             if apply(G.want.set, first) or now - G.want.t > PENDING_FOR then G.want = nil end
         end
-        local text = as_text((shown()))
+        local have = shown()
+        if not have then return end
+        local text = as_text(have)
         -- a guest without the host's set yet asks for it (every 10 s until it comes)
         if following() and not G.host_set and now - (G.ask_t or -100) > 10 and coop8_friend_pos and coop8_friend_pos(now) then
             G.ask_t = now
@@ -147,30 +158,38 @@ coop8_resync_providers = coop8_resync_providers or {}
 coop8_resync_providers[#coop8_resync_providers + 1] = function()
     if coop8_goals_gen ~= GEN then return nil end
     if following() then return nil end                   -- a guest's goals are the host's
+    local have = shown()
+    if not have then return nil end
     G.seq = G.seq + 1
-    return { "goals " .. G.seq .. " " .. as_text((shown())) }
+    return { "goals " .. G.seq .. " " .. as_text(have) }
 end
 
 coop8_event_handlers = coop8_event_handlers or {}
 coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
     if coop8_goals_gen ~= GEN then return end
     if text == "goalsask" then                           -- a new guest wants the host's goals now
-        if not following() and coop8_send_event then
+        local have = not following() and shown() or nil
+        if have and coop8_send_event then
             G.seq = G.seq + 1
-            coop8_send_event("goals " .. G.seq .. " " .. as_text((shown())))
+            coop8_send_event("goals " .. G.seq .. " " .. as_text(have))
             log("the guest asked for our goals: sent")
         end
         return
     end
+    -- the friend's hello: their numbering may start again (a new friend, or their game restarted with a clock behind
+    -- the last one's: every goals line of theirs was "old", audit 2026-12-18)
+    if text:match("^hello") then G.friend_seq = -1 return end
     local seq, list = text:match("^goals (%d+) (%S+)$")
     if not list then return end
     seq = tonumber(seq)
-    if role() == "host" then log("the guest's goals (" .. list .. ") not taken: the host leads") return end
-    if seq <= G.friend_seq then log("old goals message " .. seq .. " ignored") return end
+    local act = coop8_goals_take(role(), following(), seq, G.friend_seq)
+    if act == "host" then log("the guest's goals (" .. list .. ") not taken: the host leads") return end
+    if act == "old" then log("old goals message " .. seq .. " ignored") return end
     G.friend_seq = seq
     local set = {}
     if list ~= "-" then for k in list:gmatch("[^,]+") do set[k] = true end end
     G.host_set = set                                     -- the friend's (host's, when we follow) latest set
+    if act == "keep" then log("the host's goals kept for later: this joiner plays its own chapter") return end
     G.want = { set = set, t = os.clock() }
 end
 

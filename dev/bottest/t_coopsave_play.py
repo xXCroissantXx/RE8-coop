@@ -8,7 +8,7 @@ from hwlib import *  # noqa: F401,F403
 import load_slot
 from t_hostworld_menu_lib import FAKE, to_menu, join  # noqa: E402
 
-KIT = "coop8_kit.txt", "coop8_kit_slot4.txt", "coop8_coopsaves.txt", "coop8_coopsave_now.txt"
+KIT = "coop8_kit.txt", "coop8_kit_slot4.txt", "coop8_coopsaves.txt", "coop8_coopsaves_backup.txt", "coop8_coopsave_now.txt"
 MONEY = "INV(sdk.get_managed_singleton('app.InventoryManager'))"
 ST = "local C = coop8_coopsave return tostring(C.coop) .. ' ' .. tostring(C.slot) .. ' ' .. tostring(C.alone)"
 SEEN = "local t = table.concat(SV.seen, ' | ') SV.seen = {} return t"

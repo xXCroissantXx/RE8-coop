@@ -13,12 +13,14 @@ local was = { coop = C.coop, host = C.host, slot = C.slot, alone = C.alone, list
 local stamps_f, play_f, call_f, fake, say_f, gap = coop8_coopsave_stamps, coop8_in_play, coop8_gamemenu_call, coop8_session_fake, coop8_join_say, coop8_lobby_friend_name
 local stamps, play, calls, said = nil, false, {}, {}
 local started = true
+local settled, settled_f = true, coop8_lobby_menu_settled
 local ok, err = pcall(function()
     coop8_coopsave_stamps = function() return stamps end
     coop8_in_play = function() return play end
     coop8_gamemenu_call = function(_, n) calls[#calls + 1] = n return started end
     coop8_join_say = function(t) said[#said + 1] = t end
     coop8_lobby_friend_name = function(id) return id == "h2" and "Bob" or nil end
+    coop8_lobby_menu_settled = function() return settled end
     local function E(host, stamp) return { host = host, stamp = stamp, chapter = "Chapter2_2", step = 1 } end
     local LIST = { [7] = E("h1", 50), [9] = E("h2", 60), [12] = E("h1", 40) }
     local USED = { [0] = 55, [3] = 45, [7] = 50, [9] = 60, [12] = 40 }
@@ -94,6 +96,78 @@ local ok, err = pcall(function()
     started = false
     l.run()
     check("Continue didn't start: off again", coop8_coopsave_to_load(-1), -1)
+    -- audit 2026-12-18: the title screen still closing (coop8_lobby.lua's 1.5 s): a start by script then leaves it half
+    -- destroyed, and the next trip to the main menu stays black. The line waits like the guest's own start does.
+    started, settled = true, false
+    local n, m = #calls, #said
+    l.run()
+    check("the title still closing: no start", #calls, n)
+    check("  no load aimed", coop8_coopsave_to_load(-1), -1)
+    check("  said so", said[#said], "One moment: the main menu is still opening.")
+    check("  once", #said, m + 1)
+    settled = true
+    l.run()
+    check("the menu has settled: it starts", #calls, n + 1)
+    coop8_coopsave_load_next(nil)
+    check("the lobby says when the menu has settled", type(settled_f), "function")
+    -- audit 2026-12-18: the game's Continue asks whether ITS pick is a finished game (canLapNewGame(slot): the New Game+
+    -- difficulty screen instead of a load) before it loads. A load aimed at another slot must be asked about that one
+    -- (bot A: slot 0 marked finished, "Continue co-op game" aimed at slot 3 -> the difficulty screen; t_lap_aim.py).
+    if not (coop8_coopsave_lap_slot and coop8_coopsave_continue) then check("coop8_coopsave_lap_slot / _continue", nil, "functions") else
+        check("nothing aimed: the game's own question", coop8_coopsave_lap_slot(0), 0)
+        coop8_coopsave_load_next(7)
+        check("aimed, but not by our Continue (the load screen, a slot the player picks)", coop8_coopsave_lap_slot(5), 5)
+        local during
+        coop8_gamemenu_call = function(_, n) calls[#calls + 1] = n during = coop8_coopsave_lap_slot(0) return true end
+        check("our Continue ran", coop8_coopsave_continue(), true)
+        check("  the menu's own handler", calls[#calls], "onContinueDecide")
+        check("  asked about the aimed slot meanwhile", during, 7)
+        check("  and till the load is asked for", coop8_coopsave_lap_slot(0), 7)
+        check("the load goes there", coop8_coopsave_to_load(-1), 7)
+        -- (the game asks twice more right after it has asked for the load, still about its own pick: bot A, 0.1 s later)
+        check("  right after it: still about the slot that is loaded", coop8_coopsave_lap_slot(0), 7)
+        C.asking.loaded_t = C.asking.loaded_t - 6
+        check("  later: the game's own question again", coop8_coopsave_lap_slot(0), 0)
+        -- (a finished game aimed at: the difficulty screen first, the load only once a difficulty is picked, and the game asks
+        -- again after that load - bot A: picked 7 s later, the question went to its own pick and the save was loaded plainly)
+        coop8_coopsave_load_next(7)
+        coop8_coopsave_continue()
+        C.asking.t, C.next.t = C.asking.t - 60, C.next.t - 60
+        check("a minute at the difficulty screen: still about the aimed slot", coop8_coopsave_lap_slot(0), 7)
+        check("  the load goes there", coop8_coopsave_to_load(-1), 7)
+        check("  and the question after it", coop8_coopsave_lap_slot(0), 7)
+        coop8_coopsave_load_next(7)
+        coop8_coopsave_continue()
+        if not coop8_coopsave_difficulty_cancelled then check("coop8_coopsave_difficulty_cancelled", nil, "a function") else
+            coop8_coopsave_difficulty_cancelled()
+            check("the difficulty screen backed out of: the question is the game's own", coop8_coopsave_lap_slot(0), 0)
+            check("  and no load is aimed any more", coop8_coopsave_to_load(-1), -1)
+            coop8_coopsave_load_next(7)
+            coop8_coopsave_difficulty_cancelled()
+            check("backed out of a difficulty screen that wasn't ours: the aim stays", coop8_coopsave_to_load(-1), 7)
+        end
+        coop8_coopsave_load_next(7)
+        coop8_coopsave_continue()
+        check("our Continue, then a slot the player picks after all: theirs", coop8_coopsave_to_load(5), 5)
+        check("  asked about as it is", coop8_coopsave_lap_slot(5), 5)
+        coop8_coopsave_load_next(7)
+        coop8_coopsave_continue()
+        coop8_coopsave_load_next(nil)
+        check("our Continue, then called off", coop8_coopsave_lap_slot(0), 0)
+        coop8_coopsave_load_next(7)
+        coop8_coopsave_continue()
+        C.asking.t = C.asking.t - 121
+        check("our Continue long ago, no load came: the game's own question", coop8_coopsave_lap_slot(0), 0)
+        coop8_coopsave_load_next(nil)
+        coop8_coopsave_continue()
+        check("our Continue with nothing aimed", coop8_coopsave_lap_slot(0), 0)
+        coop8_gamemenu_call = function(_, n) calls[#calls + 1] = n return false end
+        coop8_coopsave_load_next(7)
+        check("Continue didn't run", coop8_coopsave_continue(), false)
+        check("  no question re-aimed", coop8_coopsave_lap_slot(0), 0)
+        coop8_coopsave_load_next(nil)
+        coop8_gamemenu_call = function(_, n) calls[#calls + 1] = n return started end
+    end
     stamps = { [0] = 55, [7] = 51 }
     check("saved over: no line", coop8_coopsave_menu_line(), nil)
     stamps = nil
@@ -120,6 +194,7 @@ local ok, err = pcall(function()
     check("  in a session: not there", table.concat(labels(), ","):find("Continue co%-op") == nil, true)
 end)
 coop8_coopsave_stamps, coop8_in_play, coop8_gamemenu_call, coop8_session_fake, coop8_join_say, coop8_lobby_friend_name = stamps_f, play_f, call_f, fake, say_f, gap
+coop8_lobby_menu_settled = settled_f
 C.coop, C.host, C.slot, C.alone, C.list, C.next = was.coop, was.host, was.slot, was.alone, was.list, nil
 pcall(fs.write, "coop8_coopsave_now.txt", now_file or "own\n")
 if not ok then bad = bad + 1 out[#out + 1] = "BAD  error: " .. tostring(err) end

@@ -152,6 +152,47 @@ elif cmd == "extract-all":             # extract-all <zip> <dest dir>
             if not target.startswith(dest + os.sep) and target != dest:
                 sys.exit("unsafe path in zip: " + m.filename)
         z.extractall(dest)
+elif cmd == "net-ok":                  # net-ok <dotnet dir>: "yes" if a whole .NET 10 runtime is there, else "no"
+    # whole: hostfxr.dll, and a shared/Microsoft.NETCore.App/10.x folder with every file its deps.json names (an
+    # extraction cut short left a folder that used to count as installed for good; audit 2026-12-18)
+    dn, ok = a[0], False
+    fxr = os.path.join(dn, "host", "fxr")
+    rt = os.path.join(dn, "shared", "Microsoft.NETCore.App")
+    if os.path.isdir(fxr) and any(os.path.isfile(os.path.join(fxr, v, "hostfxr.dll")) for v in os.listdir(fxr)) \
+            and os.path.isdir(rt):
+        for v in (n for n in os.listdir(rt) if n.startswith("10.")):
+            try:
+                with open(os.path.join(rt, v, "Microsoft.NETCore.App.deps.json"), encoding="utf-8-sig") as f:
+                    deps = json.load(f)
+            except Exception:
+                continue
+            names = {k.split("/")[-1] for t in deps.get("targets", {}).values() for lib in t.values()
+                     for kind in ("runtime", "native") for k in lib.get(kind, {})}
+            if names and all(os.path.isfile(os.path.join(rt, v, n)) for n in names):
+                ok = True
+                break
+    print("yes" if ok else "no")
+elif cmd == "extract-net":             # extract-net <zip> <dotnet dir>: every file put in place whole, deps.json last
+    import shutil
+    dest = os.path.realpath(a[1])
+    tmp = os.path.join(dest, ".village-coop-net")
+    if os.path.isdir(tmp): shutil.rmtree(tmp)
+    os.makedirs(tmp)
+    with zipfile.ZipFile(a[0]) as z:
+        for m in z.infolist():
+            target = os.path.realpath(os.path.join(tmp, m.filename))
+            if not target.startswith(os.path.realpath(tmp) + os.sep):
+                sys.exit("unsafe path in zip: " + m.filename)
+        z.extractall(tmp)
+    files = []
+    for root, _, names in os.walk(tmp):
+        for n in names: files.append(os.path.relpath(os.path.join(root, n), tmp))
+    files.sort(key=lambda f: f.endswith(".deps.json"))
+    for f in files:
+        out = os.path.join(dest, f)
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        os.replace(os.path.join(tmp, f), out)
+    shutil.rmtree(tmp)
 elif cmd == "config":                  # config <cfg path> <default cfg path> <friend id or "">: prints "kept|saved <peer id>"
     cfg, kept = None, False
     try:
@@ -224,6 +265,9 @@ if [ "$UNINSTALL" = 1 ]; then
         if [ -f "$GAME_DIR/$f" ]; then rm -f "$GAME_DIR/$f"; say "Removed $f"; fi
     done
     remove_old_scripts
+    baks=""
+    for b in "$GAME_DIR"/dinput8.dll.backup*; do [ -f "$b" ] && baks="$baks${baks:+, }${b##*/}"; done
+    if [ -n "$baks" ]; then say "Kept from before: $baks (the dinput8.dll files this installer replaced). Rename one to dinput8.dll to use it again."; fi
     say "village-coop is off. Your settings and the reframework folder are left in place (it does nothing without dinput8.dll); delete it if you like."
     say "You can also take the launch option out of the game's Properties in Steam (it does nothing on its own)."
     if [ -d "$DN" ]; then
@@ -273,8 +317,10 @@ fetch csharp-api.zip "$RELEASE/csharp-api.zip" sha256 "$CS_ZIP_SHA"
 DOTNET="needed"
 if [ "$NO_DOTNET" = 1 ]; then DOTNET="skipped"; say "Skipping .NET (--no-dotnet)."
 elif [ ! -d "$PFX/drive_c" ]; then DOTNET="no-prefix"
-elif ls -d "$DN/shared/Microsoft.NETCore.App/10."* >/dev/null 2>&1; then DOTNET="found"; say ".NET 10 runtime: already in the game's Proton prefix."
-else fetch "dotnet-runtime-$DOTNET_VER-win-x64.zip" "$DOTNET_URL" sha512 "$DOTNET_SHA512"; fi
+elif [ "$(helper net-ok "$DN")" = yes ]; then DOTNET="found"; say ".NET 10 runtime: already in the game's Proton prefix."
+else
+    if ls -d "$DN/shared/Microsoft.NETCore.App/10."* >/dev/null 2>&1; then say "The .NET 10 runtime in the game's Proton prefix is incomplete: it will be put in again."; fi
+    fetch "dotnet-runtime-$DOTNET_VER-win-x64.zip" "$DOTNET_URL" sha512 "$DOTNET_SHA512"; fi
 
 # 2. REFramework: ours, or ask before replacing someone else's dinput8.dll (kept as a backup)
 D="$GAME_DIR/dinput8.dll"
@@ -282,9 +328,12 @@ REPLACE=1
 if [ -f "$D" ]; then
     if [ "$(helper hash sha256 "$D")" = "$OUR_DINPUT" ]; then REPLACE=0; say "REFramework (the tested version) is already installed."
     else
+        # (an earlier backup is never overwritten: the next free name, dinput8.dll.backup2, 3...)
+        bak="$D.backup" n=2
+        while [ -e "$bak" ]; do bak="$D.backup$n" n=$((n + 1)); done
         warn "A different dinput8.dll is already in the game folder (another REFramework version or another mod)."
-        if [ "$YES" = 1 ]; then a=y; else read -r -p "Replace it with the tested REFramework? The old one is kept as dinput8.dll.backup (y/n) " a || a=""; fi
-        case "$a" in [yY]*) cp -f "$D" "$D.backup" ;; *) fail "Stopped: nothing was changed." ;; esac
+        if [ "$YES" = 1 ]; then a=y; else read -r -p "Replace it with the tested REFramework? The old one is kept as ${bak##*/} (y/n) " a || a=""; fi
+        case "$a" in [yY]*) cp "$D" "$bak"; say "The old dinput8.dll is kept as ${bak##*/}." ;; *) fail "Stopped: nothing was changed." ;; esac
     fi
 fi
 if [ "$REPLACE" = 1 ]; then helper extract-one "$TMP/REFramework.zip" dinput8.dll "$D"; say "REFramework installed (dinput8.dll)."; fi
@@ -322,7 +371,7 @@ printf '%s' "$NEW_VERSION" > "$VERSION_FILE"
 # 5. .NET 10 inside the game's Proton prefix
 if [ "$DOTNET" = "needed" ]; then
     mkdir -p "$DN"
-    helper extract-all "$TMP/dotnet-runtime-$DOTNET_VER-win-x64.zip" "$DN"
+    helper extract-net "$TMP/dotnet-runtime-$DOTNET_VER-win-x64.zip" "$DN"
     say ".NET $DOTNET_VER runtime put in the game's Proton prefix (Microsoft's software, under Microsoft's .NET Library License)."
 elif [ "$DOTNET" = "no-prefix" ]; then
     warn "The game's Proton prefix doesn't exist yet ($PFX)."

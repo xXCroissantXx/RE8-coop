@@ -12,7 +12,8 @@ end
 local LIST = "coop8_coopsaves.txt"
 local NOW, PEND = "coop8_coopsave_now.txt", "coop8_coopsave_pending.txt"
 local files = {}
-for _, f in ipairs({ LIST, NOW, PEND }) do files[f] = fs.read(f) end
+local COPY = "coop8_coopsaves_backup.txt"          -- (the list's copy, written with it: put back too)
+for _, f in ipairs({ LIST, NOW, PEND, COPY }) do files[f] = fs.read(f) end
 local was = { coop = C.coop, host = C.host, slot = C.slot, alone = C.alone, list = C.list, said = C.said_behind, tell = C.tell, landing = C.landing, pending = C.pending, auto = C.auto, from = C.from, last = C.last }
 local w = { arm = W.arm_t, retry = W.retry_t, landing = W.landing, borrowed = W.borrowed, host = W.host }
 local f = { stamps = coop8_coopsave_stamps, say = coop8_join_say, flows = coop8_story_flows, ending = coop8_coopsave_ending }
@@ -97,7 +98,7 @@ coop8_coopsave_stamps, coop8_join_say, coop8_story_flows, coop8_coopsave_ending 
 W.arm_t, W.retry_t, W.landing, W.borrowed, W.host = w.arm, w.retry, w.landing, w.borrowed, w.host
 C.coop, C.host, C.slot, C.alone, C.list, C.said_behind, C.tell, C.landing, C.pending, C.auto, C.from, C.last =
     was.coop, was.host, was.slot, was.alone, was.list, was.said, was.tell, was.landing, was.pending, was.auto, was.from, was.last
-fs.write(LIST, files[LIST] or "coopsaves 1\n") fs.write(NOW, files[NOW] or "own\n") fs.write(PEND, files[PEND] or "")
+fs.write(LIST, files[LIST] or "coopsaves 1\n") fs.write(NOW, files[NOW] or "own\n") fs.write(PEND, files[PEND] or "") fs.write(COPY, files[COPY] or "")
 if not ok then bad = bad + 1 out[#out + 1] = "BAD  error: " .. tostring(err) end
 local text = (bad == 0 and "PASS " or "FAIL ") .. (#out - bad) .. "/" .. #out
 for _, l in ipairs(out) do if l:sub(1, 3) == "BAD" then text = text .. " | " .. l end end
