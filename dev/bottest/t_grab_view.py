@@ -81,7 +81,8 @@ return out""".replace("BODY_J", lua_list(BODY_J)).replace("LYCAN_J", lua_list(LY
 B_VIEW = JOINTS_FN + """local root, shown = coop8_ghost_body()
 local out = 'STREAM ' .. tostring(coop8_ghost_pose_active and coop8_ghost_pose_active())
 -- the moment B draws the friend at, on A's clock (the poses are drawn as they were then)
-out = out .. '\\nRT ' .. tostring(coop8_ghost_render_time and coop8_ghost_render_time(os.clock()))
+-- (the draw clock, v0.5.8: the moment remote things are drawn at; os.clock is up to 0.8 s off it in a slow game)
+out = out .. '\\nRT ' .. tostring(coop8_ghost_render_time and coop8_ghost_render_time(coop8_draw_clock and coop8_draw_clock() or os.clock()))
 if root then out = out .. '\\nBODY ' .. joints(root, BODY_J) end
 local e = GRAB_ID and coop8_enemies.tracked[GRAB_ID]
 if e then

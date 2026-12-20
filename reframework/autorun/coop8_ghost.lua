@@ -333,6 +333,7 @@ end
 -- prologue to Chapter 2_1: SceneTransitionManager.requestNewGameJump, bots 2026-12-16; the guest's game then took the host's
 -- world for its own, and the next checkpoint would have gone into the guest's own autosave).
 function coop8_own_new_game()
+    if coop8_lobby_auto_new_t and os.clock() - coop8_lobby_auto_new_t < 5 and os.clock() >= coop8_lobby_auto_new_t then return true end
     local props = safe(sdk.get_managed_singleton, "app.PropsManager")
     local pl = props and safe(props.get_field, props, "<Player>k__BackingField")
     return pl ~= nil and coop8_menu_player(pl) == true
@@ -1591,7 +1592,7 @@ end
 
 local buf = {}          -- friend samples, oldest first: {seq, t, px..qw, flags, recv}
 local rx_st = { seq = -1, t = -1e9 }     -- the friend's last sample taken (coop8_ghost_s1_take)
-local offset = nil      -- local clock minus friend clock (smallest seen = least delayed)
+local offset = nil      -- local clock minus friend clock (smallest seen = least delayed; coop8_ghost_offset_step)
 local last_rx_text = nil
 local last_arrival = -1e9
 -- Whether to apply the friend's snapshot ("seq <seq>", "t <their clock>"): not the one applied last, nor an older one
@@ -1815,6 +1816,7 @@ local function read_rx(now)
     local s1 = {}
     local function restart()
         buf, offset = {}, nil
+        rx_st.off_st = nil
         log("friend restarted: sample history cleared")
     end
     local function take(f)
@@ -1822,7 +1824,13 @@ local function read_rx(now)
             yaw = f[13] or 0, pitch = f[14] or 0,
             flags = math.floor(f[10]) }
         local o = now - s.t
-        if offset == nil or o < offset then offset = o end
+        local before = offset
+        rx_st.off_st = rx_st.off_st or {}
+        offset = coop8_ghost_offset_step(rx_st.off_st, now, o)
+        if before and offset < before - 0.2 and now - (rx_st.off_said or -100) > 30 then
+            rx_st.off_said = now
+            log(string.format("the friend's clock: their samples came %.2f s sooner than before (a clock that jumped, a load?): taken for %d s", before - offset, OFFSET_WINDOW))
+        end
         buf[#buf + 1] = s
         s.recv = now
         coop8_friend_last = s
@@ -1880,7 +1888,27 @@ local function read_rx(now)
         end
     end
     while #buf > 60 do table.remove(buf, 1) end
-    if offset then offset = offset + 0.001 * (1 / 60) end   -- slow drift up so one fast packet doesn't pin it forever
+end
+
+-- The offset (owner's friend 2026-12-20: "the lycans animations not being totally sync like they were playing an idle
+-- animation for certain actions"): the smallest gap (our clock minus the friend's, at a sample's arrival) of the last
+-- OFFSET_WINDOW s, in 1 s buckets. Before, the smallest ever, creeping up 0.5 ms a second: one sample with too small a gap
+-- (a clock that jumped at a load or a hitch) pinned it for many minutes (bots after a long run: the drawn moment 0.3 s
+-- past all the friend had sent, so a lycan's held grab poses were thrown away as they came and its copy played its own
+-- clip, the friend's body its own clips too). A real drop is taken at once, a real rise within the window.
+-- st: the caller's table; now: our clock; o: this sample's gap. Returns the offset (t_offset_window).
+OFFSET_WINDOW = 10
+function coop8_ghost_offset_step(st, now, o)
+    local sec = math.floor(now)
+    local b = st.b or {}
+    st.b = b
+    if b[sec] == nil or o < b[sec] then b[sec] = o end
+    local m = nil
+    for k, v in pairs(b) do
+        if k <= sec - OFFSET_WINDOW then b[k] = nil
+        elseif m == nil or v < m then m = v end
+    end
+    return m
 end
 
 local function nlerp(a, b, k)

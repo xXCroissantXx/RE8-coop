@@ -633,4 +633,41 @@ re.on_frame(function()
     end)
     if not ok then log("frame error: " .. tostring(err)) end
 end)
+
+-- No pause in co-op (owner 2026-12-20: "making the game not pause if you're in co op and someone opens their inventory or
+-- pause menu and make it so the cutscene can't pause too"). The game stops the world in app.PauseManager.updatePauseState
+-- and updatePauseForModule(typeBits), each frame a pause is on: the request bits, one per app.PauseType (InGameFull 0 ...
+-- InGamePartialNoMovie 7, System 8; the pause menu asks 1, the inventory 32; bots 2026-12-20). With a friend linked
+-- (coop8_join_role: host or guest) those two get the bits without the in-game ones: the world, the enemies and a cutscene
+-- go on under the pause menu, the inventory and the map, while PauseProxy and the screens still see their pause, so they
+-- open and close as usual. (Clearing PauseProxy's own bits instead left the pause menu unable to close.) The System
+-- pause (the window losing focus, the Steam overlay) stays. Pure part: -> the bits PauseManager gets.
+local INGAME_BITS = 0xFF
+function coop8_nopause_bits(bits, linked)
+    if not linked or math.type(bits) ~= "integer" then return bits end
+    return bits & ~INGAME_BITS
+end
+coop8_nopause = coop8_nopause or { frames = 0 }
+if not coop8_nopause_pm_hooked then
+    local pm = sdk.find_type_definition("app.PauseManager")
+    local names = { "updatePauseState", "updatePauseForModule" }
+    local ok_all = pm ~= nil
+    for _, n in ipairs(names) do ok_all = ok_all and pm:get_method(n) ~= nil end
+    if ok_all then
+        coop8_nopause_pm_hooked = true
+        for _, n in ipairs(names) do
+            sdk.hook(pm:get_method(n), function(args)
+                pcall(function()
+                    local b = sdk.to_int64(args[3])
+                    if (b & INGAME_BITS) == 0 or not (coop8_nopause_on and coop8_nopause_on()) then return end
+                    args[3] = sdk.to_ptr(coop8_nopause_bits(b, true))
+                    coop8_nopause.frames = coop8_nopause.frames + 1
+                end)
+            end, function(ret) return ret end)
+        end
+    end
+    log("no pause in co-op: hooks on PauseManager " .. tostring(coop8_nopause_pm_hooked == true))
+end
+-- (the hooks are installed once and call this global: a reload puts its own in place)
+function coop8_nopause_on() return coop8_join_role ~= nil and coop8_join_role() ~= nil end
 log("loaded (generation " .. GEN .. ")")

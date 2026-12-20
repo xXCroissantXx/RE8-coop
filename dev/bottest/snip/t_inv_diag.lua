@@ -12,7 +12,7 @@ re.on_frame(function()
     if os.clock() - ME.t0 < 3 then return end
     I.inv_key_down = ME.orig
     local d = I.inv_diag_last or ""
-    local ok = d:find("restraints") and d:find("flows") and d:find("inventory") and d:find("ours")
+    local ok = d:find("restraints") and d:find("flows") and d:find("inventory") and d:find("ours") and d:find("clips %d+:%d+")
     ME.result = (ok and "PASS" or "FAIL") .. " t_inv_diag: " .. (d ~= "" and d or "nothing logged")
 end)
 return "running: read TID.result after 3 s"

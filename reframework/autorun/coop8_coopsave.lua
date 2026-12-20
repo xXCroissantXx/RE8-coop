@@ -206,9 +206,9 @@ end
 local function write_now()
     safe(fs.write, NOW_FILE, C.coop and string.format("coop %s %d %s\n", C.slot or "-", C.alone and 1 or 0, C.host or "-") or "own\n")
 end
--- slot nil: the host's own co-op save, if there is one
-function coop8_coopsave_enter(host, slot, alone)
-    if slot == nil and host ~= nil then slot = coop8_coopsave_pick(C.list, coop8_coopsave_stamps(), host) end
+-- slot nil: the host's own co-op save, if there is one; fresh: none (a new game with the host: no co-op save yet)
+function coop8_coopsave_enter(host, slot, alone, fresh)
+    if slot == nil and host ~= nil and not fresh then slot = coop8_coopsave_pick(C.list, coop8_coopsave_stamps(), host) end
     C.coop, C.host, C.slot, C.alone, C.said_behind, C.from, C.tell = true, host, slot, alone == true, nil, nil, nil
     write_now()
     log((alone and "in a co-op save" or "in the host's world") .. (slot and ": saves go to slot " .. slot or ": no co-op save yet"))

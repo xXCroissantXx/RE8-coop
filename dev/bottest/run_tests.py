@@ -173,7 +173,7 @@ TESTS = [
     # a key door the friend unlocked: its main switch (Off -> End), or the door can't be pressed here (castle slot 4)
     ("t_keydoor", "TKD", 10, None),
     # a prop's logic with no interaction, on a prop nobody presses (the lantern puzzle's hidden wall): shared as "#P"
-    ("t_tree_key", None, 0, None), ("t_kill_ash", None, 0, None), ("t_cuffs", None, 0, None), ("t_edrop", None, 0, None), ("t_enemy_bar", None, 0, None),
+    ("t_tree_key", None, 0, None), ("t_lobby_auto_new", None, 0, None), ("t_nopause_rule", None, 0, None), ("t_offset_window", None, 0, None), ("t_fp_sprint", None, 0, None), ("t_kill_ash", None, 0, None), ("t_cuffs", None, 0, None), ("t_edrop", None, 0, None), ("t_enemy_bar", None, 0, None),
 ]
 
 

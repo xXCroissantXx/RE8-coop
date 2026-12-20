@@ -415,8 +415,12 @@ function coop8_enemies_story_char(id)
     return folder:find("Merchant", 1, true) ~= nil or folder:find("NpcSet", 1, true) ~= nil
         or folder:find("Boss", 1, true) ~= nil
 end
+-- (playtest 2026-12-19) Nor a cutscene's own actors ("..._EV_<n>", coop8_enemies_scene_actor): the hand-bite lycan,
+-- brought out in the friend's game when the owner's scene brought out its own, then stood invisible in the owner's
+-- scene. Each game's scene brings its actors out itself.
 function coop8_enemies_force_ok(appear, id)
     if NO_FORCE[appear or ""] then return false end
+    if coop8_enemies_scene_actor and coop8_enemies_scene_actor(id) then return false end
     return not coop8_enemies_story_char(id)
 end
 E.appear = E.appear or {}
@@ -447,6 +451,7 @@ local function spawn_here(id, l, why)
             E.no_force[id] = true
             log("not brought out here (" .. why .. "): " .. id .. (coop8_enemies_story_char(id)
                 and " (a story character: left to this game's own story)"
+                or coop8_enemies_scene_actor(id) and " (a cutscene's own actor: left to this game's scene)"
                 or (" (its entrance, " .. ap .. ", is left to this game's own story)")))
         end
         return

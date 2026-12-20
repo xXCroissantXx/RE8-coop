@@ -322,9 +322,35 @@ Found in the two players' logs and fixed on the bots; each fix has a test that f
 - New: enemy health bar (Co-op page > Settings > Enemy health, on by default): a thin bar over an enemy once it's hurt,
   by either player, fading 4-5 s after the last hit (`t_enemy_bar`; drawn checked on a bot's screen).
 
-Not fixed: the Tab inventory not opening (4 times; the log shows no hold), the first-person friend's body (upper body
-not moving with the legs, speeds still off), the friend's crash in the first lycan siege (its dump hasn't arrived), and
-the automatic New Game start for guests (designed, waiting for the owner's approval).
+Then, before release (owner 2026-12-20: "fix all those issues first"):
+- New Game together (approved: host's difficulty and view): when the host starts a New Game, "lobbystart new" carries
+  "d<difficulty hash>v<t|f>"; a guest at the main menu starts it at once (no question, no difficulty screen;
+  setDifficulty + setDifficultyForTakeOver + setTPSMode before requestNewGameJump, isBootTPSModeFlg after), its
+  checkpoints go to a new co-op save, never its own autosave; a guest in play goes back to the menu (the game's way back
+  ends on the title screen, which is pressed for it once it has been up 1.5 s) and starts it there (`t_auto_new.py`
+  9/9: Standard third person from the menu, Hardcore first person from play; `t_lobby_auto_new` 16/16).
+- No pause in co-op: with a friend linked, app.PauseManager.updatePauseState / updatePauseForModule get the pause
+  request bits without the in-game ones (the pause menu asks 1, the inventory 32): the world, enemies and cutscenes go
+  on under the pause menu, the inventory and the map, while PauseProxy and the screens still see their pause, so they
+  open and close as usual (clearing PauseProxy's own bits left the pause menu unable to close). The System pause stays;
+  alone nothing changes (`t_nopause_rule` 8/8, `t_nopause_e2e.py` with real keys).
+- The hand-bite lycan (and any actor a cutscene spawns itself) is never brought out on the friend's word: it stood
+  invisible in the host's game (`t_story_chars`).
+- The first-person friend's sprint is sent as the third-person sprint clip (2035, was the walk clip 2030): the friend's
+  legs sprinted under a walking body (`t_fp_sprint`).
+- The Tab diagnosis line also gives the player's motion clips (layers 0-3).
+- The friend's clock offset (our clock minus theirs) is the smallest gap of the last 10 s, no longer the smallest ever
+  seen creeping up 0.5 ms a second (friend 2026-12-20: lycans "playing an idle animation for certain actions"). One
+  sample with too small a gap (a clock that jumped) pinned it for many minutes: the drawn moment ran 0.3-0.4 s past all
+  the friend had sent, so held grab poses were thrown away as they came - the copy of the grabbing lycan played its own
+  clip and the grabbed player's body its own (bots after a long run; reproduced with the sender's clock 0.5 s ahead for
+  1 s: old code still 0.38 s past 12 s later, `t_grab_view.py` 2/4; now back within 10 s, 4/4; `t_offset_window` 6/6).
+  A big drop is logged ("the friend's clock: their samples came ... sooner"). `t_grab_view.py` now reads the drawn
+  moment by the draw clock (it read os.clock since v0.5.8).
+
+Not fixed: the Tab inventory not opening (4 times; the log shows no hold; its cause is still unknown), the Gyrojet's
+rocket in the other game (only its muzzle flash; drawing it needs the shooter's ShellManager bullet copied), and the
+friend's crash in the first lycan siege (its dump hasn't arrived).
 
 ## Not shared yet (to do, roughly in order)
 - **The host's world for the guest** (below): parties of 3-4 (CoopNet's world lane goes to friend 1 only), the DLC, a guest with

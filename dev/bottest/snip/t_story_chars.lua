@@ -28,6 +28,11 @@ want("a villager", f("", "c02_1_NpcSet_03/em4101_SpawnInfo_00"), false)
 want("the old woman", f("", "c02_1_NpcSet_01/em4091_SpawnInfo_01"), false)
 want("Angie", f("", "c02_3_EnemySet_Angie/em1370_SpawnInfo_00"), false)
 want("the baby", f("", "c02_3_EnemySet_DummyRose/em1380_SpawnInfo"), false)
+-- (playtest 2026-12-19, second time) a cutscene's own actors ("..._EV_<n>"): each game's scene brings them out. The
+-- hand-bite lycan, forced out in the friend's game on the owner's word, stayed invisible in the owner's own scene.
+want("the hand-bite lycan", f("", "c02_1_Barn_Event_03/em1240_EV_00"), false)
+want("its second", f("", "c02_1_Barn_Event_03/em1240_EV_01"), false)
+want("the fight after it (still shared)", f("", "c02_1_Barn_Event_01/em1240_SpawnInfo_Event_00"), true)
 want("Heisenberg", f("", "c02_7_EnemySet_boss/em1310_SpawnInfo"), false)
 want("Miranda", f("", "c03_2_EnemySet_Miranda/em1320_SpawnInfo"), false)
 -- ordinary enemies: as before

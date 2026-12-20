@@ -647,10 +647,20 @@ local function inv_diag(now)
     local name = im and safe(im.call, im, "getActiveInventoryName")
     if type(name) == "userdata" then name = safe(name.get_field, name, "V") end   -- (an app.InventoryName.Value: V 0 = Ethan's)
     local held, lock = coop8_items_inv_hold_state()
-    return string.format("restraints %s [%s]; flows on: %s; open screen %s; inventory %s, tab change forbidden %s; player's hold %s/%s; ours: scene %s, settled %s, join %s, key items waiting %d",
+    -- (playtest 2026-12-19: 5 times, nothing above held it) what the player was doing: the clip of each motion layer
+    -- (bank:motion id), e.g. a reload or a knife swing the game won't open the inventory over
+    local clips = {}
+    local pm = sdk.get_managed_singleton("app.PropsManager")
+    local p = pm and safe(pm.get_field, pm, "<Player>k__BackingField")
+    local mo = p and safe(p.call, p, "getComponent(System.Type)", sdk.typeof("via.motion.Motion"))
+    for i = 0, math.min(3, (mo and safe(mo.call, mo, "getLayerCount") or 0) - 1) do
+        local l = safe(mo.call, mo, "getLayer", i)
+        if l then clips[#clips + 1] = tostring(safe(l.call, l, "get_MotionBankID")) .. ":" .. tostring(safe(l.call, l, "get_MotionID")) end
+    end
+    return string.format("restraints %s [%s]; flows on: %s; open screen %s; inventory %s, tab change forbidden %s; player's hold %s/%s; clips %s; ours: scene %s, settled %s, join %s, key items waiting %d",
         tostring(lr and safe(lr.call, lr, "get_Count")), table.concat(rs, " "), table.concat(flows, ","),
         tostring(gm and safe(gm.call, gm, "get_isOpen")), tostring(name), tostring(im and safe(im.call, im, "get_isForbidInventoryTabChange")),
-        tostring(held), tostring(lock),
+        tostring(held), tostring(lock), table.concat(clips, " "),
         tostring(coop8_event_running and coop8_event_running(now)), tostring(coop8_settled and coop8_settled(now)),
         tostring(coop8_join_role and coop8_join_role()), #(I.inv_queue or {}))
 end

@@ -251,12 +251,14 @@ W.match_jack = match_jack
 -- clip name, dev/bottest/snip/anim_catalog.lua); a few have no third-person clip at all (nil).
 local FP_LEGS = { [490] = 492, [495] = 492, [606] = 605, [608] = 607, [611] = 610, [613] = 612, [623] = 622, [757] = 1757,
     [780] = 781, [2301] = 2303, [2790] = 2791, [9030] = false }
+-- (playtest 2026-12-19) Sprint is 2035 ReadySprintStart, which a third-person game holds for the whole sprint; sent as
+-- 2030 (the walking upper body) the friend's arms and chest swung at walking pace over sprinting legs.
 local FP_SLOTS = {   -- first match on the clip name wins (knife: Pose_* is its aim, PoseWalk aiming on the move)
     { "Grapple", nil }, { "AimShoot", 2153 }, { "GuardShoot", 2250 }, { "Shoot", 2153 }, { "Attack", 2153 }, { "1shot", 2153 },
     { "Aim_Start", 2100 }, { "Aim_In", 2100 }, { "Aim_End", 2102 }, { "Aim_Out", 2102 }, { "Aim", 2101 },
     { "Pose_Start", 2100 }, { "Pose_End", 2102 }, { "PoseWalk", 2130 }, { "Pose", 2101 },
     { "Guard_Walk", 2230 }, { "Guard_Damage", 757 }, { "Guard", 2200 }, { "Reload", 2170 }, { "GetWep", 2006 },
-    { "Idle_Start", 2000 }, { "Idle_End", 2002 }, { "Walk", 2030 }, { "Jog", 2030 }, { "Sprint", 2030 },
+    { "Idle_Start", 2000 }, { "Idle_End", 2002 }, { "Walk", 2030 }, { "Jog", 2030 }, { "Sprint", 2035 },
     { "ReadyMove", 2030 }, { "Landing", 2330 }, { "Punch", 2350 }, { "Idle", 2001 },
 }
 local AIM_MOVE_ABOVE = 0.5   -- m/s: aiming while moving is AimMove
