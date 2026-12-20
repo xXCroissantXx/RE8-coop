@@ -348,7 +348,13 @@ Then, before release (owner 2026-12-20: "fix all those issues first"):
   A big drop is logged ("the friend's clock: their samples came ... sooner"). `t_grab_view.py` now reads the drawn
   moment by the draw clock (it read os.clock since v0.5.8).
 
-Not fixed: the Tab inventory not opening (4 times; the log shows no hold; its cause is still unknown), the Gyrojet's
+Tab not opening (2026-12-20, with the game's own type dump made in bot B): most likely Steam's overlay. Shift (the
+game's run) + Tab is its shortcut; in bot B Shift+Tab brought the overlay up and every Tab after it went to the overlay,
+not the game; 3 of the 4 playtest cases came while running (`wpose 2030`). Tab during a walk, a run, a back-step and
+0.2-1.0 s after a weapon change all opened the inventory. The diagnosis line now starts "Shift held true/false"
+(`t_inv_diag`), and the README says how to change the shortcut.
+
+Not fixed: the Gyrojet's
 rocket in the other game (only its muzzle flash; drawing it needs the shooter's ShellManager bullet copied), and the
 friend's crash in the first lycan siege (its dump hasn't arrived).
 

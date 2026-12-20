@@ -248,6 +248,9 @@ Things to check:
 - **Something differs between your games** (a door open in one, a crate whole in the other): the log's
   `[coop8_check]` lines say what: `differs ...` (found), `fixed ...`, `left ...` (reported, not fixed) and a
   `summary` each minute. F9 > **World check**: Report only stops its fixes; Off turns it off.
+- **Tab doesn't open the inventory while you run:** Shift (run) + Tab is Steam's overlay shortcut, and while the
+  overlay is up the game gets no Tab. Let go of Shift before Tab, or change Steam's shortcut (Steam > Settings > In
+  Game > Overlay shortcut keys) or the game's run key.
 - **A console window:** REFramework's C# add-on has one; the installer sets it to stay hidden. It isn't needed to
   play. To see it, press Insert > **REFramework.NET** > **Show Console Window**; don't close it while the game runs
   (that closes the game too), untick the box instead.

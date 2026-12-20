@@ -31,7 +31,9 @@ KEYS = {"up": (0x48, True), "down": (0x50, True), "enter": (0x1C, False), "esc":
         "m": (0x32, False),       # M: the game's map (2026-11-30, the friend on the map)
         "w": (0x11, False), "a": (0x1E, False), "s": (0x1F, False), "d": (0x20, False),   # walking (2026-12-01)
         "shift": (0x2A, False),
-        "f9": (0x43, False)}      # F9: the mod's drawn co-op menu (2026-12-05, t_f9_pause.py)
+        "f9": (0x43, False),      # F9: the mod's drawn co-op menu (2026-12-05, t_f9_pause.py)
+        "insert": (0x52, True),   # Insert: REFramework's own menu (2026-12-20, its Dump SDK button)
+        "r": (0x13, False), "1": (0x02, False), "2": (0x03, False), "3": (0x04, False)}   # reload, weapon slots
 
 
 def usable(hwnd):
@@ -85,6 +87,30 @@ def send(c, action, args, deadline=None):
                     k, *a = step.split(":")
                     if k in ("click", "rclick", "hover"):
                         pointer(hwnd, k, float(a[0]), float(a[1]))
+                    elif k == "drag":                                # drag:x0:y0:x1:y1, left button held (a menu's
+                        if not usable(hwnd):                         # resize grip; 2026-12-20, REFramework's menu)
+                            raise RuntimeError("the copy's window is minimized or not in front: nothing sent")
+                        r = wt.RECT(); user32.GetClientRect(hwnd, ctypes.byref(r))
+                        f = [float(x) for x in a]
+                        p0 = wt.POINT(int(r.right * f[0]), int(r.bottom * f[1])); user32.ClientToScreen(hwnd, ctypes.byref(p0))
+                        p1 = wt.POINT(int(r.right * f[2]), int(r.bottom * f[3])); user32.ClientToScreen(hwnd, ctypes.byref(p1))
+                        user32.SetCursorPos(p0.x, p0.y); time.sleep(0.3)
+                        user32.mouse_event(0x0002, 0, 0, 0, 0); time.sleep(0.2)
+                        for i in range(1, 21):
+                            user32.SetCursorPos(p0.x + (p1.x - p0.x) * i // 20, p0.y + (p1.y - p0.y) * i // 20); time.sleep(0.03)
+                        time.sleep(0.2); user32.mouse_event(0x0004, 0, 0, 0, 0); time.sleep(0.5)
+                    elif k == "chord":                               # chord:shift+tab: the first keys held, the last
+                        ks = [KEYS[n] for n in a[0].split("+")]      # tapped, then let go (2026-12-20: Shift+Tab =
+                        for sc, ext in ks[:-1]:                      # Steam's overlay while sprinting)
+                            user32.keybd_event(0, sc, 8 | (1 if ext else 0), 0); time.sleep(0.15)
+                        if len(a) > 1:                               # chord:w+shift+tab:1.5 - held 1.5 s first
+                            time.sleep(float(a[1]))
+                        try:
+                            sp.tap(*ks[-1])
+                        finally:
+                            for sc, ext in reversed(ks[:-1]):
+                                user32.keybd_event(0, sc, 8 | (1 if ext else 0) | 2, 0)
+                        time.sleep(0.3)
                     elif k == "clickhere":                           # a click where the pointer already is
                         user32.mouse_event(0x0002, 0, 0, 0, 0); time.sleep(0.08)
                         user32.mouse_event(0x0004, 0, 0, 0, 0); time.sleep(0.5)

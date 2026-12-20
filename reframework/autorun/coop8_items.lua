@@ -629,6 +629,9 @@ end
 -- later, what decides it goes in the log (at most once a minute): the game's menu restraints, the flows that are on,
 -- the active inventory, and ours (a scene, the join, key items waiting). Keyboard only; read-only.
 I.inv_key_down = I.inv_key_down or function() return safe(reframework.is_key_down, reframework, 0x09) == true end
+-- (2026-12-20) Shift held at the press: Shift+Tab is Steam's overlay shortcut, and Shift is the game's sprint; the bots
+-- showed the overlay coming up and every Tab after it going to the overlay, not the game
+I.inv_shift_down = I.inv_shift_down or function() return safe(reframework.is_key_down, reframework, 0x10) == true end
 local function inv_diag(now)
     local gm = sdk.get_managed_singleton("app.GUIManager")
     local im = sdk.get_managed_singleton("app.InventoryManager")
@@ -657,8 +660,8 @@ local function inv_diag(now)
         local l = safe(mo.call, mo, "getLayer", i)
         if l then clips[#clips + 1] = tostring(safe(l.call, l, "get_MotionBankID")) .. ":" .. tostring(safe(l.call, l, "get_MotionID")) end
     end
-    return string.format("restraints %s [%s]; flows on: %s; open screen %s; inventory %s, tab change forbidden %s; player's hold %s/%s; clips %s; ours: scene %s, settled %s, join %s, key items waiting %d",
-        tostring(lr and safe(lr.call, lr, "get_Count")), table.concat(rs, " "), table.concat(flows, ","),
+    return string.format("Shift held %s; restraints %s [%s]; flows on: %s; open screen %s; inventory %s, tab change forbidden %s; player's hold %s/%s; clips %s; ours: scene %s, settled %s, join %s, key items waiting %d",
+        tostring(I.inv_shift_at), tostring(lr and safe(lr.call, lr, "get_Count")), table.concat(rs, " "), table.concat(flows, ","),
         tostring(gm and safe(gm.call, gm, "get_isOpen")), tostring(name), tostring(im and safe(im.call, im, "get_isForbidInventoryTabChange")),
         tostring(held), tostring(lock), table.concat(clips, " "),
         tostring(coop8_event_running and coop8_event_running(now)), tostring(coop8_settled and coop8_settled(now)),
@@ -673,7 +676,7 @@ re.on_frame(function()
     if down and not K.was and not K.due then
         local gm = sdk.get_managed_singleton("app.GUIManager")
         if (coop8_in_play == nil or coop8_in_play()) and not inventory_showing() and not (gm and safe(gm.call, gm, "get_isOpen") == true) then
-            K.due, K.seen = now + 1.5, false
+            K.due, K.seen, I.inv_shift_at = now + 1.5, false, I.inv_shift_down() == true
         end
     end
     K.was = down
