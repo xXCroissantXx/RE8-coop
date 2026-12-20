@@ -302,9 +302,106 @@ local function map_frame(now)
     K.map_shown, K.map_last = true, { x = sx, y = sy, edge = m.edge }
 end
 
+-- Enemies' health (owner 2026-12-19: "a health bar for enemies so we can make sure the health pool is shared and both of
+-- our damages are being reflected"; over the enemy, on/off on the Co-op page: coop8_enemy_bars). A thin bar over an
+-- enemy (coop8_enemies' list) once its health drops - by either of us: the friend's hits land here as damage - shown
+-- BAR_SHOW s after the last drop, then fading out over BAR_FADE s; gone when it dies. In the marker's style: a hairline
+-- track, off-white, red under 30 percent. Same hiding as the marker (cutscenes, menus, the co-op menu); behind the
+-- camera, off the screen or farther than BAR_RANGE m: nothing.
+local BAR_SHOW, BAR_FADE, BAR_LOOK, BAR_RANGE, BAR_UP = 4.0, 1.0, 0.1, 35.0, 0.38
+local HEAD_JOINTS = { "Head", "head", "Neck", "Neck_1", "neck_1" }
+function coop8_marker_bar_hit(prev, cur) return prev ~= nil and cur ~= nil and cur < prev - 0.01 end
+function coop8_marker_bar_alpha(hit_t, now, dead)
+    if dead or not hit_t then return 0 end
+    local a = now - hit_t
+    if a <= BAR_SHOW then return 1 end
+    if a >= BAR_SHOW + BAR_FADE then return 0 end
+    return 1 - (a - BAR_SHOW) / BAR_FADE
+end
+K.bars = K.bars or {}
+local bar_t = 0
+local function bars_look(now)
+    if now - bar_t < BAR_LOOK and now >= bar_t then return end
+    bar_t = now
+    local list = coop8_enemies and coop8_enemies.tracked or {}
+    for id, st in pairs(K.bars) do if list[id] == nil or list[id] ~= st.e then K.bars[id] = nil end end
+    for id, e in pairs(list) do
+        if e.dc and e.go then
+            local hp = safe(e.dc.call, e.dc, "get_health")
+            local st = K.bars[id] or { e = e }
+            K.bars[id] = st
+            if hp then
+                if coop8_marker_bar_hit(st.hp, hp) then st.hit_t = now end
+                st.hp, st.max = hp, safe(e.dc.call, e.dc, "get_maxHealth") or st.max
+            end
+            st.dead = e.dead == true or (hp ~= nil and hp <= 0)
+        end
+    end
+end
+-- the enemy's head (a joint by name, looked up once), else its feet + 2 m
+local function bar_top(st)
+    local tr = st.tr or safe(function() return st.e.go:call("get_Transform") end)
+    st.tr = tr
+    if not tr then return nil end
+    if st.joint == nil then
+        st.joint = false
+        for _, n in ipairs(HEAD_JOINTS) do
+            local j = safe(tr.call, tr, "getJointByName", n)
+            if j then st.joint = j break end
+        end
+    end
+    local p = st.joint and safe(st.joint.call, st.joint, "get_Position")
+    if p then return Vector3f.new(p.x, p.y + BAR_UP, p.z) end
+    p = safe(tr.call, tr, "get_Position")
+    return p and Vector3f.new(p.x, p.y + 2.0, p.z)
+end
+local function bars_frame(now)
+    if coop8_enemy_bars == false then return end
+    if coop8_in_play and not coop8_in_play() then return end
+    if coop8_cutscene_running and coop8_cutscene_running(now) then return end
+    if coop8_menu_state and coop8_menu_state.open then return end
+    if game_menu_open(now) then return end
+    bars_look(now)
+    local cam = sdk.get_primary_camera()
+    local ct = cam and safe(function() return cam:call("get_GameObject"):call("get_Transform") end)
+    local cp = ct and safe(ct.call, ct, "get_Position")
+    local cr = ct and safe(ct.call, ct, "get_Rotation")
+    if not (cp and cr) then return end
+    local size = safe(imgui.get_display_size)
+    local W, H = size and size.x or 1920, size and size.y or 1080
+    local k = math.max(0.75, H / 1080)
+    local n = 0
+    for _, st in pairs(K.bars) do
+        local a = coop8_marker_bar_alpha(st.hit_t, now, st.dead)
+        if a > 0 and st.hp and st.max and st.max > 0 then
+            local top = bar_top(st)
+            if top then
+                local d = Vector3f.new(top.x - cp.x, top.y - cp.y, top.z - cp.z)
+                local v = Quaternion.new(cr.w, -cr.x, -cr.y, -cr.z) * d
+                if v.z < -0.05 and d.x * d.x + d.y * d.y + d.z * d.z <= BAR_RANGE * BAR_RANGE then
+                    local sp = draw.world_to_screen and safe(draw.world_to_screen, top) or nil
+                    if sp and sp.x > 0 and sp.x < W and sp.y > 0 and sp.y < H then
+                        local frac = math.max(0, math.min(1, st.hp / st.max))
+                        local w, h = 46 * k, math.max(2, 3 * k)
+                        local col = frac < 0.3 and C.red or C.text
+                        pcall(draw.filled_rect, sp.x - w / 2 - 1, sp.y - 1, w + 2, h + 2, with_alpha(C.shade, a * 0.55))
+                        pcall(draw.filled_rect, sp.x - w / 2, sp.y, w, h, with_alpha(C.track, a * 0.25))
+                        pcall(draw.filled_rect, sp.x - w / 2, sp.y, math.max(1, w * frac), h, with_alpha(col, a * 0.9))
+                        st.drawn_t, n = now, n + 1
+                    end
+                end
+            end
+        end
+    end
+    K.bars_drawn = n
+end
+coop8_marker_bars_frame = bars_frame          -- (for the tests)
+
 re.on_frame(function()
     if coop8_marker_gen ~= GEN then return end
     local now = os.clock()
+    local okb, errb = pcall(bars_frame, now)
+    if not okb and now - K.err_t > 10 then K.err_t = now log("enemy bars error: " .. tostring(errb)) end
     local ok, err = pcall(frame, now)
     if not ok and now - K.err_t > 10 then K.err_t = now log("frame error: " .. tostring(err)) end
     if K.map then

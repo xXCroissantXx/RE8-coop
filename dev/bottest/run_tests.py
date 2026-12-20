@@ -163,6 +163,17 @@ TESTS = [
     ("t_coopsave_write", "TCW", 60, None), ("t_coopsave_kit", "TCK", 90, None),
     # audit 2026-12-18 (after v0.5.16): one line per fix, see dev/audit/2026-12-18-ledger.md
     ("t_ev_seq", None, 0, None), ("t_modver", None, 0, None), ("t_enemy_gates", None, 0, None), ("t_revive_rules", None, 0, None), ("t_goals_rules", None, 0, None), ("t_scene_reset", None, 0, None), ("t_pool_cache", None, 0, None), ("t_joindone_role", None, 0, None), ("t_key_rules", None, 0, None), ("t_gift_back", None, 0, None), ("t_shot_line", None, 0, None), ("t_down_legs", None, 0, None), ("t_posec_finite", None, 0, None), ("t_door_resync", None, 0, None), ("t_door_keep", None, 0, None), ("t_roll_own", None, 0, None), ("t_supply_send", None, 0, None), ("t_jack_miss", None, 0, None), ("t_wep_joint", None, 0, None), ("t_carry_face", None, 0, None), ("t_guard", None, 0, None), ("t_wres_text", None, 0, None), ("t_err_once", None, 0, None), ("t_check_retry", None, 0, None),
+    # playtest 2026-12-19: story characters left to each game's story; the friend's body built only in play and
+    # built again after 5 s unbound; our own Ethan meshes off again after a scene (third person, a character picked)
+    ("t_story_chars", None, 0, None), ("t_ghost_build_wait", None, 0, None), ("t_self_after_scene", "TSA", 8, None),
+    # a gun we don't own whose bank has no clip 5 (the USM-AI, the Dragoon) posed with a clip it has
+    ("t_gun_noclip5", "TGN", 12, None),
+    # the friend's arms with Chris's bonus weapons this game doesn't own (Gyrojet 300, karambit 310)
+    ("t_arm_types", "TAT", 12, None),
+    # a key door the friend unlocked: its main switch (Off -> End), or the door can't be pressed here (castle slot 4)
+    ("t_keydoor", "TKD", 10, None),
+    # a prop's logic with no interaction, on a prop nobody presses (the lantern puzzle's hidden wall): shared as "#P"
+    ("t_tree_key", None, 0, None), ("t_kill_ash", None, 0, None), ("t_cuffs", None, 0, None), ("t_edrop", None, 0, None), ("t_enemy_bar", None, 0, None),
 ]
 
 

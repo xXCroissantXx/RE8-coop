@@ -32,7 +32,8 @@ coop8_menu_state = M
 M.open = false
 
 -- Settings ---------------------------------------------------------------------------------------------------------
-local S = { show_body = true, messages = true, shared_supplies = true, look = "ethan", marker = "far", world_check = "fix", join_world = "host" }
+local S = { show_body = true, messages = true, shared_supplies = true, look = "ethan", marker = "far", world_check = "fix", join_world = "host",
+    enemy_bars = true }
 pcall(function()
     local raw = fs.read(SETTINGS_FILE)
     if not raw or not raw:find("{") then return end      -- first run: no file (or an empty one) yet; json.load_file would log an error
@@ -48,6 +49,7 @@ local function apply()
     if S.marker ~= "far" and S.marker ~= "always" and S.marker ~= "off" then S.marker = "far" end
     coop8_marker_show = S.marker ~= "off"     -- coop8_marker.lua
     coop8_marker_always = S.marker == "always"
+    coop8_enemy_bars = S.enemy_bars           -- coop8_marker.lua: enemies' health over them
     if S.world_check ~= "fix" and S.world_check ~= "report" and S.world_check ~= "off" then S.world_check = "fix" end
     coop8_world_check = S.world_check         -- coop8_check.lua
     if S.join_world ~= "own" then S.join_world = "host" end
@@ -365,6 +367,12 @@ local MARKER_TEXT = { far = "When far", always = "Always", off = "Off" }
 local MARKER = { label = function() return "Friend marker", MARKER_TEXT[S.marker] or "When far" end,
     hint = "Over your friend's head: how far they are and how they are. When they're 10 m off or more (and when they're down), always, or never.",
     run = function() S.marker = MARKER_NEXT[S.marker] or "far" apply() save() end }
+-- (owner 2026-12-19: "a health bar for enemies so we can make sure the health pool is shared and both of our damages
+-- are being reflected" - over the enemy, on/off here)
+local ENEMY_BAR = { label = function() return "Enemy health", S.enemy_bars and "On" or "Off" end,
+    hint = "A thin bar over an enemy once it's hurt, by you or your friend: you share its health, so both your hits show.",
+    run = function() S.enemy_bars = not S.enemy_bars apply() save() end }
+coop8_menu_enemy_bar_item = ENEMY_BAR        -- (for the tests)
 local MSGS = { label = function() return "Co-op messages", S.messages and "On" or "Off" end,
     hint = "Words on screen about your friend. Being down is always shown.",
     run = function() S.messages = not S.messages apply() save() end }
@@ -390,7 +398,7 @@ local ITEMS = {
     GO,
     -- (F9 builds its page every frame: after "More..." the cursor goes back onto "More...", review 2026-11-30)
     give_item(coop8_menu_open_page, coop8_menu_back_page, function() M.want_label = "More..." end, 9),
-    BODY, MARKER, MSGS, SUPPLIES, WORLD, JOINING,
+    BODY, MARKER, ENEMY_BAR, MSGS, SUPPLIES, WORLD, JOINING,
     look_item(coop8_menu_open_page, coop8_menu_back_page),
     { label = function() return "Session", session_value() end, hint = "Host or find a co-op session; invites.",
       run = function() coop8_menu_open_page(session_page()) end },
@@ -437,9 +445,9 @@ function coop8_menu_pause_page()
                   lines[#lines + 1] = pause_back()
                   return lines
               end }) end },
-            { label = "Settings", hint = "Friend's body, friend marker, co-op messages, supplies, your character.",
+            { label = "Settings", hint = "Friend's body, friend marker, enemy health, co-op messages, supplies, your character.",
               run = function() pause_open({ title = "Settings", build = function()
-                  return { BODY, MARKER, MSGS, SUPPLIES, look_item(pause_open, pause_pop), pause_back() }
+                  return { BODY, MARKER, ENEMY_BAR, MSGS, SUPPLIES, look_item(pause_open, pause_pop), pause_back() }
               end }) end },
             linked_now() and LEAVE or { label = "Join a friend", hint = "Steam friends playing with this mod. Join any time; you go to their chapter.",
               run = function()

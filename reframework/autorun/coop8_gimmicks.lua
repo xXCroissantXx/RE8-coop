@@ -197,6 +197,18 @@ end
 -- with no motion tree beside it: the prop's id, as before), "twin_ic" (beside a motion tree, offering an interaction:
 -- "<id>#L"), "twin" (beside a motion tree, no InteractCheck: not shared - a passage's End2, a shelf's...), "twin_wait"
 -- (beside a motion tree, not loaded yet: looked at again).
+-- The key a tree is shared under (playtest 2026-12-19, the lantern puzzle's hidden wall sm80_326_HideWall_00_Open: its
+-- animation was shared and opened on the friend's screen, its logic - driven by the puzzle, offering no interaction,
+-- the part whose "Open" takes the wall's collision away - wasn't, and the friend walked into an open-looking wall):
+-- "motion" / "solo": the prop's id; "twin_ic": "<id>#L"; "twin" (logic with no interaction) on a prop nobody presses
+-- (no InteractNormal / InteractHold under it, G.inter): "<id>#P", shared like a motion tree. A pressed one's ("twin":
+-- a passage's End2, a shelf's...) stays each player's own.
+function coop8_gimmicks_tree_key(id, kind, pressed)
+    if kind == "motion" or kind == "solo" then return id end
+    if kind == "twin_ic" then return id .. "#L" end
+    if kind == "twin" and not pressed then return id .. "#P" end
+    return nil
+end
 local function tree_kind(bt, go)
     local tn = safe(function() return bt:get_type_definition():get_full_name() end)
     if tn ~= "via.behaviortree.BehaviorTree" then return "motion" end
@@ -245,7 +257,7 @@ local function read_trees()
             if id ~= nil then seen[a] = { id = id, go = ga, kind = kind ~= "twin_wait" and kind or nil } end
             if id and (G.inter[id] or G.saved[id]) and not G.crates[id] then
                 if kind == "twin" or kind == "twin_ic" or kind == "twin_wait" then G.twin[id] = true end
-                local key = (kind == "motion" or kind == "solo") and id or (kind == "twin_ic" and id .. "#L") or nil
+                local key = coop8_gimmicks_tree_key(id, kind, G.inter[id] == true)
                 if key and not out[key] then
                     pcall(function()
                         if (bt:call("getTreeCount") or 0) > 0 then
@@ -346,6 +358,7 @@ local function break_barricade(go, id)
     log(id .. ": barricade broken here too (the friend's kick)")
 end
 local function set_state(p, id, state, why)
+    if id:sub(-2) == "#P" and not coop8_gimmicks_p_carry(state, p.state) then return end     -- (forward only, no events)
     if p.lic then                    -- a prop's logic tree ("<id>#L", see tree_kind): at rest only, never mid-way here
         local acc = coop8_gimmicks_logic_accept(p.state, state)
         if acc == "same" then return end
@@ -383,6 +396,8 @@ local function set_state(p, id, state, why)
     end
     if safe(p.bt.call, p.bt, "hasNode(System.String)", state) ~= true then log(id .. ": no state " .. state .. " here") return end
     G.applying[id] = { state = state, t = os.clock() }
+    -- (a prop's puzzle logic, "<id>#P": its motion tree follows by itself, not sent back)
+    if id:sub(-2) == "#P" then G.applying[id:sub(1, -3)] = { state = "-", t = os.clock() } end
     local ok = pcall(p.bt.call, p.bt, "setCurrentNode(System.String, System.UInt32, via.behaviortree.SetNodeInfo)", state, 0, nil)
     -- only barricades that are kicked down (their tree has KickCheck): the window barricades Ethan puts up himself
     -- (sm83_258, PropsBarricadeWindowAddableParam) also end in "End", meaning boards PLACED (bot B, 2026-11-29)
@@ -576,7 +591,8 @@ local function poll_regs(now)             -- the next turn: the registers, then 
         if p.lic then                       -- a prop's logic: only at rest, after our own player's interaction
             if me == nil then me = our_player() or false end
             if me then logic_look(id, p, me, now) end
-        elseif was ~= nil and was ~= p.state and not ap and not G.muted[id] and not G.pending[id] then
+        elseif was ~= nil and was ~= p.state and not ap and not G.muted[id] and not G.pending[id]
+            and (id:sub(-2) ~= "#P" or coop8_gimmicks_p_carry(p.state, nil)) then
             if coop8_send_event then coop8_send_event("fsm " .. id .. " " .. p.state:gsub("%s", "_")) G.sent = G.sent + 1 end
             G.mine = G.mine or {}
             G.mine[id] = p.state:gsub("%s", "_")
@@ -587,7 +603,7 @@ local function poll_regs(now)             -- the next turn: the registers, then 
             local sync = G.pending_sync[id]
             G.pending[id], G.pending_sync[id] = nil, nil
             -- a re-sync line goes only onto a copy that still looks untouched (as when it arrives: see fsmsync)
-            if not sync or (looks_untouched(p) and not G.muted[id]) then
+            if not sync or ((looks_untouched(p) or id:sub(-2) == "#P") and not G.muted[id]) then
                 set_state(p, id, want, sync and "friend's, re-sync, from before it loaded here" or "friend's, from before it loaded here")
             end
         end
@@ -655,11 +671,13 @@ function coop8_gimmicks_event_for(c, shared)
     if G.muted[id] then return false end
     if shared then return true end
     local cur = read_props() or {}
-    local m, l = cur[id], cur[id .. "#L"]
+    local m, l, pz = cur[id], cur[id .. "#L"], cur[id .. "#P"]
     local lines = {}
     if m then lines[#lines + 1] = "fsm " .. id .. " " .. (m.state:gsub("%s", "_")) end
     if l and G.lsent[id .. "#L"] == (l.state:gsub("%s", "_")) then
         lines[#lines + 1] = "fsm " .. id .. "#L " .. (l.state:gsub("%s", "_"))
+    elseif pz and not G.muted[id .. "#P"] and coop8_gimmicks_p_carry(pz.state, nil) then
+        lines[#lines + 1] = "fsm " .. id .. "#P " .. (pz.state:gsub("%s", "_"))
     end
     if #lines == 0 then return false end
     return lines[1], lines[2]
@@ -680,6 +698,20 @@ untouched = function(st)
         or st:find("NoBurn") or st == "0"
 end
 coop8_gimmick_untouched = untouched
+-- What a prop's puzzle logic ("<id>#P") carries: a finished-looking state, never an event (set here, an event plays on
+-- this game's player: the album, 2026-11-30) or a jack; onto a copy here that still looks untouched (forward only).
+-- A logic tree's untouched words also take Closed and ...Check (ItemSetCheck: waiting for its item).
+local function p_untouched(st)
+    st = tostring(st)
+    return untouched(st) or st == "Closed" or st == "Close" or st:find("Check$") ~= nil
+end
+function coop8_gimmicks_p_carry(friend, ours)
+    friend = tostring(friend or "")
+    if friend == "" or p_untouched(friend) then return false end
+    if friend:find("Event") or friend:find("Jack") then return false end
+    if ours == nil then return true end
+    return ours ~= friend and p_untouched(ours) and true or false
+end
 coop8_resync_providers[#coop8_resync_providers + 1] = function()
     if coop8_gimmicks_gen ~= GEN then return nil end
     local out = {}
@@ -707,7 +739,7 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
         if not settled_now() then G.pending[sid], G.pending_sync[sid] = sstate, true return end
         local cur = read_props()
         local p = cur and cur[sid]
-        if p and p.state ~= sstate and looks_untouched(p) and not G.muted[sid] then set_state(p, sid, sstate, "friend's, re-sync")
+        if p and p.state ~= sstate and (looks_untouched(p) or sid:sub(-2) == "#P") and not G.muted[sid] then set_state(p, sid, sstate, "friend's, re-sync")
         elseif not p then G.pending[sid], G.pending_sync[sid] = sstate, true end
         return
     end
@@ -1133,6 +1165,194 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
     end
 end
 
+-- Key doors (playtest 2026-12-19: the castle's ring door, sm81_083_JewelryDoor_00_DoorItemKeyLock_KeyLock: the friend
+-- used the key and went through; here the door unlocked - coop8_world's SetInnerLock - and opened with theirs, but once
+-- it shut it couldn't be used, and the key was gone from both bags). A key door's set model has its own tree, its main
+-- switch: Off while locked, End once its key was used (the record the save keeps: StateNameHash of "End"). Off keeps
+-- both of the door's press points (InteractFront / InteractBehind, pressable while drawn) off; the unlock alone left
+-- it Off here. Bot B, castle: End drew the press point again, the key part (ItemKeyLock) ends by itself once unlocked.
+-- Shared forward only, like the item slots: a switch only goes to End, and the door is unlocked with it.
+--   keydoor <id>    the key door's switch reached End there (id: "<set model>@<x,y,z>")
+-- Key doors: a set model with app.DoorBehavior and a child with app.DoorLockCheckParam (its ItemKeyLock).
+G.kd_state, G.kd_pending, G.kd_applying = G.kd_state or {}, G.kd_pending or {}, G.kd_applying or {}
+local KD_PENDING_FOR = 1800
+function coop8_gimmicks_keydoor_send(was, now_state, applied_here, settled)
+    return was ~= nil and was ~= "End" and now_state == "End" and not applied_here and settled == true
+end
+local function keydoors_now()
+    local out = {}
+    for _, p in ipairs(find_all("app.DoorLockCheckParam") or {}) do
+        pcall(function()
+            local tr = p:call("get_GameObject"):call("get_Transform")
+            for _ = 1, 3 do
+                tr = tr:call("get_Parent")
+                if not tr then return end
+                local go = tr:call("get_GameObject")
+                local name = go:call("get_Name")
+                if name:match("^sm%d+_") and go:call("getComponent(System.Type)", sdk.typeof("app.DoorBehavior")) then
+                    local bt = go:call("getComponent(System.Type)", sdk.typeof("via.behaviortree.BehaviorTree"))
+                    if not bt or (safe(bt.call, bt, "getTreeCount") or 0) == 0 then return end
+                    if safe(bt.call, bt, "hasNode(System.String)", "End") ~= true then return end
+                    local pos = tr:call("get_Position")
+                    local id = string.format("%s@%.1f,%.1f,%.1f", name:gsub("%s", "_"), pos.x, pos.y, pos.z)
+                    out[id] = { bt = bt, node = tostring(safe(bt.call, bt, "getCurrentNodeName", 0)),
+                        door = go:call("getComponent(System.Type)", sdk.typeof("app.DoorBehavior")) }
+                    return
+                end
+            end
+        end)
+    end
+    return out
+end
+local function end_keydoor(id, k, why)
+    if k.node == "End" then return true end
+    G.kd_applying[id] = os.clock()
+    if safe(k.door.call, k.door, "IsLocked") == true then pcall(k.door.call, k.door, "SetInnerLock", false, false, false) end
+    local ok = pcall(k.bt.call, k.bt, "setCurrentNode(System.String, System.UInt32, via.behaviortree.SetNodeInfo)", "End", 0, nil)
+    log(string.format("key door %s: used here too (%s): %s -> End, ok=%s", id, why, k.node, tostring(ok)))
+    return ok
+end
+local kd_t = 0
+local function poll_keydoors(now)
+    if now - kd_t < 0.5 then return end
+    kd_t = now
+    local settled = coop8_settled == nil or coop8_settled(now) == true
+    for id, k in pairs(keydoors_now()) do
+        local was = G.kd_state[id]
+        G.kd_state[id] = k.node
+        local applied = G.kd_applying[id] and now - G.kd_applying[id] < 10
+        if coop8_gimmicks_keydoor_send(was, k.node, applied, settled) and coop8_send_event then
+            coop8_send_event("keydoor " .. id)
+            log("key door " .. id .. ": used here, told the friend")
+        end
+        local p = G.kd_pending[id]
+        if p and (now - p > KD_PENDING_FOR or (slot_ready(now, nil) and end_keydoor(id, k, "friend's, waited for it"))) then G.kd_pending[id] = nil end
+    end
+end
+coop8_resync_providers[#coop8_resync_providers + 1] = function()
+    if coop8_gimmicks_gen ~= GEN then return nil end
+    local out, seen = {}, {}
+    for id, k in pairs(keydoors_now()) do
+        seen[id] = true
+        if k.node == "End" then out[#out + 1] = "keydoor " .. id end
+    end
+    for id, node in pairs(G.kd_state) do if node == "End" and not seen[id] then out[#out + 1] = "keydoor " .. id end end
+    return out
+end
+coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
+    if coop8_gimmicks_gen ~= GEN then return end
+    local id = text:match("^keydoor (%S+)$")
+    if not id then return end
+    local now = os.clock()
+    local k = keydoors_now()[id]
+    if not (k and slot_ready(now, nil) and end_keydoor(id, k, "friend's")) then G.kd_pending[id] = now end
+end
+
+-- Prop successes (playtest 2026-12-19, the castle cellar's lantern puzzle: "it didn't show the fire when the other
+-- person lit it"). A lit fire point (sm80_196_FirePoint_00_Ignition2) is its PropsConfigure status GimmickSuccess
+-- going 0 -> 1, with no tree to share: only the world check carried it, 10+ s later and never while a player stood
+-- near. Now each game sends its own props' successes as they happen and takes the friend's with the game's own
+-- PropsOrder.PropsSuccessGimmickSet (the world check's fix), forward only. Crates are left to their own way ("crate").
+-- (bot B, castle: 75 PropsConfigure, 2 ms to read them all: looked at once a second)
+-- Its Broken (a window shot in the fight there didn't break here, same playtest; the castle's windows are such props,
+-- sm83_274_DomiWindow_00_Break) goes the same way, with the game's PropsOrder.PropsBreakSet (the world check's fix).
+--   gsuccess <id>      a prop's success there (id: "<set model>@<x,y,z>")
+--   gbroken <id>       a prop broken there
+G.gs_state, G.gs_pending, G.gs_applying = G.gs_state or {}, G.gs_pending or {}, G.gs_applying or {}
+G.gb_state, G.gb_pending = G.gb_state or {}, G.gb_pending or {}
+function coop8_gimmicks_success_send(was, now_ok, applied_here, settled)
+    return was == false and now_ok == true and not applied_here and settled == true
+end
+local function successes_now()
+    local out = {}
+    local box = sdk.typeof("app.PropsBreakItemBoxParam")
+    for _, c in ipairs(find_all("app.PropsConfigure") or {}) do
+        pcall(function()
+            local go = c:call("get_GameObject")
+            local name = go:call("get_Name")
+            if not name:match("^sm%d+_") or name:match("c%d+e%d+") or go:call("getComponent(System.Type)", box) then return end
+            local st = c:call("get_status")
+            if not st then return end
+            local p = go:call("get_Transform"):call("get_Position")
+            -- two copies under one name and place (a pooled prop's stale copy, as crates): the lit one counts, so the
+            -- pair never reads lit, unlit, lit by the list's order (bots 2026-12-19: the castle's windows read unlit,
+            -- then lit, right after a load)
+            local id = string.format("%s@%.1f,%.1f,%.1f", name:gsub("%s", "_"), p.x, p.y, p.z)
+            local ok, br = st:get_field("GimmickSuccess") == true, st:get_field("Broken") == true
+            local e = out[id]
+            if not e then out[id] = { c = c, ok = ok, br = br }
+            else
+                if ok and not e.ok then e.ok, e.c = true, c end
+                if br and not e.br then e.br, e.cb = true, c end
+            end
+        end)
+    end
+    return out
+end
+local function set_success(id, s, why)
+    if s.ok then return true end
+    G.gs_applying[id] = os.clock()
+    local order = safe(s.c.call, s.c, "get_order")
+    local ok = order ~= nil and pcall(order.call, order, "PropsSuccessGimmickSet", true)
+    log(string.format("prop %s: success here too (%s), ok=%s", id, why, tostring(ok)))
+    return ok
+end
+local function set_broken(id, s, why)
+    if s.br then return true end
+    G.gs_applying[id] = os.clock()
+    local order = safe(s.c.call, s.c, "get_order")
+    local ok = order ~= nil and pcall(order.call, order, "PropsBreakSet", true, true, false, false)
+    log(string.format("prop %s: broken here too (%s), ok=%s", id, why, tostring(ok)))
+    return ok
+end
+local gs_t = 0
+local function poll_successes(now)
+    if now - gs_t < 1.0 then return end
+    gs_t = now
+    local settled = settled_now()
+    for id, s in pairs(successes_now()) do
+        local was = G.gs_state[id]
+        G.gs_state[id] = s.ok
+        local applied = G.gs_applying[id] and now - G.gs_applying[id] < 10
+        if coop8_gimmicks_success_send(was, s.ok, applied, settled) and coop8_send_event then
+            coop8_send_event("gsuccess " .. id)
+            log("prop " .. id .. ": success here, told the friend")
+        end
+        local p = G.gs_pending[id]
+        if p and (now - p > KD_PENDING_FOR or (slot_ready(now, nil) and set_success(id, s, "friend's, waited for it"))) then G.gs_pending[id] = nil end
+        local wb = G.gb_state[id]
+        G.gb_state[id] = s.br
+        if coop8_gimmicks_success_send(wb, s.br, applied, settled) and coop8_send_event then
+            coop8_send_event("gbroken " .. id)
+            log("prop " .. id .. ": broken here, told the friend")
+        end
+        local pb = G.gb_pending[id]
+        if pb and (now - pb > KD_PENDING_FOR or (slot_ready(now, nil) and set_broken(id, s, "friend's, waited for it"))) then G.gb_pending[id] = nil end
+    end
+end
+coop8_resync_providers[#coop8_resync_providers + 1] = function()
+    if coop8_gimmicks_gen ~= GEN then return nil end
+    local out, seen = {}, {}
+    for id, s in pairs(successes_now()) do
+        seen[id] = true
+        if s.ok then out[#out + 1] = "gsuccess " .. id end
+        if s.br then out[#out + 1] = "gbroken " .. id end
+    end
+    for id, ok in pairs(G.gs_state) do if ok == true and not seen[id] then out[#out + 1] = "gsuccess " .. id end end
+    for id, br in pairs(G.gb_state) do if br == true and not seen[id] then out[#out + 1] = "gbroken " .. id end end
+    return out
+end
+coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
+    if coop8_gimmicks_gen ~= GEN then return end
+    local kind, id = text:match("^g(%l+) (%S+)$")
+    if not (id and (kind == "success" or kind == "broken")) then return end
+    local now = os.clock()
+    local s = successes_now()[id]
+    if kind == "success" then
+        if not (s and slot_ready(now, nil) and set_success(id, s, "friend's")) then G.gs_pending[id] = now end
+    elseif not (s and slot_ready(now, nil) and set_broken(id, s, "friend's")) then G.gb_pending[id] = now end
+end
+
 -- The looks take turns, one turn a frame (2026-11-30, profile: all came due on the same frame twice a second, one
 -- hitch of up to 40 ms): the slots with the props' trees, the props' registers and what changed (the frame after:
 -- the slots still come first, a gate's own opening follows them, so "useslot" goes out before its motion state's
@@ -1145,6 +1365,10 @@ re.on_frame(function()
     if turn == 1 then
         ok, err = pcall(poll_slots, os.clock())
         if not ok then log("slot poll error: " .. tostring(err)) end
+        ok, err = pcall(poll_keydoors, os.clock())
+        if not ok then log("key door poll error: " .. tostring(err)) end
+        ok, err = pcall(poll_successes, os.clock())
+        if not ok then log("prop success poll error: " .. tostring(err)) end
         ok, err = pcall(poll, os.clock())
         if not ok then log("poll error: " .. tostring(err)) end
     elseif turn == 2 then

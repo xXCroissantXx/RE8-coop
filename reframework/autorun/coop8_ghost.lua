@@ -239,6 +239,11 @@ local PARTS = {   -- root first; the others follow its joints (SameJointsConstra
 --            cutscenes' lists): his face stays still, behind his dark glasses
 --   lift     m the root stands above the friend's place: Ethan's clips put the hip at Ethan's height, so a character
 --            with longer legs stood in the floor (the ankles' height in the stand clip against the bind pose)
+--   scale    the root's scale: each character as tall as Ethan, so his clips' hands land where his do (playtest
+--            2026-12-19: Heisenberg's hands missed drawers and the sink's tap; bots, Ethan's stand clip: heads 1.676 m
+--            Chris, 1.649 Heisenberg, 1.593 Ethan, 1.542 Rose; right hands +6.6, +7.6, 0, -8.1 cm). scale and lift
+--            are solved from the joints' heights over the root (head h, feet f) against Ethan's (H 1.593, F 0.113):
+--            scale = (H - F) / (h - f), lift = F - f * scale (t_look_height.py)
 --   flare    { bone, degrees }: a coat on a chain doesn't drape over what is under it as the game's cloth does (Chris's
 --            holster showed through his coat, owner 2026-11-30): each strand's coat_N_<bone> is turned outward from the
 --            hip by that much before drawing (8 degrees covered it on bot B; 14 flared the coat too wide)
@@ -276,12 +281,12 @@ COOP8_LOOKS = {
     { key = "chris_coat", name = "Chris (coat)", group = "Chris", short = "Coat", dir = "character/ch/ch09/3000/",
       parts = { "3000/ch09_3000_body", "3001/ch09_3001_gpucloth", "3020/ch09_3020_face", "3030/ch09_3030_eyes", "3040/ch09_3040_hair" },
       chain = "character/ch/ch09/3000/3000/ch09_3000.chain", part_chain = { [2] = GALLERY_COAT }, flare = { 1, 8 },
-      facial = { 3, "character/ch/animation/ch09_3000/motbank/ch09_3000_facial.motbank" }, lift = 0.053,
+      facial = { 3, "character/ch/animation/ch09_3000/motbank/ch09_3000_facial.motbank" }, lift = 0.0621, scale = 0.9433,
       bank = CHRIS_BANK, bank_types = CHRIS_BANK_TYPES, hold = CHRIS_HOLD },
     -- (his eyes: the coat's; the tactical gear's own folder has none, and he had none, owner 2026-11-30)
     { key = "chris_gear", name = "Chris (tactical gear)", group = "Chris", short = "Tactical gear", dir = "character/ch/ch09/",
       parts = { "3200/3200/ch09_3200_body", "3200/3220/ch09_3220_face", "3000/3030/ch09_3030_eyes", "3200/3240/ch09_3240_hair" },
-      facial = { 2, "character/ch/animation/ch09_3000/motbank/ch09_3000_facial.motbank" }, lift = 0.053,
+      facial = { 2, "character/ch/animation/ch09_3000/motbank/ch09_3000_facial.motbank" }, lift = 0.0621, scale = 0.9433,
       bank = CHRIS_BANK, bank_types = CHRIS_BANK_TYPES, hold = CHRIS_HOLD },
     { key = "chris_nv", name = "Chris (night vision)", group = "Chris", short = "Night vision", dir = "_ge/character/ch/ch01/2100/",
       parts = { "2101/ch01_2101_upperbody", "2102/ch01_2102_lowerbody", "2120/ch01_2120_head", "2140/ch01_2140_hair",
@@ -293,13 +298,13 @@ COOP8_LOOKS = {
       parts = { "6000/ch01_6000_body", "6001/ch01_6001_jacket", "6004/ch01_6004_slingbelt", "6020/ch01_6020_rose_face",
           "6030/ch01_6030_rose_eyes", "6040/ch01_6040_hair", "6050/ch01_6050_hand_r", "6060/ch01_6060_hand_l" },
       chain = "_ge/character/ch/ch01/6000/6000/ch01_6000_player.chain", jcns = { "_ge/character/ch/ch01/6000/6000/ch01_6000.jcns" },
-      facial = { 4, "_ge/character/ch/animation/ch01_6000/motbank/ch01_6000_facial.motbank" }, lift = -0.028,
+      facial = { 4, "_ge/character/ch/animation/ch01_6000/motbank/ch01_6000_facial.motbank" }, lift = -0.0084, scale = 1.0200,
       hair = { 6, { 0.70, 0.53, 0.36 }, { DissolveThreshold = 0.15 } },
       bank = "_ge/character/ch/animation/ch01_6000/motbank/ch01_6000bank.motbank", bank_types = { [0] = true, [100] = true, [115] = true, [200] = true } },
     { key = "heisenberg", name = "Heisenberg", dir = "character/ch/ch03/5000/",
       parts = { "5000/ch03_5000_body", "5001/ch03_5001_gpucloth", "5020/ch03_5020_face", "5030/ch03_5030_eyes",
           "5040/ch03_5040_hair", "5050/ch03_5050_glasses" },
-      chain = "character/ch/ch03/5000/5040/ch03_5040.chain", part_chain = { [2] = GALLERY_COAT }, lift = 0.067,
+      chain = "character/ch/ch03/5000/5040/ch03_5040.chain", part_chain = { [2] = GALLERY_COAT }, lift = 0.0637, scale = 0.9667,
       hair = { 5, { 0.30, 0.22, 0.16 } } },
 }
 -- the character with this key; Ethan for nil or a key this version doesn't know (a newer version's character)
@@ -381,6 +386,15 @@ local function destroy_ghost()
 end
 coop8_ghost_destroy = destroy_ghost
 -- For coop8_weapons.lua: the friend's body (root object) and whether it is shown right now.
+-- (playtest 2026-12-19) The friend's body is built only once our game is settled in play: built while the friend's
+-- game was still loading the host's New Game, its standing clip never bound and it stayed hidden for 30 s. In every
+-- log (both bots, both players) a clip binds in the frame it is asked or never: a body still unbound after
+-- BIND_GIVEUP s is built again (it bound at once the second time), not after 30 s.
+coop8_ghost_BIND_GIVEUP = 5
+function coop8_ghost_build_ok(samples, settled) return (samples or 0) > 0 and settled == true end
+function coop8_ghost_bind_giveup(t_build, now)
+    return t_build ~= nil and now >= t_build and now - t_build > coop8_ghost_BIND_GIVEUP
+end
 function coop8_ghost_body()
     if coop8_ghost_gen ~= GEN or not G.root then return nil, false end
     return G.root, G.shown == true
@@ -731,6 +745,8 @@ local function build_ghost(player)
         G.objs[#G.objs + 1] = go
         if i == 1 then
             G.root, G.rtr = go, go:call("get_Transform")
+            local sc = c and c.scale or 1.0                           -- (a character's scale, COOP8_LOOKS)
+            if sc ~= 1.0 then safe(G.rtr.call, G.rtr, "set_LocalScale", Vector3f.new(sc, sc, sc)) end
         else
             local tr = go:call("get_Transform")
             safe(tr.call, tr, "set_Parent", G.rtr)
@@ -890,6 +906,7 @@ end
 -- during a cutscene (the game shows its own Ethan in them) and when this script goes.
 local SELF = { key = nil, objs = {}, res = {}, player = nil, off = {}, wait_t0 = 0, probe_t = 0 }
 local function self_show_ethan()
+    SELF.hiding = false
     for _, m in ipairs(SELF.off) do pcall(m.call, m, "set_Enabled", true) end
     SELF.off = {}
 end
@@ -905,14 +922,33 @@ pcall(re.on_script_reset, function()
     pcall(self_off)
 end)
 -- our player's third-person Ethan meshes off (kept, to be switched on again); again each frame if the game drew them
+-- (playtest 2026-12-19, "after most cutscenes ethan model would show back up and overlap") Taken only once, as a scene
+-- ended, a mesh the game still had off then and switched on a moment later was never taken: Ethan stood in our
+-- character. Now our player's meshes are looked at again twice a second, and a third-person one that is on is taken too.
 local function self_hide_ethan(player)
-    if #SELF.off == 0 then          -- (only those the game has on: the ones it has off stay off when we switch ours on)
-        for path, m in pairs(meshes_of(player)) do
-            if path:find(TPS, 1, true) and safe(m.call, m, "get_Enabled") ~= false then SELF.off[#SELF.off + 1] = m end
+    local now = os.clock()
+    if #SELF.off == 0 or not SELF.off_t or now - SELF.off_t > 0.5 or now < SELF.off_t then
+        SELF.off_t = now
+        local have = {}
+        for _, m in ipairs(SELF.off) do have[m] = true end
+        for path, m in pairs(meshes_of(player)) do      -- (only those the game has on: the ones it has off stay off when
+            if not have[m] and path:find(TPS, 1, true) and safe(m.call, m, "get_Enabled") ~= false then  -- we switch ours on)
+                SELF.off[#SELF.off + 1] = m
+            end
         end
     end
     for _, m in ipairs(SELF.off) do if safe(m.call, m, "get_Enabled") ~= false then pcall(m.call, m, "set_Enabled", false) end end
+    SELF.hiding = true
 end
+-- (bot A 2026-12-19) The game can switch Ethan's hair and face on in every frame, before drawing it (seen after a
+-- cutscene, and after a third-person load: at PrepareRendering on in 120 of 120 frames) - switched off only in
+-- on_frame, after the frame was drawn, his head showed in our character's. So they are switched off again just before
+-- the frame is drawn too, while our character shows (SELF.hiding: set by update_self in play only; a load's new
+-- player clears it).
+pcall(re.on_pre_application_entry, "PrepareRendering", function()
+    if coop8_ghost_gen ~= GEN or not SELF.hiding then return end
+    for _, m in ipairs(SELF.off) do if safe(m.call, m, "get_Enabled") == true then pcall(m.call, m, "set_Enabled", false) end end
+end)
 local function self_ask_files(c, now)
     for _, r in ipairs(SELF.res) do pcall(r.release, r) end
     SELF.res, SELF.res_key, SELF.wait_t0, SELF.failed = {}, c.key, now, nil
@@ -1028,15 +1064,15 @@ local function self_build(c, player, folder)
 end
 local function update_self(player, now)
     -- not while a load or scene change runs (the parts and our player's meshes go with it: calls on them throw)
-    if coop8_in_play and not coop8_in_play() then return end
+    if coop8_in_play and not coop8_in_play() then SELF.hiding = false return end
     local stm = sdk.get_managed_singleton("app.SceneTransitionManager")
-    if stm and safe(stm.call, stm, "get_isRunningTransition") == true then return end
+    if stm and safe(stm.call, stm, "get_isRunningTransition") == true then SELF.hiding = false return end
     local addr = safe(player.get_address, player)
     if SELF.player and SELF.player ~= addr then
         -- a new player object (a load): our parts went with the old one, and so did the meshes we had switched off;
         -- forgotten without calling them (each call on a gone object is an engine exception line, t_load_quiet.py)
         SELF.objs, SELF.off, SELF.key, SELF.player, SELF.face, SELF.rtr, SELF.show_t, SELF.in_scene, SELF.hair = {}, {}, nil, nil, nil, nil, nil, nil, nil
-        SELF.head, SELF.head_hidden = {}, false
+        SELF.head, SELF.head_hidden, SELF.hiding = {}, false, false
         SELF.wait_t0, SELF.failed = now, nil          -- (its own wait, as the friend's body gets: review 2026-11-30)
     end
     local c = coop8_my_look and coop8_look_by_key(coop8_my_look) or nil
@@ -1148,8 +1184,15 @@ local function arms_bank(clip, bank_type)
     if safe(h.db.call, h.db, "hasDynamicMotion", HOLD_BANK, clip, 0) == true then return HOLD_BANK, false end
     return 0, true
 end
+-- (playtest 2026-12-19: the karambit's and the rocket pistol's moves didn't show) Chris's bonus weapons' own weapon
+-- types aren't in the bank of a game that doesn't own them (bots, every character: type 300 - the Gyrojet - has no
+-- fire clip 2150/2153, 310 - the karambit - no swing 2150; 320 and 330, the USM-AI's and the Dragoon's, play): the
+-- friend's poses of those types play Ethan's handgun's and knife's.
+coop8_ghost_TYPE_ALIAS = { [300] = 100, [310] = 30 }
+function coop8_ghost_bank_alias(bt) return bt and coop8_ghost_TYPE_ALIAS[bt] or bt end
 function coop8_ghost_upper(clip, bank_type)
     if coop8_ghost_gen ~= GEN or not G.motion or not G.change then return false end
+    bank_type = coop8_ghost_bank_alias(bank_type)
     local layer = safe(G.motion.call, G.motion, "getLayer", 1)
     if not layer then return false end
     use_bank_for(bank_type)
@@ -1385,6 +1428,7 @@ local LEGS_TYPE0_ONLY = { [2300] = true, [2301] = true, [2302] = true, [2303] = 
 -- the legs flicked into a drop the game eases into over 20 frames, smooth: R_Shin 13 degrees a frame, the friend's own
 -- under 4; crossfading, the drop's 40-frame loop wrapped under the landing: 12 in a frame). Without: 4, linear, cross.
 function coop8_ghost_legs(clip, bank_type, hold_frame, blend, curve, mode)
+    bank_type = coop8_ghost_bank_alias(bank_type)
     if coop8_ghost_gen ~= GEN or not G.motion then return false end
     if clip == nil then
         G.legs_action, G.legs_hold, G.legs_blend, G.legs_curve, G.legs_mode = nil, nil, nil, nil, nil
@@ -1927,7 +1971,7 @@ re.on_frame(function()
         end
 
         if G.state == "none" then
-            if #buf > 0 then build_ghost(player) end
+            if coop8_ghost_build_ok(#buf, coop8_settled == nil or coop8_settled(now)) then build_ghost(player) end
             return
         end
         if G.state == "waiting_clip" then
@@ -1940,7 +1984,9 @@ re.on_frame(function()
                     -- First person: the clip lists aren't in memory yet (nothing else uses them) and the first
                     -- request finds nothing (2026-11-29: clip 10, EndFrame 0): ask again until one binds.
                     G.cur_clip = nil
-                    if now - G.t_build > 30 then log("stand clip never bound: removing the ghost"); destroy_ghost() end
+                    if coop8_ghost_bind_giveup(G.t_build, now) then
+                        log("stand clip never bound: built again"); destroy_ghost()
+                    end
                 end
             elseif now - G.t_build > 20 then
                 log("animation bank never loaded: removing the ghost"); destroy_ghost()

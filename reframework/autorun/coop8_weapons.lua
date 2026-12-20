@@ -116,6 +116,10 @@ local function read_my_gun()
     return { go = wgo, addr = safe(wgo.get_address, wgo), name = safe(wgo.call, wgo, "get_Name"), path = path, res = res,
         joint = coop8_weapons_joint_name(joint), lp = lp, lr = lr }
 end
+-- A story prop in our hand (it06: the handcuffs of Chapter 2_1's chase, playtest 2026-12-19): the game is running its
+-- own sequence, which the story and the inventory hold are left to (coop8_story_push_ok, coop8_items_hold_letgo_ok)
+function coop8_weapons_held_prop(path) return type(path) == "string" and path:find("/it06/") ~= nil end
+function coop8_weapons_holding_prop() return coop8_weapons_gen == GEN and coop8_weapons_held_prop(my.path) end
 local equip_t = 0
 local function poll_equip(now)
     if now - equip_t < 0.3 then return end
@@ -675,6 +679,7 @@ local function build_gun(info)
     local e = F.cache[key]
     if e and e.go and safe(e.go.call, e.go, "get_Transform") then
         F.go, F.fx, F.snd, F.motion, F.posed, F.clip, F.entry = e.go, e.fx, e.snd, e.motion, e.posed, e.clip, e
+        F.try, F.no_pose_said, F.asked = 0, nil, nil
         set_parts(F.go, (W.parts or {})[info.name])
         return
     end
@@ -737,7 +742,7 @@ local function build_gun(info)
             local sl = src and safe(src.call, src, "getLayer", 0) or nil
             local clip = sl and safe(sl.call, sl, "get_MotionID") or 5
             if clip == nil or clip >= 4294967295 then clip = 5 end
-            F.motion, F.clip, F.posed = mo, clip, false
+            F.motion, F.clip, F.posed, F.try, F.no_pose_said, F.asked = mo, clip, false, 0, nil, nil
         end
       end
     end
@@ -815,17 +820,48 @@ for _, m in ipairs(sdk.find_type_definition("via.motion.TreeLayer"):get_methods(
     if m:get_name() == "changeMotion" and #(m:get_param_types() or {}) == 6 then change = m end
 end
 -- pose the gun once its bank is active (the friend's body does the same)
+-- (playtest 2026-12-19: the Dragoon and the USM-AI never showed) A gun built from the friend's paths may have no clip 5:
+-- the USM-AI's bank (ri3117.motbank) has clips 2, 4, 10, 20, the Dragoon's (ri3113.motbank) 10 and 20 (bot B, one id a
+-- frame). Its clip is tried first, then these; another clip than its own is held at its first frame (a gun at rest,
+-- whatever the clip does after). Posed = in the frame after the change, the layer plays the clip asked for (its id,
+-- EndFrame > 0): the id changes at once even for a clip the bank hasn't, EndFrame only a frame later (bot B: read in
+-- the same frame, the Gyrojet "played" clip 4, which it hasn't, on clip 5's EndFrame).
+local POSE_TRY = { 4, 2, 10, 20, 0, 1, 3 }
+function coop8_weapons_pose_try(own, i)
+    if i <= 0 then return own end
+    local n = 0
+    for _, c in ipairs(POSE_TRY) do
+        if c ~= own then n = n + 1 if n == i then return c end end
+    end
+    return nil
+end
 local function pose_gun()
     if not F.motion or F.posed or not change then return end
     local active = tonumber(safe(F.motion.call, F.motion, "getActiveMotionBankCount") or 0) or 0
     if active <= 0 then return end
     local layer = safe(F.motion.call, F.motion, "getLayer", 0)
     if not layer then return end
-    if pcall(change.call, change, layer, 0, F.clip, 0.0, 0.0, 2, 0) then
-        safe(layer.call, layer, "set_Speed", 1.0)
+    F.try = F.try or 0
+    if F.asked then                                -- the clip asked for last frame: does it play?
+        local clip = F.asked
+        F.asked = nil
         local endf = tonumber(safe(layer.call, layer, "get_EndFrame") or 0) or 0
-        if endf > 0 then F.posed = true if F.entry then F.entry.posed = true end log("friend's weapon posed (clip " .. F.clip .. ")") end
+        if endf > 0 and safe(layer.call, layer, "get_MotionID") == clip then
+            safe(layer.call, layer, "set_Speed", clip == F.clip and 1.0 or 0.0)
+            local own = clip == F.clip
+            F.posed, F.clip = true, clip
+            if F.entry then F.entry.posed, F.entry.clip = true, clip end
+            log("friend's weapon posed (clip " .. clip .. (own and "" or ", its bank has no clip 5: held still") .. ")")
+            return
+        end
     end
+    local clip = coop8_weapons_pose_try(F.clip, F.try)
+    if clip == nil then
+        if not F.no_pose_said then F.no_pose_said = true log("friend's weapon: no clip of its bank plays here: not shown") end
+        return
+    end
+    F.try = F.try + 1
+    if pcall(change.call, change, layer, 0, clip, 0.0, 0.0, 2, 0) then F.asked = clip end
 end
 local function qmul(a, b)
     return Quaternion.new(a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z, a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,

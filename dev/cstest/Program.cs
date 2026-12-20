@@ -1221,6 +1221,33 @@ static class Tests
             finally { try { System.IO.Directory.Delete(dir, true); } catch (Exception) { } }
             return bad;
         });
+        Run("rx_write_while_lua_reads_it", () =>
+        {
+            // playtest 2026-12-19: ~28000 "io error ... Access to the path is denied" in 1.5 h in the owner's game, every
+            // one ending that pass's quick loop (our moves and Steam's packets waited for the next pass). Lua reads
+            // coopnet_rx.txt 30 times a second; while it has the file open, replacing it is refused. That's no error:
+            // the write waits (what was new is kept) for the next quick step, and the rest of the step goes on.
+            var bad = new List<string>();
+            var dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "cstest_rxbusy_" + Guid.NewGuid().ToString("N"));
+            System.IO.Directory.CreateDirectory(dir);
+            try
+            {
+                var path = System.IO.Path.Combine(dir, "rx.txt");
+                System.IO.File.WriteAllText(path, "old\n");
+                CoopNet.OnPacket(U("R8E1door 88 1"), "t", 1);
+                long busy0 = CoopNet.RxBusy;
+                using (var held = new System.IO.FileStream(path, System.IO.FileMode.Open, System.IO.FileAccess.Read, System.IO.FileShare.ReadWrite))
+                {
+                    try { CoopNet.WriteRxIfDirty(path); }
+                    catch (Exception e) { bad.Add("a write while Lua reads threw " + e.GetType().Name); }
+                }
+                Expect(bad, CoopNet.RxBusy == busy0 + 1, "the refused write wasn't counted as a wait (" + (CoopNet.RxBusy - busy0) + ")");
+                CoopNet.WriteRxIfDirty(path);
+                Expect(bad, System.IO.File.ReadAllText(path).Contains("door 88 1"), "what was new was lost after the refused write");
+            }
+            finally { try { System.IO.Directory.Delete(dir, true); } catch (Exception) { } }
+            return bad;
+        });
         Run("rx_write_retried_and_oversized_dropped", () =>
         {
             var bad = new List<string>();

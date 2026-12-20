@@ -537,6 +537,10 @@ end
 -- waited for her. So a waiting "...Main" step that came within STEP_BATCH s of the first waiting step (of another flow)
 -- goes first; the other is then usually already where the friend is.
 local STEP_BATCH = 2.0
+-- (playtest 2026-12-19) Not while our player holds a story prop (the cuffs of the chase, c02_1_Main 1400): moved on the
+-- friend's word, the chase's own end was cut short and the cuffs never came off. The friend's step waits (and is
+-- usually reached by our own game meanwhile).
+function coop8_story_push_ok(holding_prop) return holding_prop ~= true end
 function coop8_story_pick_pending(list)
     local h = list[1]
     if not h or h.name:find("Main$") then return 1 end
@@ -667,6 +671,11 @@ local function poll_flow(now)
         -- pressed F after loading into the barn siege and got three story steps in 0.5 s, with 14 props and a lycan's
         -- death in the same second, and crashed 0.6 s later.
         if not coop8_settled(now) then return end
+        if not coop8_story_push_ok(coop8_weapons_holding_prop and coop8_weapons_holding_prop() == true) then
+            if not p.prop_said then p.prop_said = true log("flow " .. p.name .. ": our player holds a story prop, the friend's " .. p.node .. " waits") end
+            p.t = now                -- (its 90 s don't run out while we play our own sequence)
+            return
+        end
         if p.pushed_from ~= f.node or now - (p.pushed_t or 0) > 5 then      -- once per node; again if nothing moved for 5 s
             p.pushed_from, p.pushed_t = f.node, now
             flow_applying[p.name] = next_of(f.bt, f.node)

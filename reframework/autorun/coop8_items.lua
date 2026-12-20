@@ -715,6 +715,9 @@ function coop8_items_inv_hold_due(H, now, held, plain, ok)
     H.done = true
     return true
 end
+-- (playtest 2026-12-19) Never while our player holds a story prop: the handcuff chase holds the inventory shut too, and
+-- the hold was let go mid-chase.
+function coop8_items_hold_letgo_ok(holding_prop) return holding_prop ~= true end
 local function plain_play(now)
     if coop8_in_play and not coop8_in_play() then return false end
     if coop8_settled and not coop8_settled(now) then return false end
@@ -743,6 +746,7 @@ re.on_frame(function()
     local held = n > 0 or lock
     local plain = held and plain_play(now)
     local ok = held and chapter() == "Chapter2_1" and (total_of(KNIFE_ID) or 0) > 0
+        and coop8_items_hold_letgo_ok(coop8_weapons_holding_prop and coop8_weapons_holding_prop() == true)
     if coop8_items_inv_hold_due(I.inv_hold, now, held, plain, ok) then
         for _ = 1, n do safe(core.call, core, "requestAcceptOpenInventory") end
         if lock then safe(core.call, core, "disableLockRestrainInventory") end
@@ -929,6 +933,9 @@ local function put_on_ground(e, rot)
     if not RequestEnemyDrop then return false end
     local at = Vector3f.new(e.x, e.y + 0.05, e.z)
     rot = rot or Quaternion.new(1, 0, 0, 0)
+    -- (it goes through ChooseEnemyDrop too, which keeps its item: let through, not held as an enemy's pick, below)
+    local XA = coop8_items_edrops
+    if XA and XA.allow then XA.allow[#XA.allow + 1] = { x = e.x, z = e.z, t = os.clock() } end
     local ok, h = pcall(RequestEnemyDrop.call, RequestEnemyDrop, holder, e.id, e.n, at, rot, at, rot, false, 0.0, false)
     return ok and h ~= nil
 end
@@ -1098,6 +1105,178 @@ re.on_frame(function()
     if not ok then log("friend's drop error: " .. tostring(err)) end
     ok, err = pcall(ground_steps, now)
     if not ok then log("ground drop error: " .. tostring(err)) end
+end)
+
+-- Matching enemy drops (owner 2026-12-19: "sometimes an enemy would drop lei for my friend and then it would be scrap
+-- for me can those match?" - each picks up their own copy). An enemy's drop is picked by each game for its own player's
+-- bag (bot B, a lycan's death: ItemSpawnInfoHolder.RequestEnemyDrop(request), then ChooseEnemyDrop(request, inventory,
+-- ref item, ref count) picks from the drop table, "2-1_Lyacan"; the pick isn't on the request, so it can't be swapped
+-- there). So the host's game picks, and tells where its drop came out; a guest's game, with the friend there, skips its
+-- own pick (ChooseEnemyDrop answers false: nothing comes out, bot B) and drops the host's item at its own enemy's spot
+-- with the 9-argument RequestEnemyDrop (the discards' way: only an item its area's drop pool holds). With no word from
+-- the host in EDROP_WAIT s (the enemy not out there) or the item not in our pool, our game rolls its own after all
+-- (RequestEnemyDrop(table name, ...), which goes through ChooseEnemyDrop again: let through by its spot).
+--   edrop <item id> <count> <x> <y> <z>     the host's: an enemy's drop came out there (the enemy's spot)
+local EDROP_R, EDROP_WAIT, EDROP_PAIR, EDROP_KEEP, EDROP_LOOK = 4.0, 3.0, 6.0, 10.0, 0.25
+local X = coop8_items_edrops or {}
+coop8_items_edrops = X
+X.held, X.host, X.chosen, X.allow = X.held or {}, X.host or {}, X.chosen or {}, X.allow or {}
+function coop8_items_edrop_hold(friend_here, host, allowed)
+    return friend_here == true and host ~= true and allowed ~= true
+end
+function coop8_items_edrop_step(h, list, now)
+    for i, d in ipairs(list) do
+        if not d.used and (d.x - h.x) ^ 2 + (d.y - h.y) ^ 2 + (d.z - h.z) ^ 2 <= EDROP_R * EDROP_R and math.abs(d.t - h.t) <= EDROP_PAIR then
+            return "host", i
+        end
+    end
+    if now - h.t >= EDROP_WAIT then return "own" end
+    return "wait"
+end
+local function edrop_host() return coop8_enemies_is_host == nil or coop8_enemies_is_host() == true end
+local function friend_here(now) return coop8_friend_pos ~= nil and coop8_friend_pos(now) ~= nil end
+-- (in the game's ChooseEnemyDrop, through the hook below) true: our pick is held, the call skipped
+function coop8_items_edrop_pre(args)
+    X.last = nil
+    if coop8_items_gen ~= GEN then return false end
+    local req = sdk.to_managed_object(args[3])
+    local p = req and req:get_field("ItemSpawnPosition")
+    if not p then return false end
+    local now = os.clock()
+    X.last = { x = p.x, y = p.y, z = p.z, t = now }
+    local allowed = false
+    for i = #X.allow, 1, -1 do
+        local a = X.allow[i]
+        if now - a.t > 3 then table.remove(X.allow, i)
+        elseif (a.x - p.x) ^ 2 + (a.z - p.z) ^ 2 < 0.5 then allowed = true table.remove(X.allow, i) end
+    end
+    if not coop8_items_edrop_hold(friend_here(now), edrop_host(), allowed) then return false end
+    X.held[#X.held + 1] = { x = p.x, y = p.y, z = p.z, t = now, q = req:get_field("ItemSpawnRotation"), tbl = req:get_field("DropTableName") }
+    X.last = nil
+    return true
+end
+function coop8_items_edrop_post()
+    if coop8_items_gen ~= GEN or not X.last then return end
+    if edrop_host() and friend_here(X.last.t) then X.chosen[#X.chosen + 1] = X.last end
+    X.last = nil
+end
+if not coop8_edrop_hooked then
+    local td = sdk.find_type_definition("app.ItemSpawnInfoHolder")
+    local mt = nil
+    for _, m in ipairs(td and td:get_methods() or {}) do if m:get_name() == "ChooseEnemyDrop" then mt = m end end
+    if mt then
+        coop8_edrop_hooked = true
+        local skipped = false
+        sdk.hook(mt, function(args)
+            skipped = false
+            local f = coop8_items_edrop_pre
+            if f then
+                local ok, r = pcall(f, args)
+                if ok and r == true then skipped = true return sdk.PreHookResult.SKIP_ORIGINAL end
+            end
+        end, function(r)
+            if skipped then skipped = false return sdk.to_ptr(0) end          -- (nothing picked: nothing comes out)
+            local f = coop8_items_edrop_post
+            if f then pcall(f) end
+            return r
+        end)
+    end
+end
+local roll_m = nil
+local function roll_own(h)
+    local holder = (find_all("app.ItemSpawnInfoHolder") or {})[1]
+    if not holder or not h.tbl then return false end
+    if not roll_m then
+        for _, m in ipairs(holder:get_type_definition():get_methods()) do
+            local ps = m:get_param_types()
+            if m:get_name() == "RequestEnemyDrop" and #ps == 7 and ps[1]:get_name() == "String" then roll_m = m end
+        end
+    end
+    if not roll_m then return false end
+    X.allow[#X.allow + 1] = { x = h.x, z = h.z, t = os.clock() }
+    local at = Vector3f.new(h.x, h.y, h.z)
+    local q = h.q or Quaternion.new(1, 0, 0, 0)
+    local ok, r = pcall(roll_m.call, roll_m, holder, h.tbl, at, q, at, q, false, 0.0)
+    return ok and r ~= nil
+end
+-- every pickup lying in the world, by object and place (a pooled pickup comes out again elsewhere)
+local function all_pickups()
+    local out = {}
+    for _, c in ipairs(find_all("app.InteractItemGet") or {}) do
+        local go = safe(c.call, c, "get_GameObject")
+        local p = go and safe(function() return go:call("get_Transform"):call("get_Position") end)
+        if p then
+            local key = string.format("%s@%.1f,%.1f,%.1f", tostring(safe(go.get_address, go)), p.x, p.y, p.z)
+            out[key] = { c = c, p = p }
+        end
+    end
+    return out
+end
+local function pickup_item(c)
+    local core = safe(c.get_field, c, "ItemCore")
+    local w = core and (safe(core.get_field, core, "<work>k__BackingField") or safe(core.call, core, "get_work"))
+    return w and safe(w.get_field, w, "ItemID"), w and safe(w.get_field, w, "StackSize")
+end
+local edrop_t = 0
+local function edrop_steps(now)
+    if now - edrop_t < EDROP_LOOK then return end
+    edrop_t = now
+    -- the host's: a pickup new since the last look, near an enemy's pick
+    for i = #X.chosen, 1, -1 do if now - X.chosen[i].t > 5 then table.remove(X.chosen, i) end end
+    if #X.chosen > 0 or X.seen or (friend_here(now) and edrop_host()) then
+        local cur = all_pickups()
+        if X.seen then
+            for key, it in pairs(cur) do
+                if not X.seen[key] then
+                    for i, c in ipairs(X.chosen) do
+                        if (it.p.x - c.x) ^ 2 + (it.p.z - c.z) ^ 2 < 2.25 and math.abs(it.p.y - c.y) < 2 then
+                            local id, n = pickup_item(it.c)
+                            if id and n and n > 0 and coop8_send_event then
+                                coop8_send_event(string.format("edrop %d %d %.2f %.2f %.2f", id, n, c.x, c.y, c.z))
+                                log(string.format("enemy's drop here: %s x%d at %.1f %.1f %.1f, told the friend", coop8_items_item_name(id), n, c.x, c.y, c.z))
+                            end
+                            table.remove(X.chosen, i)
+                            break
+                        end
+                    end
+                end
+            end
+        end
+        X.seen = (#X.chosen > 0 or (friend_here(now) and edrop_host())) and cur or nil      -- (only the host looks)
+    end
+    -- a guest's: our held picks
+    for i = #X.host, 1, -1 do if now - X.host[i].t > EDROP_KEEP then table.remove(X.host, i) end end
+    for i = #X.held, 1, -1 do
+        local h = X.held[i]
+        local act, k = coop8_items_edrop_step(h, X.host, now)
+        if act == "host" then
+            local d = X.host[k]
+            d.used = true
+            table.remove(X.held, i)
+            local name = coop8_items_item_name(d.id)
+            if coop8_items_pool_free(d.id) > 0 and put_on_ground({ id = d.id, n = d.n, x = h.x, y = h.y, z = h.z }, h.q) then
+                log(string.format("enemy's drop: the host's %s x%d, here too at %.1f %.1f %.1f", name, d.n, h.x, h.y, h.z))
+            else
+                log(string.format("enemy's drop: the host's %s x%d isn't in our area's drop pool: our own roll, ok=%s", name, d.n, tostring(roll_own(h))))
+            end
+        elseif act == "own" then
+            table.remove(X.held, i)
+            log(string.format("enemy's drop: no word from the host in %.0f s: our own roll at %.1f %.1f %.1f, ok=%s", EDROP_WAIT, h.x, h.y, h.z, tostring(roll_own(h))))
+        end
+    end
+end
+coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
+    if coop8_items_gen ~= GEN then return end
+    local id, n, x, y, z = text:match("^edrop (%d+) (%d+) (%S+) (%S+) (%S+)$")
+    if not id then return end
+    x, y, z = tonumber(x), tonumber(y), tonumber(z)
+    if not (x and y and z) then return end
+    X.host[#X.host + 1] = { id = math.tointeger(tonumber(id)), n = math.tointeger(tonumber(n)), x = x, y = y, z = z, t = os.clock() }
+end
+re.on_frame(function()
+    if coop8_items_gen ~= GEN then return end
+    local ok, err = pcall(edrop_steps, os.clock())
+    if not ok and os.clock() - (X.err_t or -100) > 10 then X.err_t = os.clock() log("enemy drop error: " .. tostring(err)) end
 end)
 
 log("loaded (generation " .. GEN .. ")")

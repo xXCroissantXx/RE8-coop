@@ -202,7 +202,10 @@ E.friend_rank = prev_E and prev_E.friend_rank
 -- Never run from the friend's game (2026-11-30, the owner's castle save: bot A's game took its Duke over from B's, his
 -- AI off and moved by the other game): the Duke (em4070: him and his carriage). His shop is each player's own, so his
 -- AI and his talk belong to the game whose player stands at his counter. He still comes out in both games (espawn).
-local OWN_ONLY = { "/em4070_" }
+-- (playtest 2026-12-19) And Lady D while she walks the castle (em1000: no health, the story's own script moves her):
+-- driven from the friend's game she stood idle in the cellar after the story had walked her own copy out of it.
+-- Each game's Lady D walks by its own script. Her last form (em1230) and the daughters are fought, so they stay shared.
+local OWN_ONLY = { "/em4070_", "/em1000_" }
 local function puppetable(id)
     for _, p in ipairs(OWN_ONLY) do if id:find(p, 1, true) then return false end end
     return true
@@ -392,8 +395,29 @@ end
 -- same lycan out itself and didn't crash. Only that point and the court's em1240_Court_E_04 have this entrance, so a
 -- spawn point whose entrance is "Inspire" is never brought out on the friend's word: each game's own story does it.
 local NO_FORCE = { Inspire = true }
-function coop8_enemies_force_ok(appear)
-    return not NO_FORCE[appear or ""]
+-- (playtest 2026-12-19) Bosses and story characters are never brought out on the friend's word either: each game's
+-- own story brings them out with their script. Brought out that way they had none: the Duke was asked 30 times in the
+-- owner's game and stayed invisible (in the world and in his own cutscene) for the rest of the session; Lady D stood
+-- idle in the cellar, and the friend's game copied her after its own had left by the story; a daughter came out early
+-- and was missing from the scene that brings her out. Their model numbers (boss_survey.txt, the chapter catalogs):
+-- em1000 / em1001 Lady D, em1230 her last form, em1260-em1262 the daughters, em1060 / em1061 Urias, em1300-em1302
+-- Moreau, em1310 Heisenberg, em1320 Miranda, em1330 / em1360 the cult's figures, em1370 Angie, em1380 the baby, and
+-- every em4xxx (the Duke, the villagers). Also anything in a merchant's, NPCs' or boss's folder.
+local STORY_MODELS = { em1000 = true, em1001 = true, em1230 = true, em1260 = true, em1261 = true, em1262 = true,
+    em1060 = true, em1061 = true, em1300 = true, em1301 = true, em1302 = true, em1310 = true, em1320 = true,
+    em1330 = true, em1360 = true, em1370 = true, em1380 = true }
+function coop8_enemies_story_char(id)
+    if type(id) ~= "string" then return false end
+    local folder, name = id:match("^(.-)/([^/]+)$")
+    folder, name = folder or "", name or id
+    local em = name:match("^(em%d%d%d%d)")
+    if em and (STORY_MODELS[em] or em:sub(1, 3) == "em4") then return true end
+    return folder:find("Merchant", 1, true) ~= nil or folder:find("NpcSet", 1, true) ~= nil
+        or folder:find("Boss", 1, true) ~= nil
+end
+function coop8_enemies_force_ok(appear, id)
+    if NO_FORCE[appear or ""] then return false end
+    return not coop8_enemies_story_char(id)
 end
 E.appear = E.appear or {}
 E.no_force = E.no_force or {}
@@ -417,11 +441,13 @@ local function spawn_here(id, l, why)
     if safe(l.info.call, l.info, "get_isSpawned") == true or safe(l.info.call, l.info, "get_isCompleted") == true then return end
     local ap = E.appear[id] or appear_of(l.info)
     if ap ~= "" then E.appear[id] = ap end
-    if not coop8_enemies_force_ok(ap) then
+    if not coop8_enemies_force_ok(ap, id) then
         E.spawn_retry[id] = nil
         if not E.no_force[id] then
             E.no_force[id] = true
-            log("not brought out here (" .. why .. "): " .. id .. " (its entrance, " .. ap .. ", is left to this game's own story)")
+            log("not brought out here (" .. why .. "): " .. id .. (coop8_enemies_story_char(id)
+                and " (a story character: left to this game's own story)"
+                or (" (its entrance, " .. ap .. ", is left to this game's own story)")))
         end
         return
     end
@@ -700,6 +726,7 @@ kill_here = function(e, why)
     e.friend_kill_t = e.applying            -- (a death in the next APPLY_GUARD s is the friend's word: not sent back, see poll)
     allow_death(e)
     rescue_check(e)
+    if coop8_enemies_kill_frees(E.puppets[e.id] ~= nil) then release(e.id, "the friend killed it: its own death plays here") end
     local hp = safe(e.dc.call, e.dc, "get_health") or 0
     e.kill_t = e.applying                   -- (looked at again a moment later: finish_kill)
     -- the game's own damage path, from our player, for more than it has left: it dies with its normal reaction
@@ -1317,9 +1344,17 @@ end
 -- before it follows the friend's: the barn's rallying lycan was made a copy 0.05 s after it came out, 0.45 s before the
 -- friend's game crashed. (e.t0: when validate first saw it, os.clock)
 local PUPPET_SETTLE = 1.0
+-- (playtest 2026-12-19, the castle cellar: an enemy killed here on the friend's word was made a copy 0.05 s later, its
+-- death not yet read, and its AI - which plays its burn to ash - switched off) Nor for KILL_HOLD s after a kill here.
+local KILL_HOLD = 5.0
 function coop8_enemies_can_follow(e, now)
+    local k = math.max(e.kill_t or -1e9, e.friend_kill_t or -1e9)
+    if now - k < KILL_HOLD then return false end
     return e.t0 == nil or now - e.t0 >= PUPPET_SETTLE
 end
+-- A copy the friend killed runs here again before the kill is made: its own AI plays its death (same playtest: the
+-- friend's kills stood there whole in the host's game, no ash).
+function coop8_enemies_kill_frees(is_copy) return is_copy == true end
 coop8_snapshot_handlers = coop8_snapshot_handlers or {}
 coop8_snapshot_handlers[#coop8_snapshot_handlers + 1] = function(lines, t_friend, now)
     if coop8_enemies_gen ~= GEN then return end

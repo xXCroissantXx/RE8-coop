@@ -1856,6 +1856,8 @@ public class CoopNet
     // events (a join's catch-up) right after a link started made it guess wrong, and handle every event here again.
     static readonly int s_rxRun = 1 + (int)(BitConverter.ToUInt32(Guid.NewGuid().ToByteArray(), 4) % 2000000000u);
     static long s_evAck;
+    static long s_rxBusy;
+    internal static long RxBusy => System.Threading.Interlocked.Read(ref s_rxBusy);
     internal static void WriteRxIfDirty(string path)
     {
         string text;
@@ -1893,6 +1895,15 @@ public class CoopNet
         {
             File.WriteAllText(tmp, text);
             File.Move(tmp, path, true);
+        }
+        // Lua has the file open (it reads it 30 times a second): replacing it is refused, Access denied or a sharing
+        // violation. No error (playtest 2026-12-19: ~28000 of them in the owner's game, each one ending the quick
+        // loop's pass): what was new waits for the next quick step, and this step goes on.
+        catch (Exception e) when (e is UnauthorizedAccessException
+            || (e is IOException && !(e is DirectoryNotFoundException) && !(e is FileNotFoundException)))
+        {
+            lock (s_lock) s_evInDirty = true;
+            System.Threading.Interlocked.Increment(ref s_rxBusy);
         }
         catch (Exception) { lock (s_lock) s_evInDirty = true; throw; }   // (what was new is still to write: the next pass)
     }
@@ -2506,7 +2517,7 @@ public class CoopNet
             text += $"snapParts={s_snapParts}\nsnapJoined={s_snapJoined}\nsnapLost={s_snapLost}\nsnapPartsOn={partsOn}\n";
             if (s_cfg.udpSim) text += $"simKilled={s_simKilled}\n";
             text += EvStatus();     // events in quick packets (playtest 2026-12-05)
-            text += $"evInLost={s_evInLost}\nioErrors={s_ioErrors}\nioError={s_ioError}\n";
+            text += $"evInLost={s_evInLost}\nioErrors={s_ioErrors}\nioError={s_ioError}\nrxBusy={RxBusy}\n";
             text += $"fullModels={FullModels()}\n";
             text += $"modelsMoved={s_modelsMoved}\n";
         }
@@ -2704,7 +2715,8 @@ public class CoopNet
     static void NoteIoError(Exception e)
     {
         s_ioErrors++;
-        s_ioError = e.GetType().Name + ": " + e.Message.Replace('\n', ' ').Replace('\r', ' ');
+        s_ioError = e.GetType().Name + ": " + e.Message.Replace('\n', ' ').Replace('\r', ' ')
+            + (e.TargetSite != null ? " (in " + e.TargetSite.Name + ")" : "");
         long now = Environment.TickCount64;
         if (s_ioErrorSaidAt != 0 && now - s_ioErrorSaidAt < 10000) return;
         s_ioErrorSaidAt = now;

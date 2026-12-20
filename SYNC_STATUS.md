@@ -291,6 +291,41 @@ Left for the owner to decide (not built): one kit record across playthroughs (C2
 supplies it picked since the checkpoint (C9), a former guest handing out its own world (D8), a friend's party list
 in direct play (E15), the guest keeping its own key items in the host's world, parties of 3-4, the DLC.
 
+## Playtest 2026-12-19 (v0.5.17, the owner hosting in third person, the friend in first person; not released)
+
+Found in the two players' logs and fixed on the bots; each fix has a test that failed first.
+
+- The Duke and the story's characters (and bosses) are no longer brought out by the mod: the game brings them out at
+  its own story step (the Duke stood invisible in the host's castle, in his cutscene too).
+- Key doors: a key used in one game opens the door in the other (the castle's ring door took the key in both bags and
+  stayed shut for the host): "keydoor <id>", the door's main switch set to End.
+- A prop's puzzle logic that no one presses (the lantern puzzle's hidden wall in the castle cellar: open-looking for
+  the friend but still solid) is shared forward only, never an event state ("<id>#P").
+- Lit fires, solved props and broken props (the castle's windows) reach the other game within a second ("gsuccess",
+  "gbroken"), no longer only through the slow world check.
+- An enemy killed on the friend's word is never made a copy for 5 s after, and a copy gets its own AI back before the
+  kill: its own death plays (the castle cellar's enemies didn't crumble for the player who didn't kill them; not seen
+  live on the bots: the cellar's enemies don't come out where they stand).
+- The handcuff chase: the story isn't moved on the friend's word, nor the inventory hold let go, while our player
+  holds a story prop (the host stayed in cuffs after the chase).
+- Characters' heights match Ethan's (Chris 8 cm, Heisenberg 6 cm too tall, Rose 5 cm short, so their hands missed
+  drawers and taps); Ethan's own body no longer comes back after cutscenes under the chosen character.
+- The friend's body: its standing pose is given 5 s, not 30 s, before it is shown; guns the player doesn't own
+  (USM-AI, Dragoon, Gyrojet) are posed with a clip their bank has; the Gyrojet and the karambit use the handgun's and the
+  knife's clips (their own types have no fire or swing clips in a game that doesn't own them). The Gyrojet's rocket
+  itself isn't drawn in the other game (only its muzzle flash).
+- The network plugin no longer stops a pass when the received-events file is being read (about 6 errors a second in
+  the playtest: messages arrived late).
+- New: enemy drops match (owner's choice: each picks up their own copy). The host's game picks the drop, the guest's
+  game skips its own pick and drops the host's item at its own enemy, or rolls its own after 3 s without word
+  (`t_edrop_e2e.py`: scrap x1 and lei x120 in both games, killed in either).
+- New: enemy health bar (Co-op page > Settings > Enemy health, on by default): a thin bar over an enemy once it's hurt,
+  by either player, fading 4-5 s after the last hit (`t_enemy_bar`; drawn checked on a bot's screen).
+
+Not fixed: the Tab inventory not opening (4 times; the log shows no hold), the first-person friend's body (upper body
+not moving with the legs, speeds still off), the friend's crash in the first lycan siege (its dump hasn't arrived), and
+the automatic New Game start for guests (designed, waiting for the owner's approval).
+
 ## Not shared yet (to do, roughly in order)
 - **The host's world for the guest** (below): parties of 3-4 (CoopNet's world lane goes to friend 1 only), the DLC, a guest with
   no save, keeping story progress made in the host's world. Not tried: over real Steam.
