@@ -957,4 +957,76 @@ re.on_frame(function()
         log(w.name .. ": replayed scene still running after " .. REPLAY_WATCHDOG .. " s, skip asked: " .. tostring(ok))
     end
 end)
+-- Window shortcuts (playtest 2026-12-19). The first lycan house (Chapter2_1, the radio house): during the fight a
+-- lycan rips the boards off its back window, and both players climbed out through it. The house's step
+-- (c02_1_BarnFirstHouse 400) waits for a trigger just outside the FRONT door (its apn_trg), so the siege stood still
+-- until they walked round to the door. So from the fight (250) until that trigger has fired (500) a player INSIDE the
+-- house can't climb out of a window; climbing in from outside is as before, and every window is free again once the
+-- step has moved on (the game's own climb tutorial uses that back window at c02_1_BarnMain 400).
+-- The house in the frame of the game's own zone for it (c02_1_House1_HouseZone: centre -27.84, 174.56, axes
+-- u = (0.392, -0.920), w = (0.920, 0.392)); its walls at u -5.89 (back window) / 4.98 (front door), w -3.42 / 3.68
+-- (bot A 2026-12-20). A window climb starts inside app.PlayerTerrainMoveChecker.checkWindow (one "true" and the
+-- vault is on: changing its answer afterwards doesn't stop it, bot A at the climb tutorial's window), so a refused
+-- climb skips the check itself.
+--   coop8_story_window_blocked(flows, x, y, z)       flows = coop8_story_flows() (name -> node)
+coop8_story_window_rules = {
+    { flow = "c02_1_BarnFirstHouse", from = 250, before = 500, cx = -27.84, cz = 174.56, ux = 0.392, uz = -0.920,
+      u0 = -5.75, u1 = 4.85, w0 = -3.30, w1 = 3.55, y0 = -46.2, y1 = -38.5 },
+}
+function coop8_story_window_blocked(flows, x, y, z)
+    if type(flows) ~= "table" or not (x and y and z) then return false end
+    for _, r in ipairs(coop8_story_window_rules or {}) do
+        local node = tonumber(flows[r.flow])
+        if node and node >= r.from and node < r.before and y >= r.y0 and y <= r.y1 then
+            local dx, dz = x - r.cx, z - r.cz
+            local u = dx * r.ux + dz * r.uz
+            local w = dx * -r.uz + dz * r.ux
+            if u >= r.u0 and u <= r.u1 and w >= r.w0 and w <= r.w1 then return true end
+        end
+    end
+    return false
+end
+-- (checkWindow runs every frame, often several times: the answer is kept 0.25 s, the flows 1 s; coop8_story_window_any: dev
+-- only, the block in a game that isn't in a session too)
+local win = { t = -100, ans = false, flows = nil, flows_t = -100, logged = -100 }
+function coop8_story_window_skip()
+    if coop8_story_gen ~= GEN then return false end
+    local now = os.clock()
+    if now - win.t < 0.25 then return win.ans end
+    win.t, win.ans = now, false
+    -- (in co-op only, like the no-pause: a game played alone stays as the game made it)
+    if not (coop8_join_role and coop8_join_role() ~= nil) and not coop8_story_window_any then return false end
+    local pm = sdk.get_managed_singleton("app.PropsManager")
+    local go = pm and safe(pm.get_field, pm, "<Player>k__BackingField")
+    local tr = go and safe(go.call, go, "get_Transform")
+    local p = tr and safe(tr.call, tr, "get_Position")
+    if not p then return false end
+    if now - win.flows_t > 1 then win.flows, win.flows_t = coop8_story_flows(), now end
+    win.ans = coop8_story_window_blocked(win.flows, p.x, p.y, p.z)
+    if win.ans and now - win.logged > 10 then
+        win.logged = now
+        log("window climbs refused here: the house's story step waits for its front door")
+    end
+    return win.ans
+end
+if not coop8_story_window_hooked then
+    coop8_story_window_hooked = true
+    for _, tn in ipairs({ "app.PlayerTerrainMoveChecker", "app.PlayerTerrainMoveCheckerTPS", "app.PlayerTerrainMoveCheckerPl4000" }) do
+        local td = sdk.find_type_definition(tn)
+        local m = td and td:get_method("checkWindow")
+        if m then
+            sdk.hook(m, function(args)
+                local ok, skip = pcall(function() return coop8_story_window_skip ~= nil and coop8_story_window_skip() end)
+                if ok and skip == true then
+                    thread.get_hook_storage().win_skip = true
+                    return sdk.PreHookResult.SKIP_ORIGINAL
+                end
+            end, function(ret)
+                local st = thread.get_hook_storage()
+                if st.win_skip then st.win_skip = nil return sdk.to_ptr(0) end
+                return ret
+            end)
+        end
+    end
+end
 log("loaded (generation " .. GEN .. ")")

@@ -312,6 +312,11 @@ local function poll(now)
             d.last = cur                    -- what the friend's change did here is the new baseline
         else
             local l = d.last
+            -- A door the friend opened, seen shutting here, then opening again: someone here opened it (a door doesn't
+            -- open again by itself, and the friend's next change comes as d.applying). Ours from here. Shut for less
+            -- than a look (POLL_EVERY) it was never seen shut, and our own opening was kept as the friend's swing and
+            -- never sent (bot A 2026-12-20: shut one frame, opened again; t_door_near after the friend's door tests).
+            if fo and fo.seen_open and SHUT_LIKE[l.state] and (cur.state == OPENING or cur.state == OPEN) then d.friend_open, fo = nil, nil end
             local changed = cur.state ~= l.state or cur.front ~= l.front or cur.locked ~= l.locked
                 or math.abs(cur.dest - l.dest) >= ANGLE_STEP
             if cur.locked and not l.locked then lockin_check(id, me, now) end

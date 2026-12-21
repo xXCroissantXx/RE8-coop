@@ -165,7 +165,7 @@ TESTS = [
     ("t_ev_seq", None, 0, None), ("t_modver", None, 0, None), ("t_enemy_gates", None, 0, None), ("t_revive_rules", None, 0, None), ("t_goals_rules", None, 0, None), ("t_scene_reset", None, 0, None), ("t_pool_cache", None, 0, None), ("t_joindone_role", None, 0, None), ("t_key_rules", None, 0, None), ("t_gift_back", None, 0, None), ("t_shot_line", None, 0, None), ("t_down_legs", None, 0, None), ("t_posec_finite", None, 0, None), ("t_door_resync", None, 0, None), ("t_door_keep", None, 0, None), ("t_roll_own", None, 0, None), ("t_supply_send", None, 0, None), ("t_jack_miss", None, 0, None), ("t_wep_joint", None, 0, None), ("t_carry_face", None, 0, None), ("t_guard", None, 0, None), ("t_wres_text", None, 0, None), ("t_err_once", None, 0, None), ("t_check_retry", None, 0, None),
     # playtest 2026-12-19: story characters left to each game's story; the friend's body built only in play and
     # built again after 5 s unbound; our own Ethan meshes off again after a scene (third person, a character picked)
-    ("t_story_chars", None, 0, None), ("t_ghost_build_wait", None, 0, None), ("t_self_after_scene", "TSA", 8, None),
+    ("t_story_chars", None, 0, None), ("t_window_shortcut", None, 0, None), ("t_stairs_shared", "TSS", 12, None), ("t_ghost_build_wait", None, 0, None), ("t_self_after_scene", "TSA", 8, None),
     # a gun we don't own whose bank has no clip 5 (the USM-AI, the Dragoon) posed with a clip it has
     ("t_gun_noclip5", "TGN", 12, None),
     # the friend's arms with Chris's bonus weapons this game doesn't own (Gyrojet 300, karambit 310)

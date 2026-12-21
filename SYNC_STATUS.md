@@ -354,9 +354,28 @@ not the game; 3 of the 4 playtest cases came while running (`wpose 2030`). Tab d
 0.2-1.0 s after a weapon change all opened the inventory. The diagnosis line now starts "Shift held true/false"
 (`t_inv_diag`), and the README says how to change the shortcut.
 
-Not fixed: the Gyrojet's
-rocket in the other game (only its muzzle flash; drawing it needs the shooter's ShellManager bullet copied), and the
-friend's crash in the first lycan siege (its dump hasn't arrived).
+The first lycan house (2026-12-20, playtest 2026-12-19; not released):
+- Its back window: a lycan rips the boards off during the fight, and both players climbed out through it; the house's
+  step (c02_1_BarnFirstHouse 400) waits for a trigger outside the FRONT door, so the siege stood still until they
+  walked round. In co-op, from the fight (250) until that trigger (500) a player inside the house can't climb out of any window
+  (`coop8_story_window_blocked`, `t_window_shortcut`); climbing in, and every window after the door, is as before (the
+  climb tutorial uses that window at c02_1_BarnMain 400). A climb starts inside
+  PlayerTerrainMoveChecker.checkWindow (changing its answer afterwards didn't stop the vault), so a refused climb skips
+  the check. Live (bot A, keys, the tutorial window with the same rule): blocked, the player stayed at the window;
+  without it, vaulted 3.4 m through (keyed run made before the co-op-only check was added; not keyed since).
+- Its breaking stairs: already shared since v0.5.18 ("#P"): the friend's "stairs End" and step 200 break this game's
+  stairs (broken mesh drawn), move its step past 100, with no scene and no move of our player (`t_stairs_shared`; the
+  stairs' End alone doesn't move the step: the game's own check is set by the stumble, the step comes with the friend's).
+
+The guest's door test (`t_door_near`, failed in A after B's door tests since 2026-12-16): a door the friend opened is
+"the friend's" until this game sees it shut, but the doors are looked at every 0.1 s; shut for one frame and opened
+again, our own opening was kept as the friend's swing and never sent. A door the friend opened, seen shutting and then
+opening here, is ours again (5 of 5 rounds pass after B's door tests).
+
+Not fixed: the Gyrojet's rocket in the other game (only its muzzle flash). It is the game's own app.GrenadeBullet
+(activateGyrojet / WeaponGunCore.setupGyrojet, getNoUseGyrojetBullet: a pooled object with a mesh and its
+BulletEffect that follows the real bullet), made only in a game whose player has the Gyrojet equipped; copying it needs
+a test copy with one equipped and fired. And the friend's crash in the first lycan siege (its dump hasn't arrived).
 
 ## Not shared yet (to do, roughly in order)
 - **The host's world for the guest** (below): parties of 3-4 (CoopNet's world lane goes to friend 1 only), the DLC, a guest with
