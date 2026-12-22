@@ -28,7 +28,7 @@ local saved, was_ready = coop8_session_fake, coop8_lobby_ready()
 local host_row = { id = "1", name = "Me", host = true, me = true, ready = false, diff = "Hardcore" }
 coop8_session_fake = { state = "hosting", type = "invite", lobby = "109775241000000001", owner = "1", owner_name = "Me",
     peer = "2", peer_name = "Friend", members = 2, error = "-", members_list = { host_row, { id = "2", name = "Friend", ready = false } } }
-want("host lines", labels(coop8_lobby_session_lines("main")), "Start the game..., Your character, Invite a friend, Leave session")
+want("host lines", labels(coop8_lobby_session_lines("main")), "Start the game..., Your character, " .. (coop8_rose_owned() and "What to play, " or "") .. "Invite a friend, Leave session")
 local root = coop8_lobby_root_page()
 root.build()
 want("host title", root.title, "Co-op lobby")

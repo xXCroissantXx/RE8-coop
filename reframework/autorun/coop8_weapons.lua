@@ -125,6 +125,7 @@ local function poll_equip(now)
     if now - equip_t < 0.3 then return end
     equip_t = now
     local g = read_my_gun()
+    if g and not g.name then g = nil end               -- (just gone, in a load: The Mercenaries, 2026-12-22)
     my.addr, my.name, my.go, my.path = g and g.addr or nil, g and g.name or nil, g and g.go or nil, g and g.path and g.path:gsub("%.mesh$", "") or nil
     local sig = "-"
     if g and g.path and g.lp and g.lr then
@@ -1198,6 +1199,35 @@ local function play_friend_sound(name, id)
     if not ok then log("trigger failed: " .. name .. " " .. id) end
 end
 
+-- Friend k's things of this script (parties of up to 4, 2026-12-22: coop8_use in coop8_ghost.lua): their gun, the one on
+-- their back, their guns' parts and the body their pose is on.
+if coop8_slot_swaps then
+    for _, o in pairs(coop8_slot_data.weapons or {}) do            -- (a reload: the previous copy's models)
+        if o.F ~= OLD_F then destroy_all(o.F) end
+        for _, go in pairs(o.BACK and o.BACK.cache or {}) do if coop8_alive(go) then pcall(go.call, go, "destroy", go) end end
+    end
+    coop8_slot_data.weapons = {}
+    coop8_slot_swaps.weapons = function(from, to)
+        local all = coop8_slot_data.weapons
+        all[from] = { F = F, BACK = BACK, parts = W.parts, pose_root = W.pose_root }
+        local s = all[to] or { F = { cache = {} }, BACK = { cache = {} }, parts = {} }
+        F, BACK, W.parts, W.pose_root = s.F, s.BACK, s.parts, s.pose_root
+        W.F, W.BACK = F, BACK
+    end
+    W.left = W.left or {}                       -- the models of friends who left, for the next reload to take away
+    for _, go in ipairs(W.left) do if coop8_alive(go) then pcall(go.call, go, "destroy", go) end end
+    W.left = {}
+    coop8_slot_drops.weapons = function()       -- gone: their models hidden (never destroyed in play)
+        local function put(go)
+            if not coop8_alive(go) then return end
+            pcall(go.call, go, "set_DrawSelf", false)
+            W.left[#W.left + 1] = go
+        end
+        for _, e in pairs(F.cache) do put(e.go) end
+        for _, go in pairs(BACK.cache) do put(go) end
+    end
+    for _, w in ipairs({ "wequip", "wres", "wparts", "wback", "wpose", "wlegs", "wext", "wjack", "wshot", "wsnd" }) do coop8_ev_any[w] = true end
+end
 coop8_event_handlers = coop8_event_handlers or {}
 coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
     if coop8_weapons_gen ~= GEN then return end
@@ -1309,10 +1339,12 @@ coop8_resync_providers[#coop8_resync_providers + 1] = function()
     if jack_sent then out[#out + 1] = "wjack " .. jack_sent end
     return out
 end
+if coop8_resync_personal then coop8_resync_personal[coop8_resync_providers[#coop8_resync_providers]] = true end
 
 -- Our gun and pose are read only in play: while a load builds the player, asking it for the gun in hand throws inside
 -- the game (third person: ~16 "get_equipWeaponObject" exception lines per load, bots 2026-11-30, t_load_quiet.py).
 -- The friend's gun model (move_gun) keeps its own guards.
+local function each_friend(f) if coop8_each_friend then coop8_each_friend(f) else f() end end
 local function reading_ok()
     if coop8_in_play and not coop8_in_play() then return false end
     local stm = sdk.get_managed_singleton("app.SceneTransitionManager")
@@ -1330,16 +1362,18 @@ re.on_frame(function()
         ok, err = pcall(poll_back, now)
         if not ok and not W.back_err then W.back_err = true log("stowed gun error: " .. tostring(err)) end
     end
-    ok, err = pcall(move_gun)
-    if not ok and (not coop8_err_new or coop8_err_new("weapons gun", err)) then log("gun error: " .. tostring(err)) end
-    -- the friend's body built again (a pick of theirs, a load): their arm pose on the new one (review 2026-11-30)
-    local root = coop8_ghost_body and coop8_ghost_body()
-    if root ~= W.pose_root then
-        W.pose_root = root
-        if root and F.pose and coop8_ghost_upper then pcall(coop8_ghost_upper, F.pose, F.bank_type) end
-    end
-    ok, err = pcall(move_back, now)
-    if not ok and not W.move_back_err then W.move_back_err = true log("back gun error: " .. tostring(err)) end
+    each_friend(function()
+        ok, err = pcall(move_gun)
+        if not ok and (not coop8_err_new or coop8_err_new("weapons gun", err)) then log("gun error: " .. tostring(err)) end
+        -- the friend's body built again (a pick of theirs, a load): their arm pose on the new one (review 2026-11-30)
+        local root = coop8_ghost_body and coop8_ghost_body()
+        if root ~= W.pose_root then
+            W.pose_root = root
+            if root and F.pose and coop8_ghost_upper then pcall(coop8_ghost_upper, F.pose, F.bank_type) end
+        end
+        ok, err = pcall(move_back, now)
+        if not ok and not W.move_back_err then W.move_back_err = true log("back gun error: " .. tostring(err)) end
+    end)
     ok, err = pcall(move_mine, now)
     if not ok and not W.mine_err then W.mine_err = true log("our own guns error: " .. tostring(err)) end
 end)
@@ -1367,8 +1401,10 @@ local function place_on_body()
 end
 re.on_pre_application_entry("PrepareRendering", (coop8_guard or function(_, f) return f end)("weapons place", function()
     if coop8_weapons_gen ~= GEN or not reading_ok() then return end
-    local ok, err = pcall(place_on_body)
-    if not ok and not W.place_err then W.place_err = true log("the friend's models before the drawing: " .. tostring(err)) end
+    each_friend(function()
+        local ok, err = pcall(place_on_body)
+        if not ok and not W.place_err then W.place_err = true log("the friend's models before the drawing: " .. tostring(err)) end
+    end)
 end))
 destroy_all(OLD_F)                 -- the previous copy's models (a reload)
 pcall(re.on_script_reset, function()

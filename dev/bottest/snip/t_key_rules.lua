@@ -21,6 +21,23 @@ check("category unread", ok_f(nil, 1), nil)
 check("re-sync keys: host", rs("host"), true)
 check("re-sync keys: no roles", rs(nil), true)
 check("re-sync keys: guest", rs("guest"), false)
+-- (review 2026-12-22) Shadows of Rose's key items stay in her story, the main one's in its own
+local I, here = coop8_items, coop8_rose_here
+local function comes(rose, line)
+    local q = I.inv_queue
+    I.inv_queue, coop8_rose_here = {}, function() return rose end
+    pcall(function() for _, h in ipairs(coop8_event_handlers) do h(line) end end)
+    local n = #I.inv_queue
+    I.inv_queue, coop8_rose_here = q, here
+    return n
+end
+if type(here) == "function" then
+    check("a key item, both in the main story", comes(false, "ikey + 5 1"), 1)
+    check("a key item, both in Rose's", comes(true, "ikey + 5 1 rose"), 1)
+    check("used up, both in Rose's", comes(true, "ikey - 5 rose"), 1)
+    check("Rose's, we're in the main story", comes(false, "ikey + 5 1 rose"), 0)
+    check("the main story's, we're in Rose's", comes(true, "ikey = 5 1"), 0)
+end
 -- the real category of one of the bot's key items and one of its other items
 local im = sdk.get_managed_singleton("app.InventoryManager")
 local inv = im and im:call("get_activeInventory")

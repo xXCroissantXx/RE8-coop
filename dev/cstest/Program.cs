@@ -129,7 +129,7 @@ static class Tests
             s.Command("data chapter Chapter 2-1");
             s.Command("host public");
             Expect(bad, Get(Kv(s.StateText()), "state") == "creating", "state after host: " + Get(Kv(s.StateText()), "state"));
-            Expect(bad, f.Created.HasValue && f.Created.Value.type == 2 && f.Created.Value.max == 2, "CreateLobby(public 2, 2 members)");
+            Expect(bad, f.Created.HasValue && f.Created.Value.type == 2 && f.Created.Value.max == 4, "CreateLobby(public 2, 4 members)");
             f.AnswerCreated(1, L1);
             s.Tick();
             var st = Kv(s.StateText());
@@ -1075,6 +1075,17 @@ static class Tests
                 Expect(bad, WorldLane.AskedId(t) == 0, "not an ask: " + t);
             return bad;
         });
+        Run("world_to_each_guest", () =>
+        {
+            // 2026-12-22, parties of up to 4: a world for each guest, in a file of its own; the state file's first two lines
+            // stay what they were ("out" to friend 1, "in"), so nothing that reads it changes
+            var bad = new List<string>();
+            Expect(bad, CoopNet.WorldOutFile(1) == "coopnet_world_out.txt" && CoopNet.WorldOutFile(3) == "coopnet_world_out3.txt", CoopNet.WorldOutFile(3));
+            Expect(bad, CoopNet.WorldStateText(new[] { "", "out 5 sent 2/2", "", "" }, "in 6 going 0/3") == "out 5 sent 2/2\nin 6 going 0/3\n", "two players");
+            Expect(bad, CoopNet.WorldStateText(new[] { "", "", "out 7 going 1/2", "" }, "") == "\n\nout 7 going 1/2 to 2\n", "to friend 2");
+            Expect(bad, CoopNet.WorldStateText(new[] { "", "", "", "" }, "") == "\n\n", "nothing");
+            return bad;
+        });
         Run("world_out_file", () =>
         {
             // Lua's file: "world <stamp>", the text, "end <stamp>"; half-written ones wait
@@ -1325,6 +1336,32 @@ static class Tests
             finally { try { System.IO.Directory.Delete(dir, true); } catch (Exception) { } }
             return bad;
         });
+        Run("rx_says_who_is_in_which_slot", () =>
+        {
+            // 2026-12-22, parties of up to 4: Lua keeps a friend's things by slot, so it has to know when a slot's friend is
+            // another one, or gone. "@P <slot> <id>" for each, "@P 0 -" always (an older CoopNet has neither)
+            var bad = new List<string>();
+            var udp = new System.Net.IPEndPoint[4];
+            Expect(bad, CoopNet.PartyLines(true, new ulong[] { 0, 11, 0, 33 }, udp) == "@P 0 -\n@P 1 11\n@P 3 33\n", "steam: " + CoopNet.PartyLines(true, new ulong[] { 0, 11, 0, 33 }, udp));
+            udp[1] = new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, 27973);
+            Expect(bad, CoopNet.PartyLines(false, new ulong[] { 0, 11, 0, 33 }, udp) == "@P 0 -\n@P 1 127.0.0.1:27973\n", "udp: " + CoopNet.PartyLines(false, new ulong[4], udp));
+            Expect(bad, CoopNet.PartyLines(true, new ulong[4], udp) == "@P 0 -\n", "nobody");
+            // friends 2 and 3 of the config without a session (old entries, online or not): a pair stays a pair
+            Expect(bad, CoopNet.PartyLines(true, new ulong[] { 0, 11, 22, 33 }, udp, null, false) == "@P 0 -\n@P 1 11\n", "no session: friend 1 alone");
+            Expect(bad, CoopNet.PartyLines(true, new ulong[] { 0, 11, 0, 0 }, udp, "7") == "@P 0 7\n@P 1 11\n", "our own id");
+            var dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "cstest_rxp_" + Guid.NewGuid().ToString("N"));
+            System.IO.Directory.CreateDirectory(dir);
+            try
+            {
+                var path = System.IO.Path.Combine(dir, "rx.txt");
+                CoopNet.OnPacket(U("R8E1door 66 1"), "t", 1);
+                CoopNet.WriteRxIfDirty(path);
+                var l = System.IO.File.ReadAllText(path).Split('\n');
+                Expect(bad, l.Length > 2 && l[0].StartsWith("@R ") && l[1] == "@P 0 -", "the file starts: " + l[0] + " / " + (l.Length > 1 ? l[1] : ""));
+            }
+            finally { try { System.IO.Directory.Delete(dir, true); } catch (Exception) { } }
+            return bad;
+        });
         Run("link_files_written_in_place", () =>
         {
             // 2026-12-22: opening a file costs the game 0.6 ms, 60 times a second. The two files between Lua and CoopNet are kept
@@ -1463,6 +1500,26 @@ static class Tests
             Expect(bad, f.GetLobbyMemberData(L2, f.SelfId, "look") == "rose", "look in the next session '" + f.GetLobbyMemberData(L2, f.SelfId, "look") + "'");
             return bad;
         });
+        Run("game_in_state", () =>
+        {
+            // (2026-12-22, the Mercenaries lobby) what the session plays - "story", "rose", "merc <stage>" - is its host's
+            // word, in the lobby's data; a host that never said one: "-"
+            var (f, s) = Make(); var bad = new List<string>();
+            Hosting(f, s, "public", L1);
+            Expect(bad, Get(Kv(s.StateText()), "game") == "-", "unsaid '" + Get(Kv(s.StateText()), "game") + "'");
+            int c0 = s.Changes;
+            s.Command("data game merc 1");
+            Expect(bad, f.GetLobbyData(L1, "game") == "merc 1", "lobby data '" + f.GetLobbyData(L1, "game") + "'");
+            s_now += 1.1; s.Tick();
+            Expect(bad, Get(Kv(s.StateText()), "game") == "merc 1", "game '" + Get(Kv(s.StateText()), "game") + "'");
+            Expect(bad, s.Changes == c0 + 1, "changes " + (s.Changes - c0));
+            s.Command("leave");
+            Expect(bad, Get(Kv(s.StateText()), "game") == "-", "after leaving '" + Get(Kv(s.StateText()), "game") + "'");
+            // (the next session starts as the story until its host says otherwise)
+            Hosting(f, s, "public", L2);
+            Expect(bad, f.GetLobbyData(L2, "game") is "" or "-", "next session '" + f.GetLobbyData(L2, "game") + "'");
+            return bad;
+        });
         Run("host_chapter_in_state", () =>
         {
             // (review 2026-12-21) a guest in the lobby must know that the host plays already: the lobby's "chapter" ("-" at
@@ -1522,6 +1579,125 @@ static class Tests
                 Expect(bad, System.IO.File.ReadAllText(System.IO.Path.Combine(root, "20260101_000004_x", "win64_save", "b.bin")) == "b", "the copy's content");
             }
             finally { try { System.IO.Directory.Delete(dir, true); } catch (Exception) { } }
+            return bad;
+        });
+        // Parties of up to 4 (2026-12-22) ------------------------------------------------------------------------------
+        // the test build for 4: games of v0.80 (two players, linked to the owner alone) must neither find nor list these sessions
+        Run("party_cap_is_four_and_a_version_of_its_own", () =>
+        {
+            var bad = new List<string>();
+            Expect(bad, CoopSession.MaxMembers == 4, "sessions are for " + CoopSession.MaxMembers + ", not 4");
+            var v = typeof(CoopNet).GetField("Version", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+            Expect(bad, v != null && (string)v.GetRawConstantValue() != "0.80", "the plugin still calls itself 0.80: two-player games would find a party of 4");
+            return bad;
+        });
+        Run("slots_hold_still", () =>
+        {
+            // a friend keeps their slot as long as they're in the session; a leaver leaves a hole, the next one takes it
+            var bad = new List<string>();
+            ulong[] now = { 0, 0, 0, 0 };
+            void Step(string what, ulong[] members, ulong first, ulong[] want, int[] changedWant)
+            {
+                var next = SlotMap.Assign(now, members, first, out var changed);
+                Expect(bad, next.SequenceEqual(want), what + ": slots " + string.Join(",", next));
+                Expect(bad, changed.SequenceEqual(changedWant), what + ": changed " + string.Join(",", changed));
+                now = next;
+            }
+            Step("one comes", new[] { Pal }, 0, new ulong[] { 0, Pal, 0, 0 }, new[] { 1 });
+            Step("a second", new[] { Pal, Old }, 0, new ulong[] { 0, Pal, Old, 0 }, new[] { 2 });
+            Step("a third, listed first by Steam", new[] { Shy, Old, Pal }, 0, new ulong[] { 0, Pal, Old, Shy }, new[] { 3 });
+            Step("nothing new", new[] { Old, Pal, Shy }, 0, new ulong[] { 0, Pal, Old, Shy }, new int[0]);
+            Step("the first leaves", new[] { Old, Shy }, 0, new ulong[] { 0, 0, Old, Shy }, new[] { 1 });
+            Step("another takes the hole", new[] { Old, Shy, Idle }, 0, new ulong[] { 0, Idle, Old, Shy }, new[] { 1 });
+            Step("a fifth player finds no room", new[] { Old, Shy, Idle, Stranger }, 0, new ulong[] { 0, Idle, Old, Shy }, new int[0]);
+            Step("swapped at the same count", new[] { Old, Shy, Pal }, 0, new ulong[] { 0, Pal, Old, Shy }, new[] { 1 });
+            Step("all gone", new ulong[0], 0, new ulong[] { 0, 0, 0, 0 }, new[] { 1, 2, 3 });
+            return bad;
+        });
+        Run("slots_host_is_first_for_guests", () =>
+        {
+            // on a guest slot 1 is the host, always; it stays empty rather than hold another guest
+            var bad = new List<string>();
+            var a = SlotMap.Assign(new ulong[] { 0, 0, 0, 0 }, new[] { Old, Pal, Shy }, Pal, out var c1);
+            Expect(bad, a.SequenceEqual(new ulong[] { 0, Pal, Old, Shy }), "host first: " + string.Join(",", a));
+            var b = SlotMap.Assign(new ulong[] { 0, 0, 0, 0 }, new[] { Old }, Pal, out var c2);
+            Expect(bad, b.SequenceEqual(new ulong[] { 0, 0, Old, 0 }), "the host not listed yet: slot 1 stays free: " + string.Join(",", b));
+            var d = SlotMap.Assign(b, new[] { Old, Pal }, Pal, out var c3);
+            Expect(bad, d.SequenceEqual(new ulong[] { 0, Pal, Old, 0 }) && c3.SequenceEqual(new[] { 1 }), "then the host: " + string.Join(",", d) + " changed " + string.Join(",", c3));
+            var e = SlotMap.Assign(new ulong[] { 0, Old, 0, 0 }, new[] { Old, Pal }, Pal, out var c4);
+            Expect(bad, e.SequenceEqual(new ulong[] { 0, Pal, Old, 0 }), "a guest found in the host's place moves: " + string.Join(",", e));
+            var f = SlotMap.Assign(new ulong[] { 0, 0, 0, 0 }, new[] { Pal, Pal, 0UL }, Pal, out var c5);
+            Expect(bad, f.SequenceEqual(new ulong[] { 0, Pal, 0, 0 }), "twice in the list, and a nobody: " + string.Join(",", f));
+            return bad;
+        });
+        Run("session_links_everyone", () =>
+        {
+            var bad = new List<string>();
+            int cap = CoopSession.MaxMembers;
+            try
+            {
+                CoopSession.MaxMembers = 4;
+                var (f, s) = Make();
+                Hosting(f, s, "public", L1);
+                Expect(bad, f.Created.Value.max == 4, "the lobby is made for " + f.Created.Value.max);
+                Expect(bad, s.LinkPeers.Count == 0, "alone: " + string.Join(",", s.LinkPeers));
+                f.Members[L1].Add(Pal); f.Members[L1].Add(Old);
+                s_now += 1.1; s.Tick();
+                Expect(bad, s.LinkPeers.SequenceEqual(new[] { Pal, Old }), "host: " + string.Join(",", s.LinkPeers));
+                Expect(bad, s.LinkFirst == 0, "a host keeps no slot for anyone: " + s.LinkFirst);
+                int n = s.Changes;
+                f.Members[L1].Remove(Pal); f.Members[L1].Add(Shy);              // one leaves, another comes: the same count
+                s_now += 1.1; s.Tick();
+                Expect(bad, s.LinkPeers.SequenceEqual(new[] { Old, Shy }), "swapped: " + string.Join(",", s.LinkPeers));
+                Expect(bad, s.Changes > n, "and said so");
+                var (g, t) = Make();
+                t.Command("join " + L2);
+                g.Owners[L2] = Pal; g.Members[L2] = new List<ulong> { Old, Pal, g.SelfId };
+                g.SetLobbyData(L2, "coop8", "1"); g.SetLobbyData(L2, "ver", "0.80");
+                g.AnswerEnter(L2, 1); t.Tick();
+                Expect(bad, t.LinkPeers.Contains(Pal) && t.LinkPeers.Contains(Old) && t.LinkPeers.Count == 2, "guest: " + string.Join(",", t.LinkPeers));
+                Expect(bad, t.LinkFirst == Pal, "a guest's first friend is the host: " + t.LinkFirst);
+                Expect(bad, Get(Kv(t.StateText()), "peer") == Pal.ToString(), "peer= " + Get(Kv(t.StateText()), "peer"));
+                Expect(bad, Get(Kv(t.StateText()), "max") == "4", "max= " + Get(Kv(t.StateText()), "max"));
+            }
+            finally { CoopSession.MaxMembers = cap; }
+            var (h, u) = Make();                                                // as it is now: two
+            u.Command("join " + L2);
+            h.Owners[L2] = Pal; h.Members[L2] = new List<ulong> { Pal, h.SelfId };
+            h.SetLobbyData(L2, "coop8", "1"); h.SetLobbyData(L2, "ver", "0.80");
+            h.AnswerEnter(L2, 1); u.Tick();
+            Expect(bad, u.LinkPeers.SequenceEqual(new[] { Pal }), "a guest of two: " + string.Join(",", u.LinkPeers));
+            return bad;
+        });
+        Run("ev_addressed", () =>
+        {
+            // "@>2 text" goes to friend 2 alone, without the mark; anything else to everyone, as before
+            var bad = new List<string>();
+            void Is(string text, int to, string body)
+            {
+                int got = CoopNet.EvTarget(text, out var b);
+                Expect(bad, got == to && b == body, $"'{text}' -> {got} '{b}'");
+            }
+            Is("hp 0.5", 0, "hp 0.5");
+            Is("@>1 idrop 5", 1, "idrop 5");
+            Is("@>3 worldno x y", 3, "worldno x y");
+            Is("@>4 idrop 5", -1, "idrop 5");           // no such friend: to nobody
+            Is("@>0 idrop 5", -1, "idrop 5");
+            Is("@>2", 0, "@>2");
+            Is("@2 hp 1", 0, "@2 hp 1");
+            return bad;
+        });
+        Run("udp_link_of_four", () =>
+        {
+            // the test copies' link with up to 3 friends: who a packet is from by its port
+            var bad = new List<string>();
+            var peers = new System.Net.IPEndPoint[] { null, new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, 27802),
+                new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, 27803), null };
+            int From(int port) => CoopNet.UdpSlotOf(peers, new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, port));
+            Expect(bad, From(27802) == 1 && From(27803) == 2, "friends 1 and 2: " + From(27802) + ", " + From(27803));
+            Expect(bad, From(9999) == 0, "a stranger's port: " + From(9999));
+            peers[2] = null;
+            Expect(bad, From(9999) == 1, "with one friend every packet is theirs, as before: " + From(9999));
             return bad;
         });
         Console.WriteLine(s_failed == 0 ? "ALL PASS" : s_failed + " FAILED");

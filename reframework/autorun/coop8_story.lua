@@ -80,7 +80,14 @@ end
 -- (c22e201_00 = Chapter2_2; B = 0 for a chapter without parts: Chapter 1's scenes are c10e...), our chapter is
 -- "Chapter<A>" or "Chapter<A>_<B>" (coop8_current_chapter). (Review 2026-11-29: "Chapter1_0" was compared with
 -- "Chapter1", so every Chapter 1 scene counted as another chapter's and was dropped.) Unknown either side: false. Pure.
+-- Shadows of Rose's: c10<B>e... (c102e210_00 = one of the Chapter10_2_... ones), against "Chapter10_<B>[_<C>]" (2026-12-22).
 function coop8_story_scene_other_chapter(scene_name, mine)
+    local rose = tostring(scene_name):match("^c10(%d+)e")
+    local rm = tostring(mine):match("^Chapter10_(%d+)")
+    if rose or rm then
+        if not mine then return false end
+        return rose ~= rm and rose ~= "0" and tostring(scene_name):match("^c%d+e") ~= nil
+    end
     local a, b = tostring(scene_name):match("^c(%d)(%d)e")
     local ma, mb = tostring(mine):match("^Chapter(%d+)_?(%d*)$")
     if not a or not ma then return false end
@@ -362,9 +369,7 @@ local function chapter_settled(now)
     if now - last.t < CHAPTER_GAP then return false end
     if now - last.t > CHAPTER_WAIT then return true end
     for name in pairs(coop8_story_flows and coop8_story_flows() or {}) do
-        local a, b = name:match("^c0?(%d+)_(%d)_")
-        if not a then a = name:match("^c0?(%d+)_") end
-        if a and ("Chapter" .. a .. (b and ("_" .. b) or "")) == last.to then return true end
+        if coop8_flow_chapter(name) == last.to then return true end
     end
     return false
 end
@@ -401,13 +406,9 @@ end
 -- only backward moves are the hub Chapter2_6 into its side chapters 2_3 / 2_4 / 2_5, entered from it in play. Pure.
 local HUB_SIDES = { Chapter2_6 = { Chapter2_3 = true, Chapter2_4 = true, Chapter2_5 = true } }
 function coop8_story_chapter_follow_allowed(cur, to)
+    if coop8_other_story(cur, to) then return false end
     if coop8_chapter_rank(to) > coop8_chapter_rank(cur) then return true end
     return HUB_SIDES[tostring(cur)] ~= nil and HUB_SIDES[tostring(cur)][tostring(to)] == true
-end
-function coop8_chapter_rank(name)
-    local a, b = tostring(name):match("^Chapter(%d+)_?(%d*)$")
-    if not a then return 0 end
-    return tonumber(a) * 100 + (tonumber(b) or 0)
 end
 local function find_all_story(tn)
     local scene = sdk.call_native_func(sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene")
@@ -628,19 +629,13 @@ local function poll_flow(now)
         -- (c01_ -> Chapter1, c02_1_ -> Chapter2_1, c02_2_ -> Chapter2_2): after 8 s, go there the game's own way.
         if now - p.t > 8 and not p.ch_tried and not pending_chapter then
             p.ch_tried = true
-            local a, b = p.name:match("^c0?(%d+)_(%d)_")
-            if not a then a = p.name:match("^c0?(%d+)_") end
-            local to = a and ("Chapter" .. a .. (b and ("_" .. b) or "")) or nil
+            local to = coop8_flow_chapter(p.name)
             -- A story step only ever pulls this game FORWARD (2026-11-27 17:35): a game that changes chapter by itself
             -- keeps the old chapter's flows loaded beside the new one's (the owner's game had c02_5_ and c02_7_), so
             -- its old steps arrive too; following those took the bot from 2_7 back to 2_5. Going back to the hub
             -- (2_3 -> 2_6) comes through the friend's "chapter" event, not through here.
             -- Catching up, the latest chapter among the friend's waiting steps is the target (not each one on the way).
-            local function ch_of(n)
-                local qa, qb = n:match("^c0?(%d+)_(%d)_")
-                if not qa then qa = n:match("^c0?(%d+)_") end
-                return qa and ("Chapter" .. qa .. (qb and ("_" .. qb) or "")) or nil
-            end
+            local ch_of = coop8_flow_chapter
             for _, q in ipairs(flow_pending) do
                 local qch = ch_of(q.name)
                 if qch and coop8_chapter_rank(qch) > coop8_chapter_rank(to) then to = qch end
@@ -757,13 +752,12 @@ end
 -- The chapter this game stands in: the loaded story flows that are active (the same reading the chapter follow uses;
 -- SceneTransitionManager.get_CurrentChapter isn't kept up by in-game chapter changes).
 function coop8_current_chapter()
+    if coop8_mercs_stage and coop8_mercs_stage() then return "Mercenaries" end       -- (a stage is one place to be together, as a chapter)
     local arr = find_all_story("app.ChapterFolderController")
     local cfc = arr and arr[1]
     local best, best_rank = nil, -1
     for name in pairs(coop8_story_flows and coop8_story_flows() or {}) do
-        local a, b = name:match("^c0?(%d+)_(%d)_")
-        if not a then a = name:match("^c0?(%d+)_") end
-        local ch = a and ("Chapter" .. a .. (b and ("_" .. b) or "")) or nil
+        local ch = coop8_flow_chapter(name)
         if ch and (not cfc or safe(cfc.call, cfc, "checkActive", ch) == true) and coop8_chapter_rank(ch) > best_rank then
             best, best_rank = ch, coop8_chapter_rank(ch)
         end
@@ -783,11 +777,7 @@ function coop8_story_pending_count() return #flow_pending + (pending_chapter and
 -- A guest keeping up with the host (coop8_join.lua, owner 2026-12-05): its "storyask" is answered with our chapter
 -- and the nodes of that chapter's story flows ("storyat"); the guest hands back to its story module only the steps it
 -- is behind on (coop8_story_take).
-local function chapter_of_flow(name)
-    local a, b = tostring(name):match("^c0?(%d+)_(%d)_")
-    if not a then a = tostring(name):match("^c0?(%d+)_") end
-    return a and ("Chapter" .. a .. (b and ("_" .. b) or "")) or nil
-end
+local chapter_of_flow = coop8_flow_chapter
 function coop8_story_sync_lines()
     local ch = coop8_current_chapter()
     if not ch then return {} end
@@ -822,13 +812,15 @@ end
 
 -- The friend's: play it here when we can.
 coop8_event_handlers = coop8_event_handlers or {}
-coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
+if coop8_ev_words then coop8_ev_words(coop8_ev_any, "chapter chapternow skip flow flowsync scene") coop8_ev_words(coop8_ev_host, "storyask") end
+coop8_event_handlers[#coop8_event_handlers + 1] = function(text, from)
     if coop8_story_gen ~= GEN then return end
-    local from, to = text:match("^chapter (%S+) (%S+)$")
-    if to then log("friend went to " .. to) pending_chapter = { from = from, to = to, t = os.clock() } return end
+    local was_in, to = text:match("^chapter (%S+) (%S+)$")
+    if to then log("friend went to " .. to) pending_chapter = { from = was_in, to = to, t = os.clock() } return end
     if text == "skip" then skip_wanted_t = os.clock() return end       -- applied in the frame callback
     if text == "storyask" then                                        -- a guest keeping up (above)
         local lines = coop8_story_sync_lines()
+        if coop8_to then for i, l in ipairs(lines) do lines[i] = coop8_to(from, l) end end
         if #lines > 0 and coop8_send_events then coop8_send_events(lines, "the guest's story check") end
         return
     end
@@ -847,11 +839,31 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
     -- (2026-11-29, owner) every cutscene is shared, wherever the players are: no distance limit any more; a scene
     -- that isn't loaded here pulls our player to the friend first (coop8_story_scene_action).
     log("friend started " .. name)
-    pending[#pending + 1] = { name = name, t = os.clock() }
+    pending[#pending + 1] = { name = name, t = os.clock(), from = from }
 end
 
+-- With more than one friend each tells the others which chapter it is in, when that changes or somebody comes: a game that
+-- followed a chapter change says nothing by itself, and who can come and get us up depends on it (coop8_revive.lua; review
+-- 2026-12-22). The host's re-sync says it too. Pure: the line, or nil; T remembers what was said to whom.
+function coop8_story_where_line(T, many, ch, who)
+    if not many then T.ch, T.who = nil, nil return nil end
+    if not ch or (ch == T.ch and who == T.who) then return nil end
+    T.ch, T.who = ch, who
+    return "chapternow " .. ch
+end
+local where, where_t = {}, 0
+local function tell_where(now)
+    if now - where_t < 1 and now >= where_t then return end
+    where_t = now
+    local many = coop8_many_friends ~= nil and coop8_many_friends()
+    if many and not (coop8_in_play and coop8_in_play()) then return end
+    local line = coop8_story_where_line(where, many, many and coop8_current_chapter() or nil,
+        many and tostring(coop8_slot_ids[1]) .. " " .. tostring(coop8_slot_ids[2]) .. " " .. tostring(coop8_slot_ids[3]) or nil)
+    if line and coop8_send_event then coop8_send_event(line) end
+end
 re.on_frame(function()
     if coop8_story_gen ~= GEN then return end
+    pcall(tell_where, os.clock())
     if skip_wanted_t then
         local nowk = os.clock()
         if nowk - skip_wanted_t > 15 then skip_wanted_t = nil
@@ -890,7 +902,8 @@ re.on_frame(function()
             local way = tostring(pc.from) .. ">" .. pc.to
             if not told_chapters[way] then
                 told_chapters[way] = true
-                local msg = "Your friend went on to " .. pc.to .. ": play on to catch up"
+                local msg = coop8_other_story(pc.to, coop8_current_chapter()) and "Your friend is playing another story (" .. coop8_chapter_label(pc.to) .. ")"
+                    or "Your friend went on to " .. coop8_chapter_label(pc.to) .. ": play on to catch up"
                 log(msg)
                 if coop8_join_say then pcall(coop8_join_say, msg) end
             end
@@ -912,9 +925,7 @@ re.on_frame(function()
             -- flows say where we are (c02_1_... = Chapter2_1); then the friend's "from"; the manager's word last.
             local mine = nil
             for name in pairs(coop8_story_flows and coop8_story_flows() or {}) do
-                local a, b = name:match("^c0?(%d+)_(%d)_")
-                if not a then a = name:match("^c0?(%d+)_") end
-                local ch = a and ("Chapter" .. a .. (b and ("_" .. b) or "")) or nil
+                local ch = coop8_flow_chapter(name)
                 if ch and safe(cfc.call, cfc, "checkActive", ch) == true then mine = ch break end
             end
             if not mine and pc.from and safe(cfc.call, cfc, "checkActive", pc.from) == true then mine = pc.from end
@@ -937,9 +948,7 @@ re.on_frame(function()
             if ok and cur and cur ~= pc.to then coop8_left_chapters[cur] = os.clock() coop8_left_chapters[pc.to] = nil end
             -- story steps still waiting for flows of other chapters are stale now
             for i = #flow_pending, 1, -1 do
-                local fa, fb = flow_pending[i].name:match("^c0?(%d+)_(%d)_")
-                if not fa then fa = flow_pending[i].name:match("^c0?(%d+)_") end
-                local fch = fa and ("Chapter" .. fa .. (fb and ("_" .. fb) or "")) or nil
+                local fch = coop8_flow_chapter(flow_pending[i].name)
                 if fch and fch ~= pc.to then table.remove(flow_pending, i) end
             end
             log("followed the friend to " .. pc.to .. " (from " .. tostring(cur) .. "), ok=" .. tostring(ok))
@@ -964,6 +973,7 @@ re.on_frame(function()
     -- wait for our load or our current scene, and let our own story start this one itself
     if coop8_story_scene_hold(p, now, in_play() and coop8_settled(now) and not coop8_event_running(now)) then return end
     local a, b = tostring(p.name):match("^c(%d)(%d)e")           -- c22e201_00 = a Chapter2_2 scene
+    if not a then a, b = tostring(p.name):match("^c(10)(%d+)e") end
     local scene_ch = a and ("Chapter" .. a .. "_" .. b) or nil
     local mine = coop8_current_chapter and coop8_current_chapter()
     local other = coop8_story_scene_other_chapter(p.name, mine)
@@ -972,9 +982,13 @@ re.on_frame(function()
     if act == "wait" then return end
     if act == "drop" then log(p.name .. (other and ": a scene of " .. tostring(scene_ch) .. " (we are in " .. tostring(mine) .. "), not played here" or (": not loaded here " .. SCENE_LOAD_WAIT .. " s after moving to the friend, dropped"))) table.remove(pending, 1) return end
     if act == "pull" then
-        if coop8_goto_block_now and coop8_goto_block_now(now) then return end     -- (falling or just died: moved once they aren't)
+        -- (to the friend whose scene it is)
+        local was = coop8_use and p.from and coop8_slots_on[p.from] and coop8_use(p.from) or nil
+        local block = coop8_goto_block_now and coop8_goto_block_now(now)      -- (falling or just died: moved once they aren't)
+        local ok = not block and coop8_go_to_friend ~= nil and pcall(coop8_go_to_friend, now)
+        if was then coop8_use(was) end
+        if block then return end
         p.pulled = true
-        local ok = coop8_go_to_friend ~= nil and pcall(coop8_go_to_friend, now)
         log(p.name .. ": not loaded where we are: moved to the friend for it, ok=" .. tostring(ok))
         return
     end

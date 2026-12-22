@@ -1,7 +1,8 @@
-# village-coop v0.5.20 (test build): play Resident Evil Village together
+# village-coop v0.6.0 (test build): play Resident Evil Village together
 
-An online co-op prototype for **Resident Evil Village on Steam**, over Steam (no port forwarding). You and one
-friend each run your own game; the mod keeps the two games one world.
+An online co-op prototype for **Resident Evil Village on Steam**, over Steam (no port forwarding). You and up
+to three friends each run your own game; the mod keeps the games one world. The main story, Shadows of Rose and The
+Mercenaries can be played together. (This page mostly says "your friend": with 3 or 4 of you it goes for each of them.)
 
 What is shared:
 
@@ -116,11 +117,29 @@ Already playing, or in another chapter than the host?
 **F9** (or the pause menu's Session page) > **Load the host's world** does the same;
 it asks first. If the host's game can't send its world (an older version of the mod, a long cutscene), you're told and
 start from your own latest save. To always start from your own save: **F9 > Settings > Joining**. With no save
-at all there is nothing else to start from: you stay at the main menu and can leave the session and join again. For now
-this works between two players (not for the third and fourth), and not in the DLC.
+at all there is nothing else to start from: you stay at the main menu and can leave the session and join again.
+
+**3 or 4 players:** host a session from the main menu's Co-op page and up to three friends can join it. (Joining a friend
+without a session stays for two.) Everyone sees everyone, any of you can get another up, and the host's game has the last word
+on the story.
+
+**Shadows of Rose together** (needs the Winters' Expansion, for everyone): the host sets **What to play** to **Shadows of
+Rose**. Everyone plays as Rose. A new story starts for all of you in the same chapter and difficulty; when the host continues a
+save, the guests come into the host's world with a copy of the host's bag. Enemies, supplies, key items and doors are shared;
+flasks, weapons and weapon parts are each your own. Bosses, the mask puzzles and her powers haven't been checked in co-op.
+
+**The Mercenaries together** (needs the Winters' Expansion, for everyone): in the lobby the host sets
+**What to play** to **The Mercenaries** and picks the stage. The lobby then shows that mode's own characters: everyone picks one
+they have unlocked themselves, and stands in the hall as it, armed (Ethan's pistol, Chris's rifle, Heisenberg's hammer). **Start the stage** takes everyone who is ready straight in. The
+first time, open The Mercenaries once with the mod so it can see what you've unlocked; until then you pick on the game's own
+screens. You share the enemies, the score and
+one clock. Money, purchases and abilities are your own. The next area starts when everyone is at the shop's exit; when one
+of you finishes an area, all of you move on. A friend can get you up while the clock runs; the run ends when everyone is
+down or time is up. Restart and Quit are the host's; a friend who quits leaves alone. The run counts in each player's own
+records, as a run alone does. A stage that is already running can't be joined: you wait for the next one.
 
 No SteamID is needed for sessions. A Public session shows your Steam name and chapter to anyone with the mod; Leave
-session ends it. While you host (or are in) a session, only the two of you in it are linked: a friend you entered in
+session ends it. While you host (or are in) a session, only the players in it are linked: a friend you entered in
 the installer joins through the session too (Invite a friend).
 
 In play, the game's **pause menu** has a **Co-op** line too (under Options): **Go to my friend**, **Give an item**,
@@ -147,8 +166,9 @@ Works on **Windows** and on **Linux / SteamOS (Steam Deck)** through Proton. A W
 can play together: the connection goes through Steam either way.
 
 > **This is a test build.** Everything above has been tested with two copies of the game on one PC (a bot as the
-> friend), and in playtests by two real players (the latest on 2026-12-05, one in first person, one in third), whose
-> fixes are in this build. Sessions (v0.4) were tested on one Steam account: hosting each kind, Steam's public list, the pages,
+> friend), and earlier versions in playtests by two real players (the latest on 2026-12-19), whose fixes are in this build.
+> Three players, Shadows of Rose and The Mercenaries have only been tested with copies of the game on one PC; four players
+> haven't been tried at all. Sessions (v0.4) were tested on one Steam account: hosting each kind, Steam's public list, the pages,
 > both games starting together (over the test link). A second player joining a session through Steam needs two
 > accounts and is the next thing to try. Not shared yet: bosses' fights checked by eye, the merchant and upgrades (each your own).
 > A first-person player doesn't get the third-person-only cutscenes.
@@ -167,9 +187,9 @@ can play together: the connection goes through Steam either way.
 ## Install or update on Windows
 
 1. Close the game.
-2. Download **village-coop-v0.5.20.zip** from the release page, right-click it > **Extract All...** > Extract.
+2. Download **village-coop-v0.6.0.zip** from the release page, right-click it > **Extract All...** > Extract.
    (Install.cmd doesn't work from inside the zip: it says so if you try.)
-3. In the window that opens, open the **village-coop-v0.5.20** folder and double-click **Install.cmd**. It:
+3. In the window that opens, open the **village-coop-v0.6.0** folder and double-click **Install.cmd**. It:
    - finds Resident Evil Village in your Steam libraries;
    - installs **REFramework** (the tested nightly-01480 build, in the zip's `bundled` folder; each file's SHA-256 is
      checked before use);
@@ -185,7 +205,7 @@ can play together: the connection goes through Steam either way.
 4. Start the game from Steam. **The first start takes a few minutes longer** while REFramework sets itself up.
 
 **Updating:** download the new version's zip and do the same (Extract All, then Install.cmd). It shows
-"Updating village-coop v0.5.19 -> v0.5.20", replaces the old files and keeps your settings. You both need the same
+"Updating village-coop v0.5.20 -> v0.6.0", replaces the old files and keeps your settings. You both need the same
 version.
 
 ## Install or update on Linux / SteamOS (Steam Deck)
@@ -193,7 +213,7 @@ version.
 1. Close the game. On a Steam Deck, switch to **Desktop Mode** (Steam button > Power > Switch to Desktop).
 2. Start the game once from Steam and quit at the title screen if you never played it on this machine (this makes
    the game's Proton folder).
-3. Download **village-coop-v0.5.20-linux.tar.gz** from the release page, extract it anywhere (on the Deck:
+3. Download **village-coop-v0.6.0-linux.tar.gz** from the release page, extract it anywhere (on the Deck:
    right-click > Extract > Extract archive here), open a terminal in the extracted folder (Konsole: right-click in
    the folder > Open Terminal Here) and run:
 

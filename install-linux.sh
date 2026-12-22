@@ -39,6 +39,7 @@ GAME_FOLDER="Resident Evil Village BIOHAZARD VILLAGE"
 LAUNCH_OPTION='WINEDLLOVERRIDES="dinput8=n,b" %command%'
 
 OUR_FILES=(
+    "reframework/autorun/coop8_a_slots.lua"
     "reframework/autorun/coop8_ghost.lua"
     "reframework/autorun/coop8_story.lua"
     "reframework/autorun/coop8_check.lua"
@@ -58,6 +59,8 @@ OUR_FILES=(
     "reframework/autorun/coop8_lobby.lua"
     "reframework/autorun/coop8_lobbyui.lua"
     "reframework/autorun/coop8_lobbyscene.lua"
+    "reframework/autorun/coop8_rose.lua"
+    "reframework/autorun/coop8_mercs.lua"
     "reframework/autorun/coop8_pausemenu.lua"
     "reframework/autorun/coop8_stage.lua"
     "reframework/data/coop8/view_fps.png"

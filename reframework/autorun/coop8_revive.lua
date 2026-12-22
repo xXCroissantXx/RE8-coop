@@ -32,6 +32,16 @@ R.downs = R.downs or 0
 R.ups = R.ups or 0
 R.msg, R.msg_t = "", -100
 
+-- Parties of up to 4 (2026-12-22): what is known of a friend is each friend's own (coop8_use in coop8_ghost.lua). One of
+-- them who can come is enough to wait for; the real death comes when nobody can.
+if coop8_slot_fields then
+    coop8_slot_fields("revive", R, { "friend_down", "friend_down_t", "friend_dead_t", "friend_ch", "no_friend_t", "friend_hp",
+        "friend_hp_t", "fpose", "fpose_t", "fpose_ask" }, function() return { friend_down = false, friend_down_t = 0, friend_dead_t = -1000 } end)
+    for _, w in ipairs({ "down", "up", "gameover", "hp" }) do coop8_ev_any[w] = true end
+end
+local function each_friend(f, ...) if coop8_each_friend then return coop8_each_friend(f, ...) end return f(...) end
+local function any_friend(f, ...) if coop8_any_friend then return (coop8_any_friend(f, ...)) end return f(...) end
+
 local function note(m) R.msg, R.msg_t = m, os.clock() log(m) end
 local function send(text) if coop8_send_event then coop8_send_event(text) log("sent: " .. text) end end
 
@@ -77,11 +87,20 @@ local function friend_sample(now) return coop8_friend_pos and coop8_friend_pos(n
 -- Down and waiting: when it is over (nil: wait on). The friend's game gone for GONE_LIMIT s (they quit, the line broke:
 -- a load of theirs is shorter) ends it too: before, 90 s on the ground for nobody (review 2026-12-21). Pure.
 local GONE_LIMIT = 40
-function coop8_revive_give_up(down_for, gone_for)
-    if down_for > DOWN_LIMIT then return "nobody came in " .. DOWN_LIMIT .. " s" end
+-- (no_limit: The Mercenaries, 2026-12-22: the mode's own clock is the limit there)
+function coop8_revive_give_up(down_for, gone_for, no_limit)
+    if down_for > DOWN_LIMIT and not no_limit then return "nobody came in " .. DOWN_LIMIT .. " s" end
     if (gone_for or 0) > GONE_LIMIT then return "the friend's game has been gone for " .. GONE_LIMIT .. " s" end
 end
+-- When somebody was last able to come: with one friend that isn't asked (always now). Pure.
+function coop8_revive_up_seen(party, up, seen, now) return (not party or up) and now or seen or now end
+local function mercs() return coop8_mercs_here ~= nil and coop8_mercs_here() == true end
 local function gone_for(now) return R.no_friend_t and now - R.no_friend_t or 0 end
+local function all_gone_for(now)          -- how long there has been nobody at all
+    local least = math.huge
+    each_friend(function() least = math.min(least, gone_for(now)) end)
+    return least
+end
 local function drop_stale_friend_down(now)
     if R.friend_down and (now - R.friend_down_t > DOWN_LIMIT + 10 or gone_for(now) > GONE_LIMIT) then
         R.friend_down = false
@@ -98,12 +117,15 @@ function coop8_revive_friend_can_come(here, friend_down, dead_ago, friend_ch, my
     if friend_ch and my_ch and friend_ch ~= my_ch then return false end
     return true
 end
-local function friend_up(now)
+local function one_up(now)
     drop_stale_friend_down(now)
     local my_ch = coop8_current_chapter and coop8_current_chapter() or nil
     local apart = coop8_join_apart ~= nil and coop8_join_apart() == true
+    -- (in The Mercenaries only somebody playing in our own run can come)
+    if mercs() and coop8_mercs_fights and not coop8_mercs_fights(coop8_slot or 1) then return false end
     return coop8_revive_friend_can_come(friend_sample(now) ~= nil, R.friend_down, now - R.friend_dead_t, R.friend_ch, my_ch, apart)
 end
+local function friend_up(now) return any_friend(one_up, now) == true end
 -- Our own death by the game (the friend was down, or couldn't come) is told as "gameover" once (audit 2026-12-18: only
 -- the mod's own real death was; the friend who was down waited on, and our dead body standing next to them got them up).
 -- "tell", "rearm" (alive again) or nil. Pure.
@@ -152,8 +174,8 @@ end
 coop8_revive_active_action = active_action    -- (for the tests)
 local function go_down(now)
     if R.downed then return end
-    R.downed, R.down_t, R.near_t = true, now, nil
-    R.frame_t, R.held = nil, nil
+    R.downed, R.down_t, R.near_t, R.up_seen, R.party = true, now, nil, now, nil
+    R.frame_t, R.held, R.said_t = nil, nil, nil
     R.down_action = active_action()
     local go = player()
     local p = go and safe(function() return go:call("get_Transform"):call("get_Position") end)
@@ -223,6 +245,46 @@ if not coop8_revive_hooked_go then
     end
     log("hook on GameOverManager.requestGameOver: " .. tostring(rg ~= nil))
 end
+-- In The Mercenaries canDie is never called for the player (bots, 2026-12-22: health 0, "dead" and the run's clock stopped, and only
+-- 3.6 s later the game over that we refuse): app.DamageController.adjustHealth has it built in, and asks checkEvaluationList with the
+-- player's own "can die" list. Told no there, the game leaves the player on 1 health by itself.
+if not coop8_revive_hooked_eval then
+    coop8_revive_hooked_eval = true
+    local m = sdk.find_type_definition("app.DamageController"):get_method("checkEvaluationList")
+    if m then
+        local mine = false
+        sdk.hook(m, function(args)
+            mine = false
+            pcall(function()
+                local h = coop8_revive_on_evaluate
+                if h then mine = h(args) == true end
+            end)
+        end, function(ret)
+            if mine then mine = false return sdk.to_ptr(0) end
+            return ret
+        end)
+    end
+    log("hook on DamageController.checkEvaluationList: " .. tostring(m ~= nil))
+end
+coop8_revive_on_evaluate = function(args)
+    if not mercs() then return false end
+    local dc = player_dc()
+    if not dc or sdk.to_int64(args[2]) ~= dc:get_address() then return false end
+    local list = safe(dc.get_field, dc, "CanDieEvaluatorList")
+    if not list or sdk.to_int64(args[4]) ~= list:get_address() then return false end
+    local now = os.clock()
+    if not should_go_down(now) then return false end
+    go_down(now)
+    return true
+end
+-- For coop8_mercs.lua: up again without a friend next to us (the area is finished, and we go along), and a new run (nobody of the
+-- last one is down or dead any more)
+function coop8_revive_raise(why) if R.downed then get_up(why) return true end return false end
+function coop8_revive_fresh()
+    if R.downed then get_up("A new run") end
+    R.allow_death, R.death_told = false, nil
+    each_friend(function() R.friend_down, R.friend_dead_t = false, -1000 end)
+end
 coop8_revive_on_game_over = function()
     local now = os.clock()
     if not should_go_down(now) then return false end
@@ -245,14 +307,15 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
     if coop8_revive_gen ~= GEN then return end
     local now = os.clock()
     if text == "down" then
+        local known = R.friend_down
         R.friend_down, R.friend_down_t = true, now
-        note("Your friend is down - stand next to them to get them up")
-        if R.downed then die_for_real("both down", now) end
+        if not known then note("Your friend is down - stand next to them to get them up") end      -- (told again now and then: see frame)
+        if R.downed and not friend_up(now) then die_for_real("both down", now) end
     elseif text == "up" then
         R.friend_down = false
     elseif text == "gameover" then
         R.friend_down, R.friend_dead_t = false, now
-        if R.downed then die_for_real("the friend died for real", now) end
+        if R.downed and not friend_up(now) then die_for_real("the friend died for real", now) end
     else
         -- where the friend is (see coop8_revive_friend_can_come)
         local to = text:match("^chapter %S+ (%S+)$") or text:match("^chapternow (%S+)$")
@@ -281,7 +344,7 @@ coop8_revive_our_health = our_health          -- (for the tests)
 local function share_health(now)
     if now - R.hp_look_t < HP_EVERY and now >= R.hp_look_t then return end
     R.hp_look_t = now
-    if not coop8_send_event or not friend_sample(now) then return end
+    if not coop8_send_event or not any_friend(friend_sample, now) then return end
     if coop8_in_play and not coop8_in_play() then return end
     local h = our_health()
     if not h then return end
@@ -298,6 +361,7 @@ coop8_resync_providers[#coop8_resync_providers + 1] = function()
     local h = our_health()
     return h and { string.format("hp %.2f", h) } or nil
 end
+if coop8_resync_personal then coop8_resync_personal[coop8_resync_providers[#coop8_resync_providers]] = true end
 
 -- Our player is gone while we're down (a load, a chapter change): not down any more, and the friend is told, or
 -- their game keeps us down for good (2026-12-01 suite: bot A loaded a save while down and said nothing).
@@ -310,17 +374,19 @@ end
 coop8_revive_player_gone = player_gone        -- (for the tests)
 local function tell_death(now)
     -- (the friend's chapter is forgotten 30 s after their body went: the next friend tells theirs in the re-sync)
-    if friend_sample(now) then R.no_friend_t = nil
-    else
-        R.no_friend_t = R.no_friend_t or now
-        if now - R.no_friend_t > 30 then R.friend_ch = nil end
-    end
+    each_friend(function()
+        if friend_sample(now) then R.no_friend_t = nil
+        else
+            R.no_friend_t = R.no_friend_t or now
+            if now - R.no_friend_t > 30 then R.friend_ch = nil end
+        end
+    end)
     local dc = player_dc()
     local dead = dc ~= nil and safe(dc.call, dc, "get_isDead") == true
     local act = coop8_revive_tell_death(dead, R.death_told == true, R.allow_death, R.downed)
     if act == "tell" then
         R.death_told = true
-        if friend_sample(now) then send("gameover") end
+        if any_friend(friend_sample, now) then send("gameover") end
     elseif act == "rearm" then R.death_told = nil end
 end
 local function frame(now)
@@ -344,7 +410,7 @@ local function frame(now)
     R.frame_t = now
     local scene = coop8_event_running ~= nil and coop8_event_running(now) == true
     if coop8_revive_down_hold(scene, coop8_in_play == nil or coop8_in_play() == true) then
-        if now > last then R.down_t = R.down_t + (now - last) end     -- (the limit waits)
+        if now > last then R.down_t, R.up_seen = R.down_t + (now - last), (R.up_seen or last) + (now - last) end     -- (the limits wait)
         R.near_t, R.held = nil, true
         return
     end
@@ -364,15 +430,23 @@ local function frame(now)
             if mc and rot then pcall(mc.call, mc, "warp(via.vec3, via.Quaternion)", R.pos, rot) end
         end
     end
-    local s = friend_up(now) and friend_sample(now) or nil
-    if s and R.pos and not R.no_revive then     -- (R.no_revive: test switch, off by default)
+    -- (R.no_revive: test switch, off by default)
+    local near = R.pos and not R.no_revive and any_friend(function()
+        local s = one_up(now) and friend_sample(now) or nil
+        if not s then return false end
         local dx, dy, dz = s.px - R.pos.x, s.py - R.pos.y, s.pz - R.pos.z
-        if dx * dx + dy * dy + dz * dz <= REVIVE_DIST * REVIVE_DIST then
-            R.near_t = R.near_t or now
-            if now - R.near_t >= REVIVE_TIME then get_up("Your friend got you up") return end
-        else R.near_t = nil end
+        return dx * dx + dy * dy + dz * dz <= REVIVE_DIST * REVIVE_DIST
+    end)
+    if near then
+        R.near_t = R.near_t or now
+        if now - R.near_t >= REVIVE_TIME then get_up("Your friend got you up") return end
     else R.near_t = nil end
-    local over = coop8_revive_give_up(now - R.down_t, gone_for(now))
+    -- (a party of 3-4: the one who could have come may leave, with others down here too; review 2026-12-22)
+    if coop8_many_friends ~= nil and coop8_many_friends() then R.party = true end
+    R.up_seen = coop8_revive_up_seen(R.party, R.party and friend_up(now), R.up_seen, now)
+    -- (with no limit here the friend's games hear it again, or they'd take it for a lost message: drop_stale_friend_down)
+    if mercs() and now - (R.said_t or R.down_t) > 20 then R.said_t = now send("down") end
+    local over = coop8_revive_give_up(now - R.down_t, math.max(all_gone_for(now), now - R.up_seen), mercs())
     if over then die_for_real(over, now) end
 end
 
@@ -457,12 +531,12 @@ end)
 re.on_frame(function()
     if coop8_revive_gen ~= GEN then return end
     local now = os.clock()
-    pcall(drop_stale_friend_down, now)
+    each_friend(function() pcall(drop_stale_friend_down, now) end)
     local okp, errp = pcall(own_pose, now)
     if not okp then log("own pose error: " .. tostring(errp)) end
     local ok, err = pcall(frame, now)
     if not ok then log("frame error: " .. tostring(err)) end
-    ok, err = pcall(friend_pose, now)
+    ok, err = pcall(each_friend, friend_pose, now)
     if not ok then log("friend pose error: " .. tostring(err)) end
     ok, err = pcall(share_health, now)
     if not ok and now - (R.hp_err_t or -100) > 10 then R.hp_err_t = now log("health share error: " .. tostring(err)) end
@@ -472,8 +546,9 @@ re.on_frame(function()
         if R.downed then
             local left = math.max(0, DOWN_LIMIT - (now - R.down_t))
             text = R.near_t and string.format("Your friend is getting you up... %.0f", math.max(0, REVIVE_TIME - (now - R.near_t)))
+                or mercs() and "You're down - your friend has to reach you"
                 or string.format("You're down - your friend has to reach you (%.0f s)", left)
-        elseif R.friend_down then text = "Your friend is down - stand next to them to get them up"
+        elseif any_friend(function() return R.friend_down end) then text = "Your friend is down - stand next to them to get them up"
         elseif now - R.msg_t < 4 then text = R.msg end
         if coop8_ui_messages == false and not R.downed then text = nil end   -- co-op menu switch (being down is always shown)
         if text and draw and draw.text then draw.text(text, 60, 120, R.downed and 0xFF4040FF or 0xFFFFFFFF) end

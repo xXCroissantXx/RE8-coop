@@ -14,7 +14,7 @@ local function safe(f, ...) local ok, r = pcall(f, ...) if ok then return r end 
 local ref_log = log
 local function log(msg) if ref_log then pcall(ref_log.info, "[coop8_menu] " .. tostring(msg)) end end
 
-local VERSION = "0.5.20"
+local VERSION = "0.6.0"
 coop8_version = VERSION      -- (for the other scripts: sent to the friend with every hello, coop8_join.lua)
 local OPEN_KEY = 0x78     -- F9
 local SETTINGS_FILE = "coop8_menu.json"
@@ -136,10 +136,8 @@ local function chapter_name()
     local stm = sdk.get_managed_singleton("app.SceneTransitionManager")
     local ch = stm and safe(stm.call, stm, "get_CurrentChapter")
     for name in pairs(coop8_story_flows and coop8_story_flows() or {}) do
-        local a, b = name:match("^c0?(%d+)_(%d)_")
-        if a then return "Chapter " .. a .. "-" .. b end
-        a = name:match("^c0?(%d+)_")
-        if a then return "Chapter " .. a end
+        local of = coop8_flow_chapter(name)
+        if of then return coop8_chapter_label(of) end
     end
     return ch and tostring(ch):gsub("Chapter", "Chapter "):gsub("_", "-") or "-"
 end
@@ -266,7 +264,8 @@ function coop8_look_pages(open, back)
         local lines, seen = {}, {}
         local mine = coop8_look_by_key and coop8_look_by_key(S.look)
         for _, c in ipairs(COOP8_LOOKS or {}) do
-            if not c.group then
+            if c.mode then                              -- (The Mercenaries' own: picked in its lobby)
+            elseif not c.group then
                 lines[#lines + 1] = pick_line(c)
             elseif not seen[c.group] then
                 seen[c.group] = true
@@ -291,7 +290,22 @@ end
 -- goes to the friend's bag (coop8_items_give), or comes back if their bag is full. open / back / refresh are the
 -- menu's (F9's or the pause menu's), max its lines.
 local function note_line(text, hint) return { label = text, hint = hint or "", note = true, run = function() end } end
-function coop8_give_page(open, back, refresh, max)
+-- (parties of up to 4, 2026-12-22) which friend: with more than one here a page with their names, then act(k); else act
+-- of the one there is (nil: nobody)
+local function which_friend(open, back, title, hint, act)
+    local here = coop8_friends_here and coop8_friends_here(os.clock()) or {}
+    if #here <= 1 then act(here[1] and here[1].k or nil) return end
+    open({ title = title, build = function()
+        local lines = {}
+        for _, f in ipairs(coop8_friends_here(os.clock())) do
+            lines[#lines + 1] = { label = coop8_friend_name and coop8_friend_name(f.k) or "Friend " .. f.k, hint = hint, run = function() back() act(f.k) end }
+        end
+        lines[#lines + 1] = { label = "Back", hint = "", run = function() back() end }
+        return lines
+    end })
+end
+coop8_menu_which_friend = which_friend       -- (for the tests)
+function coop8_give_page(open, back, refresh, max, to)
     local P = { from = 1 }
     local function amount_page(id, name)
         return { title = name, build = function()
@@ -308,7 +322,7 @@ function coop8_give_page(open, back, refresh, max)
                     local label, n = o[1], o[2]
                     lines[#lines + 1] = { label = label, value = "x" .. n,
                         hint = "Your friend gets " .. cur.name .. " x" .. n .. " in their bag (it comes back if their bag is full).",
-                        run = function() if coop8_items_give and coop8_items_give(cur.id, n) then back() end end }
+                        run = function() if coop8_items_give and coop8_items_give(cur.id, n, to) then back() end end }
                 end
             end
             lines[#lines + 1] = { label = "Back", hint = "", run = function() back() end }
@@ -317,7 +331,7 @@ function coop8_give_page(open, back, refresh, max)
     end
     return { title = "Give an item", build = function()
         local lines = {}
-        local here = coop8_friend_pos and coop8_friend_pos(os.clock()) ~= nil
+        local here = coop8_friend_pos and coop8_friend_pos(os.clock(), to) ~= nil
         local list = here and coop8_items_giveable and coop8_items_giveable() or {}
         if not here then lines[#lines + 1] = note_line("Your friend isn't connected", "Giving needs your friend in the game with you.")
         elseif #list == 0 then lines[#lines + 1] = note_line("Nothing you can give", "Ammo, healing items and crafting materials can be given.") end
@@ -343,12 +357,24 @@ function coop8_give_page(open, back, refresh, max)
 end
 local function give_item(open, back, refresh, max)
     return { label = function() return "Give an item" end, hint = "Ammo, healing items, crafting materials: to your friend's bag.",
-        run = function() open(coop8_give_page(open, back, refresh, max)) end }
+        run = function()
+            which_friend(open, back, "Give to whom?", "Ammo, healing items, crafting materials: to their bag.",
+                function(k) open(coop8_give_page(open, back, refresh, max, k)) end)
+        end }
 end
 
 -- Items ------------------------------------------------------------------------------------------------------------
-local GO = { label = function() return "Go to my friend" end, hint = "Puts you just behind your friend. Not during a cutscene.",
-    run = function(now) go_to_friend(now) end }
+local function go_item(open, back)
+    return { label = function() return "Go to my friend" end, hint = "Puts you just behind your friend. Not during a cutscene.",
+        run = function(now)
+            which_friend(open, back, "Go to whom?", "Puts you just behind them. Not during a cutscene.", function(k)
+                local was = k and coop8_use(k)
+                local ok, err = pcall(go_to_friend, now or os.clock())
+                if was then coop8_use(was) end
+                if not ok then log("go to friend error: " .. tostring(err)) end
+            end)
+        end }
+end
 -- "Catch up to the host" (owner 2026-12-05: the friend always on the same page as the host): a guest takes the host's
 -- story again as when it joined (coop8_join_catch_up: the host's chapter, every story step, then the host's side).
 -- On this menu and the Session page (coop8_lobby.lua), for a guest in play only.
@@ -395,7 +421,7 @@ local LEAVE = { label = function() return "Leave co-op" end, hint = "Stops shari
         if command("steamleave") then say("You left co-op") else say("Couldn't leave") end
     end }
 local ITEMS = {
-    GO,
+    go_item(function(p) coop8_menu_open_page(p) end, function() coop8_menu_back_page() end),
     -- (F9 builds its page every frame: after "More..." the cursor goes back onto "More...", review 2026-11-30)
     give_item(coop8_menu_open_page, coop8_menu_back_page, function() M.want_label = "More..." end, 9),
     BODY, MARKER, ENEMY_BAR, MSGS, SUPPLIES, WORLD, JOINING,
@@ -425,7 +451,7 @@ local function pause_refresh() if coop8_pausemenu_refresh then coop8_pausemenu_r
 local peer_t, peer_set = -100, false
 local function linked_now()
     local now = os.clock()
-    if coop8_friend_pos and coop8_friend_pos(now) then return true end
+    if coop8_friend_pos and (coop8_friend_pos(now) or (coop8_friends_here and #coop8_friends_here(now) > 0)) then return true end
     local s = coop8_session and coop8_session()
     if s ~= nil and (s.state == "hosting" or s.state == "joined") then return true end
     if now - peer_t > 2.0 or now < peer_t then
@@ -437,7 +463,7 @@ end
 function coop8_menu_pause_page()
     return { title = "Co-op", build = function()
         return {
-            GO,
+            go_item(pause_open, pause_pop),
             give_item(pause_open, pause_pop, pause_refresh, 6),
             { label = function() return "Session", session_value() end, hint = "Host or find a co-op session; invites.",
               run = function() pause_open({ title = "Session", build = function()

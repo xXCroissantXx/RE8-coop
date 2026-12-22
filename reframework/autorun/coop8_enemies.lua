@@ -241,6 +241,116 @@ local function is_host()
 end
 coop8_enemies_is_host = is_host
 
+-- Parties of up to 4 (2026-12-22, docs/superpowers/specs/2026-12-22-four-players-design.md) ----------------------
+-- With one friend the two games settle between them who runs an enemy (nearer, hurt it last, not down). With more they
+-- can't: each knows only its own distance for sure. So the session's host says it for each enemy, to everybody:
+--   eown <id> <who>     who: "host", or the runner's id (as in "@P": coop8_my_id / coop8_slot_ids)
+-- The others follow that game's lines and nobody else's. A hit ("eaggro") is a request to the host then. A runner the
+-- host hears no lines from (it is loading, in a scene, hasn't got the enemy out) is passed over for LACK_S; a follower that
+-- gets no lines gives its copy its AI back after PUPPET_TIMEOUT, as ever, so an enemy never stands there for good.
+-- Pure: coop8_enemies_assign(r, ps, now) -> true when the runner changed
+--   r = { cur = slot (0: the host itself), t = since, claim = { who, t }, lacks = { [slot] = when } }
+--   ps[slot] = { d = distance, down =, held = holds somebody in a grab, heard = its last line }, only those who are here
+E.own, E.asg, E.heard = prev_E and prev_E.own or {}, prev_E and prev_E.asg or {}, prev_E and prev_E.heard or {}
+E.LACK_S, E.SILENT_S = 10.0, 2.5
+if coop8_slot_fields then coop8_slot_fields("enemies", E, { "friend_down_t" }, function() return {} end) end
+if coop8_ev_words then
+    coop8_ev_words(coop8_ev_any, "espawn edone ekill ehp edown")
+    coop8_ev_words(coop8_ev_host, "eaggro")
+end
+local function many() return coop8_many_friends ~= nil and coop8_many_friends() end
+function coop8_enemies_assign(r, ps, now)
+    r.lacks = r.lacks or {}
+    local cp = r.cur and ps[r.cur]
+    if r.cur and r.cur ~= 0 and cp and now - math.max(r.t or 0, cp.heard or 0) > E.SILENT_S then r.lacks[r.cur] = r.lacks[r.cur] or now end
+    for k, at in pairs(r.lacks) do
+        if now - at > E.LACK_S or (ps[k] and (ps[k].heard or 0) > at) then r.lacks[k] = nil end
+    end
+    local function fit(k) return ps[k] ~= nil and not ps[k].down and not r.lacks[k] end
+    local want = nil
+    if r.claim and now - r.claim.t < AGGRO_S and fit(r.claim.who) then want = r.claim.who r.near_t = nil
+    else
+        local best = nil
+        for k = 0, 3 do if fit(k) and (not best or ps[k].d < ps[best].d) then best = k end end
+        want = best
+        if best and r.cur and r.cur ~= best and fit(r.cur) then
+            if ps[best].d + RELEASE_MARGIN >= ps[r.cur].d then want, r.near_t = r.cur, nil
+            else
+                r.near_t = r.near_t or now
+                if now - r.near_t < RELEASE_HOLD then want = r.cur end
+            end
+        else r.near_t = nil end
+    end
+    if cp and cp.held and not r.lacks[r.cur] then want = r.cur end           -- (a grab plays out where it began)
+    if want == nil or want == r.cur then return false end
+    r.cur, r.t, r.near_t = want, now, nil
+    return true
+end
+-- the host: player k (0: ours) hurt it. A fresh claim of another's stands AGGRO_MIN.
+function E.claim(id, k, now)
+    local r = E.asg[id] or {}
+    E.asg[id] = r
+    if r.claim and r.claim.who ~= k and now - r.claim.t < AGGRO_MIN then return false end
+    r.claim = { who = k, t = now }
+    E.asg_t = 0                                    -- (looked at on the next frame)
+    return true
+end
+-- who runs it, as a slot of ours (0: this game; nil: nobody said)
+function E.runner(id)
+    if is_host() then return E.asg[id] and E.asg[id].cur end
+    local who = E.own[id]
+    if who == nil then return nil end
+    if who == "host" then return 1 end
+    if who == coop8_my_id then return 0 end
+    for k = 2, 3 do if coop8_slot_ids[k] == who then return k end end
+    return nil
+end
+-- A line about it from friend `slot`: is it theirs to say? And a copy that goes over to another friend's lines starts on
+-- them afresh (another clock), gliding from where it is.
+function E.line_turn(id, pp, slot, now)
+    if many() then
+        local run = E.runner(id)
+        if run ~= nil then if run ~= slot then return false end
+        elseif not (pp and (pp.from or 1) == slot) then return false end
+    end
+    if pp and (pp.from or 1) ~= slot then
+        pp.from, pp.lines, pp.ep_buf, pp.off, pp.taken, pp.nearer_since = slot, nil, nil, nil, now, nil
+        log("follows friend " .. slot .. "'s now: " .. id)
+    end
+    return true
+end
+-- the host's note of who sends lines about what (before anything else looks at them: also while a scene runs here)
+function E.hear(lines, slot, now)
+    for _, line in ipairs(lines) do
+        local id, x, y, z = line:match("^e (%S+) (%S+) (%S+) (%S+) ")
+        if id then
+            local h = E.heard[id] or {}
+            E.heard[id] = h
+            h[slot] = { t = now, x = tonumber(x) or 0, y = tonumber(y) or 0, z = tonumber(z) or 0, dead = line:find(" D$") ~= nil }
+        else
+            id = line:match("^epc? (%S+) ")
+            local h = id and E.heard[id] and E.heard[id][slot]
+            if h then h.held = true end
+        end
+    end
+end
+function E.own_word(id)
+    local r = E.asg[id]
+    local who = r and r.cur and (r.cur == 0 and "host" or coop8_slot_ids[r.cur])
+    return who and "eown " .. id .. " " .. who or nil
+end
+if coop8_slot_drops then
+    coop8_slot_drops.enemies = function(k)
+        for _, r in pairs(E.asg) do
+            if r.cur == k then r.cur = nil end
+            if r.claim and r.claim.who == k then r.claim = nil end
+            if r.lacks then r.lacks[k] = nil end
+        end
+        for _, h in pairs(E.heard) do h[k] = nil end
+        E.asg_t = 0
+    end
+end
+
 local function find_all(tn)
     local scene = sdk.call_native_func(sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene")
     local arr = safe(function() return scene:call("findComponents(System.Type)", sdk.typeof(tn)) end)
@@ -552,7 +662,8 @@ local function done_here(id, l, why)
     local animal = id:find("AnimalSet", 1, true) ~= nil or id:find("/em30%d%d") ~= nil
     local e, pp = E.tracked[id], E.puppets[id]
     local l0 = pp and inst and E.layer0(inst)
-    local copy = E.done_copy[id] == true or pp ~= nil and e ~= nil and pp.e == e      -- (their copy when they said so, whoever has it now)
+    local copy = E.done_copy[id] == true or pp ~= nil and e ~= nil and pp.e == e and (pp.from or 1) == (coop8_slot or 1)
+            -- (their copy when they said so, whoever has it now)
     local act = coop8_enemies_done_rule({ awake = awake, animal = animal, copy = copy,
         dead = e ~= nil and e.dead == true, held = l0 ~= nil and safe(l0.call, l0, "get_Jacked") == true and pp.ep_buf ~= nil })
     E.done_copy[id] = act == "wait" or nil
@@ -846,7 +957,10 @@ local function poll(now)
                 local na, send = coop8_enemies_aggro_claim(a, now)
                 E.aggro[id] = na
                 if send and coop8_send_event then coop8_send_event("eaggro " .. id) E.sent = E.sent + 1 end
-                if pp and pp.e == e then
+                if many() then                 -- (a request: the host says who runs it, own_pass gives it back to us)
+                    e.hit_t = now
+                    if is_host() then E.claim(id, 0, now) end
+                elseif pp and pp.e == e then
                     release(id, "our player hurt it: it goes for us")
                     -- the hit landed while its AI was off here, so the AI never took it as one: a 1-point one from our
                     -- player once its AI is back (a moment later) turns it on our player (bot B 2026-12-01: given back,
@@ -887,12 +1001,17 @@ coop8_resync_providers[#coop8_resync_providers + 1] = function()
             if not coop8_enemies_scene_actor(id) then out[#out + 1] = "edone " .. id E.mine[id] = true end
         elseif safe(l.info.call, l.info, "get_isSpawned") == true then out[#out + 1] = "espawn " .. id end
     end
+    if many() and is_host() then for id in pairs(E.asg) do out[#out + 1] = E.own_word(id) end end
     return out
 end
 
 coop8_event_handlers = coop8_event_handlers or {}
-coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
+coop8_event_handlers[#coop8_event_handlers + 1] = function(text, from)
     if coop8_enemies_gen ~= GEN then return end
+    local oid, who = text:match("^eown (%S+) (%S+)$")
+    if oid then if not is_host() then E.own[oid] = who end return end
+    -- (with more than one friend the party's world is the host's: another guest's restart takes back nothing here)
+    if many() and is_host() and (text:find("^eworld ") or text:find("^eundo ")) then return end
     local rk = text:match("^erank (%d+)$")
     if rk then
         local was_host = is_host()
@@ -959,6 +1078,7 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
         return
     end
     local aid = text:match("^eaggro (%S+)$")
+    if aid and many() then if is_host() then E.claim(aid, from or 1, os.clock()) end return end
     if aid then                                    -- the friend's player hurt it: the friend's game runs it now
         local now = os.clock()
         local a = E.aggro[aid]
@@ -1407,8 +1527,11 @@ end
 -- friend's kills stood there whole in the host's game, no ash).
 function coop8_enemies_kill_frees(is_copy) return is_copy == true end
 coop8_snapshot_handlers = coop8_snapshot_handlers or {}
-coop8_snapshot_handlers[#coop8_snapshot_handlers + 1] = function(lines, t_friend, now)
+local function on_snapshot(lines, t_friend, now)
     if coop8_enemies_gen ~= GEN then return end
+    if coop8_mercs_one_world and not coop8_mercs_one_world(coop8_slot or 1) then return end      -- (they play another run of The Mercenaries)
+    local slot = coop8_slot or 1
+    if many() and is_host() then E.hear(lines, slot, now) end
     if not validate(now) then return end
     if coop8_event_running and coop8_event_running(now) then return end         -- no puppets while a scene runs here
     local me = player()
@@ -1420,7 +1543,7 @@ coop8_snapshot_handlers[#coop8_snapshot_handlers + 1] = function(lines, t_friend
         if line:sub(1, 3) == "ep " or line:sub(1, 4) == "epc " then     -- a held enemy's pose (after the "e" lines)
             local pid, v = coop8_enemies_ep_parse(line)
             local pp = pid and E.puppets[pid]
-            if pp and pp.e == E.tracked[pid] then
+            if pp and pp.e == E.tracked[pid] and (pp.from or 1) == slot then
                 pp.ep_buf = pp.ep_buf or {}
                 -- (20 kept: see LINE_KEEP)
                 if coop8_pose_push then coop8_pose_push(pp.ep_buf, t_friend or now, v, 20)
@@ -1453,13 +1576,16 @@ coop8_snapshot_handlers[#coop8_snapshot_handlers + 1] = function(lines, t_friend
                 local d_me = out_here and dist(p, mp) or 1e9
                 local d_friend = f[12]
                 local pp = E.puppets[id]
-                if pp and pp.e == e then
+                local turn = E.line_turn(id, pp and pp.e == e and pp or nil, slot, now)
+                if not turn then                                         -- (another friend's game runs it)
+                elseif pp and pp.e == e then
                     local take
                     take, pp.nearer_since = coop8_enemies_take_back(d_me, d_friend, pp.nearer_since, now)
                     if e.dead then take = false end                      -- (its death stays the runner's)
                     if coop8_enemies_aggro_active(E.aggro[id], now, false) then take = false end     -- (it goes for the friend)
                     if rule == "take" and not e.dead then take = out_here == true and pp.ep_buf == nil      -- (held: their grab plays out there)
                     elseif rule == "follow" then take = false end
+                    if many() then take = false end                      -- (the host says when: E.own_pass)
                     if take then release(id, rule == "take" and "the friend is down" or "we are clearly nearer")      -- the friend then follows ours
                     else
                         -- dead there and not here (its "ekill" lost or not applied): it dies here too, its death played
@@ -1485,17 +1611,18 @@ coop8_snapshot_handlers[#coop8_snapshot_handlers + 1] = function(lines, t_friend
                 -- none, so the two games settle on one runner.
                 -- (the friend's player hurt it: followed whoever is nearer; ours did: never followed while that holds)
                 -- (nor one an event drives here - it holds our player in a grab: this game must play that grab out)
+                -- (with more than one friend: the host said that friend's game runs it, E.line_turn)
                 elseif out_here and not e.dead and coop8_enemies_can_follow(e, os.clock())
-                    and (rule == "follow" or not coop8_enemies_aggro_active(E.aggro[id], now, true))
+                    and (many() or rule == "follow" or not coop8_enemies_aggro_active(E.aggro[id], now, true))
                     and not (layer0(e.go) and safe(layer0(e.go).call, layer0(e.go), "get_Jacked") == true)
-                    and (rule == "follow" or (rule ~= "take" and (coop8_enemies_aggro_active(E.aggro[id], now, false)
+                    and (many() or rule == "follow" or (rule ~= "take" and (coop8_enemies_aggro_active(E.aggro[id], now, false)
                         or d_friend + OWN_MARGIN < d_me or (math.abs(d_me - d_friend) <= OWN_MARGIN and not is_host())))) then
                     -- The game's own switch (ThinkBase.requestThinkOff / requestThinkOn, keyed by the asker; RE7 has
                     -- the same). Disabling the Think component instead froze the game when the story then removed
                     -- the enemy (scripted lycans at c02_1_Main 1400 and 1500, 2026-11-27).
                     local th = safe(e.up.call, e.up, "get_think")
                     if th then pcall(th.call, th, "requestThinkOff(System.Object)", e.up) end
-                    local pp2 = { id = id, e = e, s = f, recv = now, taken = now, xl = xl }
+                    local pp2 = { id = id, e = e, s = f, recv = now, taken = now, xl = xl, from = slot }
                     if t_friend then
                         pp2.lines = {}
                         coop8_enemies_line_push(pp2.lines, t_friend, { f[1], f[2], f[3], f[4], f[5], f[6], f[7], jaw[1], jaw[2], jaw[3], jaw[4] }, f, xl)
@@ -1505,6 +1632,99 @@ coop8_snapshot_handlers[#coop8_snapshot_handlers + 1] = function(lines, t_friend
                     log("follows the friend's: " .. id)
                 end
             end
+        end
+    end
+end
+
+coop8_snapshot_handlers[#coop8_snapshot_handlers + 1] = on_snapshot
+if coop8_snapshot_any then coop8_snapshot_any[on_snapshot] = true end
+-- the moment friend k's lines are drawn at, on their clock
+local function render_time_of(k, dnow)
+    if not coop8_ghost_render_time then return nil end
+    if k == (coop8_slot or 1) then return coop8_ghost_render_time(dnow) end
+    if not coop8_slots_on[k] then return nil end
+    local was = coop8_use(k)
+    local ok, rt = pcall(coop8_ghost_render_time, dnow)
+    coop8_use(was)
+    return ok and rt or nil
+end
+
+-- With more than one friend, 5 times a second: the host looks at who runs each enemy (coop8_enemies_assign) and tells
+-- it; everybody takes back the copies that are theirs to run now.
+function E.assign_all(now, seen)
+    local players = {}
+    local me = player()
+    local mp = seen and me and (coop8_in_play == nil or coop8_in_play()) and pos_of(me) or nil
+    if mp then players[0] = { x = mp.x, y = mp.y, z = mp.z, down = coop8_revive ~= nil and coop8_revive.downed == true } end
+    for _, f in ipairs(coop8_friends_here(now)) do
+        local was = coop8_use(f.k)
+        local apart = coop8_join_state and coop8_join_state.friend_apart == true
+        local down = coop8_enemies_friend_down(E.friend_down_t, os.clock())
+        coop8_use(was)
+        if not apart then players[f.k] = { x = f.s.px, y = f.s.py, z = f.s.pz, down = down } end
+    end
+    local at = {}
+    for id, h in pairs(E.heard) do
+        local newest = nil
+        for k, l in pairs(h) do
+            if now - l.t > E.LACK_S then h[k] = nil elseif not newest or l.t > newest.t then newest = l end
+        end
+        if not newest then E.heard[id] = nil elseif not newest.dead then at[id] = newest end
+    end
+    local held = {}
+    if seen then
+        for id, e in pairs(E.tracked) do
+            if e.dead then at[id] = nil
+            else
+                local p = pos_of(e.go)
+                if p and p.y > POOL_Y then
+                    at[id] = { x = p.x, y = p.y, z = p.z, ours = true }
+                    if not E.puppets[id] then
+                        local l0 = layer0(e.go)
+                        held[id] = l0 ~= nil and safe(l0.call, l0, "get_Jacked") == true
+                    end
+                end
+            end
+        end
+    end
+    for id, p in pairs(at) do
+        if puppetable(id) then
+            local ps, h = {}, E.heard[id] or {}
+            for k, pl in pairs(players) do
+                if k ~= 0 or p.ours then
+                    ps[k] = { d = dist(pl, p), down = pl.down, heard = h[k] and h[k].t, held = k == 0 and held[id] == true or k ~= 0 and h[k] ~= nil and h[k].held == true }
+                end
+            end
+            local r = E.asg[id] or {}
+            E.asg[id] = r
+            r.seen = now
+            if coop8_enemies_assign(r, ps, now) then
+                local w = E.own_word(id)
+                if w and coop8_send_event then coop8_send_event(w) end
+                log("run by " .. (r.cur == 0 and "this game" or "friend " .. r.cur .. "'s") .. ": " .. id)
+            end
+        end
+    end
+    for id, r in pairs(E.asg) do if now - (r.seen or now) > 60 then E.asg[id] = nil else r.seen = r.seen or now end end
+end
+function E.own_pass(now)
+    if not many() then
+        -- (the host's word stays on a guest: it can come before CoopNet here lists the friend it is about, and it is said once)
+        if next(E.asg) or next(E.heard) then E.asg, E.heard = {}, {} end
+        if next(E.own) and is_host() then E.own = {} end
+        return
+    end
+    if now - (E.asg_t or 0) < 0.2 and now >= (E.asg_t or 0) then return end
+    E.asg_t = now
+    local okv, seen = pcall(validate, now)
+    seen = okv and seen == true
+    if is_host() then E.assign_all(now, seen) end
+    if not seen then return end
+    for id, pp in pairs(E.puppets) do
+        local e = E.tracked[id]
+        if e and pp.e == e and not e.dead and E.runner(id) == 0 then
+            release(id, "it is ours to run")
+            if e.hit_t and now - e.hit_t < 3 then e.provoke_t = now + 0.15 end          -- (as an aggro hit's, see poll)
         end
     end
 end
@@ -1520,9 +1740,12 @@ local function move_puppets(now, only_due, dnow)
         for id in pairs(E.puppets) do release(id, "a scene started here") end
         return
     end
-    local rt = coop8_ghost_render_time and coop8_ghost_render_time(dnow)
+    local rts = {}
     for id, pp in pairs(E.puppets) do
         local e = E.tracked[id]
+        local k = pp.from or 1
+        if rts[k] == nil then rts[k] = render_time_of(k, dnow) or false end
+        local rt = rts[k] or nil
         if e ~= pp.e or not e then
             E.puppets[id] = nil E.move.released = E.move.released + 1 give_root_back(pp)
             if pp.e then E.left_off[pp.e.addr] = os.clock() end
@@ -1708,9 +1931,12 @@ end
 
 -- Held poses on our copies (see EP_JOINTS), just before drawing, after move_puppets (an enemy validate confirmed).
 local function put_held_poses(now, dnow)
-    local rt = coop8_ghost_render_time and coop8_ghost_render_time(dnow or now)
+    local rts = {}
     for id, pp in pairs(E.puppets) do
         local e = E.tracked[id]
+        local k = pp.from or 1
+        if rts[k] == nil then rts[k] = render_time_of(k, dnow or now) or false end
+        local rt = rts[k] or nil
         if e and e == pp.e then
             local held, v = ep_now(pp, now, true, rt)
             local js = held and v and ep_joints_of(e)
@@ -1848,6 +2074,14 @@ function E.forget_friend_marks(why)
     end
     log("the friend's marks forgotten (" .. why .. "): " .. n)
 end
+-- A new run of The Mercenaries (coop8_mercs.lua; review 2026-12-22: none of the jumps above comes with one, and the crates and kills
+-- of the last run came along). all: the friends' changes waiting here too, not only what we remember of our own world.
+function coop8_enemies_new_run(all)
+    if coop8_enemies_gen ~= GEN then return end
+    if all then E.forget_friend_marks("a new run") forget_world("theirs") end
+    E.mine, E.recheck, E.left_off = {}, {}, {}
+    forget_world("mine")
+end
 local function tell_world_restart(now)
     local j = E.jump
     local stm = sdk.get_managed_singleton("app.SceneTransitionManager")
@@ -1856,7 +2090,8 @@ local function tell_world_restart(now)
         if coop8_send_event then coop8_send_event("eworld " .. j.kind) end
         local n = coop8_enemies_our_restart(j.kind, now)
         E.left_off = {}                          -- (those bodies go with it)
-        local mine, theirs = coop8_enemies_world_goes(j.kind, coop8_friend_pos ~= nil and coop8_friend_pos(now) ~= nil)
+        local mine, theirs = coop8_enemies_world_goes(j.kind, coop8_friend_pos ~= nil
+            and (coop8_friend_pos(now) ~= nil or (many() and #coop8_friends_here(now) > 0)))
         if theirs then
             E.forget_friend_marks("our " .. j.kind .. " with no friend here")
             forget_world("theirs")
@@ -1877,6 +2112,10 @@ re.on_frame(function()
     if E.jump then
         local ok, err = pcall(tell_world_restart, now)
         if not ok then E.jump = nil log("world restart error: " .. tostring(err)) end
+    end
+    do
+        local ok, err = pcall(E.own_pass, now)
+        if not ok and now - (E.own_err or -100) > 10 then E.own_err = now log("own pass error: " .. tostring(err)) end
     end
     -- (2026-11-28, profile) The scene scan in validate costs ~0.45 ms in the village (138 spawn points), so it runs
     -- only on a frame where something below will touch an enemy, timed. The puppets are moved before drawing (above),

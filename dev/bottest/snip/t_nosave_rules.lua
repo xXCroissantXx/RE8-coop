@@ -10,6 +10,10 @@ check("all say none", rule(yes), true)
 for k, v in pairs({ used = 1, idle = false, menu = true, disk = 1 }) do check(k .. " says there is one", rule(with(k, v)), false) end
 for _, k in ipairs({ "used", "idle", "menu", "disk" }) do check(k .. " not known", rule(with(k, nil)), false) end
 check("nothing known", rule({}), false)
+-- (review 2026-12-22) none in the story we're in, while the other's are in the table: it has been read, there are none
+check("the other story's saves are there", rule({ used = 0, idle = true, other = true, menu = true, disk = 7 }), true)
+check("  the table is busy", rule({ used = 0, idle = false, other = true }), false)
+check("  one here too", rule({ used = 1, idle = true, other = true }), false)
 -- came into the host's world without one (kept on the disk): from then on only the game's own table can say otherwise, so
 -- "Reset scripts" or one failed look doesn't send a Restart or a typewriter the way that needs a save (review 2026-12-16)
 check("came in without one, nothing else known", rule({ used = 0, mark = true }), true)

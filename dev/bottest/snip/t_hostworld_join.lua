@@ -34,7 +34,7 @@ local ok, err = pcall(function()
         if #ses > 5 then bad[#bad + 1] = "Session page of a " .. who .. ": " .. #ses .. " lines (5 + Back at most)" end
     end
     -- the line asks first
-    J.role, J.phase = "guest", nil
+    J.role, J.phase, J.host_chapter = "guest", nil, nil          -- (the bots may be in different stories)
     local page, backs
     local line = coop8_hostworld_line(function(p) page = p end, function() backs = (backs or 0) + 1 end)
     line.run()

@@ -263,8 +263,7 @@ function coop8_world_lockin_pull(door, friend, me)
 end
 local pull_t = -100
 local pull_wait = nil                -- { door id, t }: the friend was falling or had just died, tried again for 10 s
-local function lockin_check(id, me, now)
-    pull_wait = nil
+local function lockin_with(id, me, now)
     local s = coop8_friend_pos and coop8_friend_pos(now)
     local door = door_xyz[id]
     if door == nil then near_door(id, nil) door = door_xyz[id] end
@@ -275,6 +274,10 @@ local function lockin_check(id, me, now)
         local ok = coop8_go_to_friend and pcall(coop8_go_to_friend, now)
         log("door " .. id .. " locked here with the friend at it and us outside: moved to the friend, ok=" .. tostring(ok))
     end
+end
+local function lockin_check(id, me, now)          -- (whichever friend is at the door)
+    pull_wait = nil
+    if coop8_each_friend then coop8_each_friend(lockin_with, id, me, now) else lockin_with(id, me, now) end
 end
 local function door_line(id, cur)
     return string.format("door %s %d %d %.1f %.1f %d", id, cur.state, cur.front and 1 or 0, cur.angle, cur.dest, cur.locked and 1 or 0)
@@ -383,7 +386,8 @@ coop8_resync_providers[#coop8_resync_providers + 1] = function()   -- (this load
 end
 
 coop8_event_handlers = coop8_event_handlers or {}
-coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
+if coop8_ev_words then coop8_ev_words(coop8_ev_any, "door doorunlock") end
+coop8_event_handlers[#coop8_event_handlers + 1] = function(text, from)
     if coop8_world_gen ~= GEN then return end
     local uid = text:match("^doorunlock (%S+)$")
     if uid then
@@ -401,11 +405,17 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
     -- Both games changed this door at about the same time (2026-11-27, Chapter3_2: the story opened Door@-62.3,
     -- -33.0,105.0 in both, each from its own side; each then took the other's side, and they stayed different).
     -- Then the host's version wins: the host keeps its own, the other game takes the host's.
-    if d and os.clock() - (d.sent_t or 0) < 2.0 and coop8_enemies_is_host and coop8_enemies_is_host() then
-        log("door " .. id .. ": changed in both games at once; this game is the host and keeps its own")
+    -- (between two guests: the one with the lower id, coop8_wins_over)
+    if d and os.clock() - (d.sent_t or 0) < 2.0 and coop8_wins_over and coop8_wins_over(from) then
+        log("door " .. id .. ": changed in both games at once; this game's stands, it keeps its own")
         return
     end
-    if d then apply(d, m) else W.pending[id] = m end
+    from = from or 1
+    if d and coop8_guests_crossed and coop8_guests_crossed(from, d.from, os.clock() - (d.from_t or 0)) then
+        log("door " .. id .. ": two guests changed it at once; friend " .. d.from .. "'s stands")
+        return
+    end
+    if d then d.from, d.from_t = from, os.clock() apply(d, m) else W.pending[id] = m end
 end
 
 re.on_frame(function()

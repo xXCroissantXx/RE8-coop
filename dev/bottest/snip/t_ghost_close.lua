@@ -32,6 +32,10 @@ notes[#notes + 1] = "rule: 9 cases"
 local _, shown = coop8_ghost_body()
 if not shown then return "SKIP rule PASS (9 cases); the friend's body isn't shown here (live part not run)" end
 local ME = { t0 = os.clock(), phase = "near" }
+do
+    local p, f = sdk.get_managed_singleton("app.PropsManager"):get_field("<Player>k__BackingField"):call("get_Transform"):call("get_Position"), coop8_friend_pos(os.clock(), 1)
+    ME.d0 = f and math.sqrt((f.px - p.x) ^ 2 + (f.pz - p.z) ^ 2)
+end
 TGC2 = ME
 coop8_test_close_near = 1000.0
 local function finish(ok, text)
@@ -48,7 +52,13 @@ re.on_frame(function()
         coop8_test_close_near = nil
         ME.phase, ME.t1 = "away", now
     elseif ME.phase == "away" and now - ME.t1 > 1.0 then
-        if not on then return finish(false, "override gone for 1 s: still hidden") end
+        if not on then
+            local p = sdk.get_managed_singleton("app.PropsManager"):get_field("<Player>k__BackingField"):call("get_Transform"):call("get_Position")
+            local c = sdk.get_primary_camera():call("get_GameObject"):call("get_Transform"):call("get_Position")
+            local s = coop8_friend_pos(now, 1)
+            return finish(false, "override gone for 1 s: still hidden" .. (s and string.format(" (the friend %.2f m from us, %.2f m from the camera; at the start %.2f)",
+                math.sqrt((s.px - p.x) ^ 2 + (s.pz - p.z) ^ 2), math.sqrt((s.px - c.x) ^ 2 + (s.pz - c.z) ^ 2), ME.d0 or -1) or " (no friend)"))
+        end
         return finish(true, "away: drawn again")
     end
 end)

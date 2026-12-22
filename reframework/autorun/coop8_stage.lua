@@ -41,7 +41,7 @@
 --   coop8_stage_slot_pos(i, n)   where slot i of n stands (Vector3f) and the way it faces (yaw, radians)
 --   coop8_stage_wanted(s, shown)  who stands: session s's members while the lobby page shows, else nobody
 --   coop8_stage_fake_members     (bot tests) rows as coop8_session().members_list's: stand in for the session
---   coop8_stage_tune             (dev) a table overriding TUNE's values
+--   coop8_stage_tune             (dev) a table overriding TUNE's values; look_yaw, look_pitch turn the camera alone
 
 local GEN = (coop8_stage_gen or 0) + 1
 coop8_stage_gen = GEN
@@ -61,6 +61,7 @@ local EVERY = { min = 9.0, max = 22.0 } -- s between two gestures of one body
 local GESTURE_GAP = 2.5                 -- s after anyone's gesture before the next one
 local GESTURE_MAX = 15.0                -- s: a gesture that never ends is stood out of
 local MAX_BODIES = 4
+local TAG_UP = 1.84                     -- m over a body's feet its name stands (scaled characters: their scale; a look's own: tall)
 -- The lobby's view (bot B 2026-12-21, by screenshots): the snowy path by the fence, oz m further along +z than the
 -- menu's own place (the menu Ethan's; ox along +x), a part of the scene the game built to be seen. The camera there,
 -- cam_up over that place's height, turned to cam_yaw (degrees; 0 = looking along -z) and cam_pitch (negative: down);
@@ -107,6 +108,40 @@ local function look_of(key)
     if not c or not c.parts then return ETHAN end
     return c
 end
+
+-- how it stands here: { bank, id, clip, scale, lift } (COOP8_LOOKS' lobby and real)
+local function stand_of(c)
+    local l = c.lobby
+    if l then return l end
+    local scale, lift = 1.0, 0
+    if coop8_look_size then scale, lift = coop8_look_size(c, coop8_lobby_game ~= nil and coop8_lobby_game().kind == "merc") end
+    return { id = 0, clip = CLIP_STAND, scale = scale, lift = lift }
+end
+
+-- The weapons (owner 2026-12-22: "for the mercenaries lobby they can be posed with their weapons kits"): in a lobby set
+-- to The Mercenaries each character holds the weapon they start the mode with. How they hold it is that weapon's own
+-- idle, on a second layer over the stand (the upper body, JointMaskID 50, as on the friend's body); the weapon's model
+-- hangs from the hand's weapon joint where the game has it (the friend's "wequip" lines, bots 2026-12-22).
+--   type, clip   the weapon's clips (Motion.TargetBankType) and its hold; bank: the character's own bank for them
+--   mesh, off    the model, and its parts the game has off (upgrades)
+--   joint, pos, rot (x, y, z, w)   where it hangs
+--   moves        { bank, joint map, clip }: a model with moving parts shows only once a clip of its own holds them
+local HAND = { -0.0814, -0.0371, 0.0164 }
+local KITS = {
+    ethan = { type = 100, clip = 2001, mesh = "Character/It/it02/000/it02_000_Handgun_01", off = { 2, 3, 5, 12 },
+        moves = { "Character/It/Animation/it02_000/motbank/ri3046.motbank", "Character/It/Animation/it02_000/ri3046.jmap", 5 },
+        joint = "R_Wep", pos = HAND, rot = { -0.59472, 0.46465, 0.36686, -0.54390 } },
+    chris = { type = 120, clip = 2001, mesh = "Character/It/it02/065/it02_065_Machinegun_HoundWolf01", off = {},
+        joint = "R_Wep", pos = { -0.0736, -0.0295, 0.0208 }, rot = { 0.50906, -0.49200, -0.39528, 0.58528 } },
+    heisenberg = { type = 400, clip = 2001, bank = "_GE/Character/Ch/Animation/ch01_4000/motbank/ch01_4000Bank.motbank",
+        mesh = "_GE/Character/It/it01/111/it01_111_Blunt_HeisenbergHammer", off = {},
+        joint = "R_Wep", pos = { 0, 0, 0 }, rot = { 0, 0, 0, 1 } },
+}
+for _, k in ipairs({ "chris_coat", "chris_gear", "chris_nv" }) do KITS[k] = KITS.chris end
+coop8_stage_kits = KITS
+local KIT_ROOM = 0.12               -- m more between two bodies with weapons (Heisenberg's hammer by Chris's rifle)
+local function merc() return coop8_lobby_game ~= nil and coop8_lobby_game().kind == "merc" end
+local function kit_of(c) return merc() and KITS[c.key] or nil end
 
 -- Objects ----------------------------------------------------------------------------------------------------------
 local go_create = nil
@@ -158,7 +193,17 @@ end
 function coop8_stage_wanted(s, lobby_shown)
     if not lobby_shown or not s or (s.state ~= "hosting" and s.state ~= "joined") then return {} end
     local list = s.members_list or {}
-    if #list == 0 then return { { id = "me", look = coop8_my_look, me = true, host = s.state == "hosting" } } end
+    if #list == 0 then return { { id = "me", look = coop8_lobby_look and coop8_lobby_look() or coop8_my_look, me = true, host = s.state == "hosting" } } end
+    -- (Shadows of Rose: everybody plays as her)
+    if coop8_lobby_game and coop8_lobby_game().kind == "rose" then
+        local out = {}
+        for i, m in ipairs(list) do
+            out[i] = {}
+            for k, v in pairs(m) do out[i][k] = v end
+            out[i].look = "rose"
+        end
+        return out
+    end
     return list
 end
 local function members()
@@ -195,7 +240,13 @@ local function ask_files(c, now)
     if c.chain then ask("via.motion.ChainResource", c.chain) end
     for _, p in ipairs(c.jcns or {}) do ask("via.motion.JointConstraintsResource", p) end
     if c.facial then ask("via.motion.MotionBankResource", c.facial[2]) end
-    ask("via.motion.MotionBankResource", c.bank or ETHAN_BANK)
+    ask("via.motion.MotionBankResource", c.lobby and c.lobby.bank or c.bank or ETHAN_BANK)
+    local kit = kit_of(c)
+    if kit then
+        ask("via.render.MeshResource", kit.mesh .. ".mesh") ask("via.render.MeshMaterialResource", kit.mesh .. ".mdf2")
+        if kit.bank then ask("via.motion.MotionBankResource", kit.bank) end
+        if kit.moves then ask("via.motion.MotionBankResource", kit.moves[1]) ask("via.motion.JointMapResource", kit.moves[2]) end
+    end
     ask("via.motion.JointMapResource", ETHAN_JMAP)
     S.files[c.key] = F
     S.ask_t = now
@@ -244,7 +295,8 @@ local function change6()
 end
 -- the gestures a body's own bank lists (GESTURES' order), by its look (one read per character)
 local INFO_BY_INDEX = nil
-local function gestures_of(mo, key)
+local function gestures_of(mo, key, armed)          -- (armed: only the shift of weight, the hands stay on the weapon)
+    if armed then key = key .. " (armed)" end
     S.gestures = S.gestures or {}
     if S.gestures[key] then return S.gestures[key] end
     if not INFO_BY_INDEX then
@@ -264,7 +316,7 @@ local function gestures_of(mo, key)
         end
     end
     local out = {}
-    for _, id in ipairs(GESTURES) do if has[id] then out[#out + 1] = id end end
+    for _, id in ipairs(armed and {} or GESTURES) do if has[id] then out[#out + 1] = id end end
     if #out == 0 then for _, id in ipairs(GESTURES_ELSE) do if has[id] then out[#out + 1] = id end end end
     S.gestures[key] = out
     log(key .. "'s gestures: " .. (#out > 0 and table.concat(out, ", ") or "none"))
@@ -278,8 +330,42 @@ local function new_layer(mo, bank)
     if bank then safe(mo.call, mo, "set_MotionBankAsset", bank) end
     return tl
 end
+-- the weapon's model on the body, and the layer that holds it (kit_step binds its clip once the body stands)
+local function build_kit(b, kit, slot, folder)
+    b.kit = nil
+    if not (kit and b.mo and b.rtr) then return end
+    local go = new_object("coop8_stage_" .. slot .. "_weapon", folder)
+    if not go then return end
+    b.objs[#b.objs + 1] = go
+    safe(go.call, go, "set_DrawSelf", false)
+    local m = add(go, "via.render.Mesh")
+    if m then
+        safe(m.call, m, "setMesh", holder("via.render.MeshResource", "via.render.MeshResourceHolder", kit.mesh .. ".mesh"))
+        safe(m.call, m, "set_Material", holder("via.render.MeshMaterialResource", "via.render.MeshMaterialResourceHolder", kit.mesh .. ".mdf2"))
+        safe(m.call, m, "set_DrawDefault", true); safe(m.call, m, "set_DrawShadowCast", true)
+        for _, k in ipairs(kit.off or {}) do safe(m.call, m, "setPartsEnable", k, false) end
+    end
+    local wmo, wl = add(go, "via.motion.Motion"), nil     -- (a weapon is a skinned model: it doesn't show without these two)
+    if wmo and kit.moves then
+        wl = new_layer(wmo, holder("via.motion.MotionBankResource", "via.motion.MotionBankResourceHolder", kit.moves[1]))
+        safe(wmo.call, wmo, "set_JointMap", holder("via.motion.JointMapResource", "via.motion.JointMapResourceHolder", kit.moves[2]))
+        safe(wmo.call, wmo, "setupMotionBank")
+    end
+    add(go, "via.render.ComputeSkinning")
+    safe(go.call, go, "set_UpdateSelf", true)
+    local tr = go:call("get_Transform")
+    safe(tr.call, tr, "set_Parent", b.rtr)
+    safe(tr.call, tr, "set_ParentJoint", kit.joint)
+    safe(tr.call, tr, "set_LocalPosition", Vector3f.new(kit.pos[1], kit.pos[2], kit.pos[3]))
+    safe(tr.call, tr, "set_LocalRotation", Quaternion.new(kit.rot[4], kit.rot[1], kit.rot[2], kit.rot[3]))
+    local tl = sdk.create_instance("via.motion.TreeLayer"):add_ref(); safe(tl.call, tl, ".ctor")
+    safe(b.mo.call, b.mo, "setLayerCount", 2); safe(b.mo.call, b.mo, "setLayer", 1, tl)
+    safe(tl.call, tl, "set_JointMaskID", 50); safe(tl.call, tl, "set_BaseLayerNo", 0); safe(tl.call, tl, "set_BlendRate", 0.0)
+    b.kit = { go = go, own = wl, own_clip = kit.moves and kit.moves[3], own_tries = 0, layer = tl, type = kit.type, clip = kit.clip, tries = 0 }
+end
 local function build_body(b, c, slot, folder)
     destroy_body(b)
+    local st, kit = stand_of(c), kit_of(c)
     b.objs = {}
     for i, p in ipairs(c.parts) do
         local go = new_object(i == 1 and ("coop8_stage_" .. slot) or ("coop8_stage_" .. slot .. "_" .. p:match("[^/]+$")), folder)
@@ -298,7 +384,7 @@ local function build_body(b, c, slot, folder)
         local tr = go:call("get_Transform")
         if i == 1 then
             b.root, b.rtr = go, tr
-            local sc = c.scale or 1.0
+            local sc = st.scale
             if sc ~= 1.0 then safe(tr.call, tr, "set_LocalScale", Vector3f.new(sc, sc, sc)) end
         else
             safe(tr.call, tr, "set_Parent", b.rtr)
@@ -307,11 +393,13 @@ local function build_body(b, c, slot, folder)
     end
     local mo = add(b.root, "via.motion.Motion")
     b.mo = mo
-    b.layer = mo and new_layer(mo, holder("via.motion.MotionBankResource", "via.motion.MotionBankResourceHolder", c.bank or ETHAN_BANK))
+    b.layer = mo and new_layer(mo, holder("via.motion.MotionBankResource", "via.motion.MotionBankResourceHolder", kit and kit.bank or st.bank or c.bank or ETHAN_BANK))
     if mo then
         safe(mo.call, mo, "set_JointMap", holder("via.motion.JointMapResource", "via.motion.JointMapResourceHolder", ETHAN_JMAP))
         safe(mo.call, mo, "setupMotionBank")
     end
+    build_kit(b, kit, slot, folder)
+    b.kit_def = kit
     -- secondary bones (hair, jacket) and the twist / muscle joints, as the friend's body has them
     if c.chain then
         local ch = add(b.root, "via.motion.Chain")
@@ -340,8 +428,9 @@ local function build_body(b, c, slot, folder)
         safe(fmo.call, fmo, "setupMotionBank")
     end
     b.hair = c.hair and b.objs[c.hair[1]] and { go = b.objs[c.hair[1]], rgb = c.hair[2], vars = c.hair[3] } or nil
-    b.key, b.lift, b.state, b.t_build, b.tries, b.shown = c.key, c.lift or 0, "clip", os.clock(), 0, false
-    b.scale = c.scale or 1.0
+    b.key, b.lift, b.state, b.t_build, b.tries, b.shown = c.key, st.lift, "clip", os.clock(), 0, false
+    b.stand_id, b.stand_clip, b.scale = st.id, st.clip, st.scale
+    b.tall = c.tall or st.lift + TAG_UP * b.scale
     log("body " .. slot .. " built as " .. c.name)
     return true
 end
@@ -379,7 +468,7 @@ local function stand_start(b)
         local f = k * STAND_LEN / 8
         local d = STAND_LEN
         for _, o in pairs(S.bodies) do
-            if o ~= b and o.layer and o.state == "stand" then
+            if o ~= b and o.layer and o.state == "stand" and o.stand_id == 0 then
                 local x = math.abs((tonumber(safe(o.layer.call, o.layer, "get_Frame") or 0) or 0) - f) % STAND_LEN
                 d = math.min(d, x, STAND_LEN - x)
             end
@@ -505,7 +594,7 @@ function coop8_stage_slot_pos(i, n)
     local fx, fz = -math.sin(yaw), -math.cos(yaw)          -- the view's heading on the ground
     local rx, rz = math.cos(yaw), -math.sin(yaw)           -- its right
     local more = math.max(0, n - 2)
-    local side = tune("lateral") + more * tune("lateral_more") + (i - (n + 1) / 2) * tune("spacing")
+    local side = tune("lateral") + more * tune("lateral_more") + (i - (n + 1) / 2) * (tune("spacing") + (merc() and KIT_ROOM or 0))
     local d = tune("dist") + more * tune("dist_more")
     local pos = Vector3f.new(home.x + fx * d + rx * side, home.y + tune("dy") + (d - 3.0) * tune("rise"), home.z + fz * d + rz * side)
     -- on the ground under them (the path slopes sideways as well; dy and rise are the height without it)
@@ -528,7 +617,7 @@ local function hold_camera()
         S.cam = { pos = tr:call("get_Position"), rot = tr:call("get_Rotation"), fov = safe(cam.call, cam, "get_FOV") }
     end
     local home = base() or S.cam.pos
-    local y, p = math.rad(tune("cam_yaw")) / 2, math.rad(tune("cam_pitch")) / 2
+    local y, p = math.rad(tune("look_yaw") or tune("cam_yaw")) / 2, math.rad(tune("look_pitch") or tune("cam_pitch")) / 2
     local qy = Quaternion.new(math.cos(y), 0.0, math.sin(y), 0.0)
     local qx = Quaternion.new(math.cos(p), math.sin(p), 0.0, 0.0)
     tr:call("set_Rotation", qy * qx)
@@ -552,7 +641,6 @@ end
 -- the 16:9 picture, bots 2026-12-21): this script says where, each frame. Where that screen can't be made, the name
 -- and status are drawn here as coop8_marker.lua draws names (REFramework's font, a soft shadow; no icon).
 local INK, DIM, GOLD, GREEN, SHADE = 0xFFDCE7EC, 0xFFA8A8A8, 0xFF7FC8E8, 0xFF96D696, 0xC0000000
-local TAG_UP = 1.84                    -- m over the body's feet (scaled characters: their scale)
 local T = S.tags or {}
 S.tags = T
 T.drawn = T.drawn or {}
@@ -641,7 +729,7 @@ local function tags_frame(now)
     local where, mine = {}, nil
     for slot = 1, MAX_BODIES do
         local b, m = S.bodies[slot], list[slot]
-        local sp = b and b.shown and m and b.pos and draw.world_to_screen(Vector3f.new(b.pos.x, b.pos.y + (b.lift or 0) + TAG_UP * (b.scale or 1), b.pos.z))
+        local sp = b and b.shown and m and b.pos and draw.world_to_screen(Vector3f.new(b.pos.x, b.pos.y + (b.tall or TAG_UP), b.pos.z))
         if sp then
             local name, status = coop8_stage_tag_text(m)
             -- (ours straight from the game: the session's own data comes round twice a second)
@@ -702,12 +790,41 @@ function coop8_stage_bodies()
             out[#out + 1] = { id = b.id, look = b.key, built = b.root ~= nil, root = b.root, endf = endf, pos = b.pos,
                 frame = b.layer and tonumber(safe(b.layer.call, b.layer, "get_Frame") or 0) or 0, shown = b.shown == true,
                 state = b.state, clip = b.layer and safe(b.layer.call, b.layer, "get_MotionID") or nil, gestures = b.gestures,
-                gesture_t = b.gesture_t }
+                gesture_t = b.gesture_t,
+                -- (bot tests) the weapon: its object, whether its hold and its own clip play
+                weapon = b.kit and b.kit.go or nil, held = b.kit ~= nil and b.kit.done == true and not b.kit.failed
+                    and safe(b.kit.layer.call, b.kit.layer, "get_MotionID") == b.kit.clip,
+                weapon_ok = b.kit ~= nil and b.kit.own == nil }
         end
     end
     return out
 end
 
+-- the hold's clip is found under the weapon's type only, the stand's under none: once bound, each stays
+local function kit_step(b, slot, now)
+    local k = b.kit
+    if k and k.own and now >= (k.own_t or 0) then
+        k.own_t, k.own_tries = now + 0.2, k.own_tries + 1
+        if bind_clip(k.own, 0, k.own_clip) > 0 or k.own_tries > 25 then k.own = nil end
+    end
+    if not k or k.done or b.state == "clip" or now < (k.next_t or 0) then return end
+    if safe(k.layer.call, k.layer, "get_MotionID") == k.clip then
+        k.done = true
+        safe(k.layer.call, k.layer, "set_BlendRate", 1.0)
+        safe(b.mo.call, b.mo, "set_TargetBankType", 0)
+        return
+    end
+    k.next_t, k.tries = now + 0.2, k.tries + 1
+    if k.tries > 25 then
+        k.done, k.failed = true, true
+        safe(b.mo.call, b.mo, "set_TargetBankType", 0)
+        log("body " .. slot .. ": its weapon's hold never bound")
+        return
+    end
+    safe(b.mo.call, b.mo, "set_TargetBankType", k.type)
+    if change6() then pcall(CHANGE6.call, CHANGE6, k.layer, 0, k.clip, 0.0, 0.0, 2, 0) end
+    safe(k.layer.call, k.layer, "set_Speed", 1.0)
+end
 -- Each frame ---------------------------------------------------------------------------------------------------------
 -- a body that went with its folder (a load starting under the lobby) is forgotten, not called on: built again if the
 -- scene still shows (review 2026-12-21)
@@ -736,6 +853,8 @@ local function step(now)
         b.pos, b.yaw = coop8_stage_slot_pos(slot, n)
         -- the look this slot wants: its character once its files have loaded (Ethan if they never do)
         local want = c
+        -- (its size and weapon too: the host changed what the session plays)
+        if b.root and b.key == c.key and (b.scale ~= stand_of(c).scale or b.kit_def ~= kit_of(c)) then destroy_body(b) end
         if c.key ~= b.key or not b.root then
             local st = files_state(c, folder, now)
             if st == "failed" then want = ETHAN st = files_state(ETHAN, folder, now) end
@@ -744,10 +863,10 @@ local function step(now)
         if b.layer and b.state == "clip" then
             if now >= (b.next_t or 0) then
                 b.next_t, b.tries = now + 0.5, b.tries + 1
-                if bind_clip(b.layer, 0, CLIP_STAND, stand_start(b)) > 0 then
+                if bind_clip(b.layer, b.stand_id, b.stand_clip, b.stand_id == 0 and stand_start(b) or 0) > 0 then
                     b.state = "stand"
                     b.gesture, b.next_gesture, b.last_gesture = nil, nil, nil
-                    b.gestures = b.mo and gestures_of(b.mo, b.key) or {}
+                    b.gestures = b.mo and b.stand_id == 0 and gestures_of(b.mo, b.key, b.kit ~= nil) or {}
                     for _, go in ipairs(b.objs) do safe(go.call, go, "set_DrawSelf", true) end
                     b.shown = true
                 elseif b.tries > 20 then
@@ -758,6 +877,7 @@ local function step(now)
                 end
             end
         end
+        if b.layer then kit_step(b, slot, now) end
         if b.layer then gestures_step(b, slot, now) end
         if b.face and not b.face.done and now >= (b.face.next_t or 0) then
             b.face.next_t, b.face.tries = now + 0.5, (b.face.tries or 0) + 1

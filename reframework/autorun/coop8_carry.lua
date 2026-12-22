@@ -126,6 +126,19 @@ local function destroy()
     B.go, B.motion, B.motions, B.posed, B.parts = nil, nil, {}, false, {}
 end
 C.destroy = destroy
+-- Friend k's carried thing (parties of up to 4, 2026-12-22: coop8_use in coop8_ghost.lua)
+if coop8_slot_swaps then
+    coop8_slot_data.carry = {}
+    coop8_slot_swaps.carry = function(from, to)
+        local all = coop8_slot_data.carry
+        all[from] = B
+        B = all[to] or { motions = {}, clip = 0, posed = false, parts = {} }
+        C.B = B
+    end
+    coop8_slot_drops.carry = function() destroy() end
+    coop8_ev_any.wcarry, coop8_ev_any.wcsnd = true, true
+end
+local function each_friend(f) if coop8_each_friend then coop8_each_friend(f) else f() end end
 
 local function add_mesh(go, path)
     local m = go:call("createComponent(System.Type)", sdk.typeof("via.render.Mesh"))
@@ -251,14 +264,13 @@ local function qmul(a, b)
     return Quaternion.new(a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z, a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
         a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x, a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w)
 end
-local rebuild_t = -100
 local function move()
     if B.go and not coop8_alive(B.go) then
         log("friend's carried object was lost (its folder went away): building it again")
         B.go, B.parts, B.motion, B.motions = nil, {}, nil, {}
     end
-    if not B.go and B.info and in_play() and os.clock() - rebuild_t > 2 then
-        rebuild_t = os.clock()
+    if not B.go and B.info and in_play() and os.clock() - (B.rebuild_t or -100) > 2 then
+        B.rebuild_t = os.clock()
         local ok, err = pcall(build, B.info)
         if not ok then log("build error: " .. tostring(err)) end
     end
@@ -286,15 +298,17 @@ re.on_frame(function()
     local now = os.clock()
     local ok, err = pcall(poll_send, now)
     if not ok and (not coop8_err_new or coop8_err_new("carry send", err)) then log("send error: " .. tostring(err)) end
-    ok, err = pcall(move)
-    if not ok and (not coop8_err_new or coop8_err_new("carry move", err)) then log("move error: " .. tostring(err)) end
+    each_friend(function()
+        ok, err = pcall(move)
+        if not ok and (not coop8_err_new or coop8_err_new("carry move", err)) then log("move error: " .. tostring(err)) end
+    end)
 end)
 -- The friend's carried object is placed again just before the drawing, from this frame's joint, as their guns are
 -- (coop8_weapons' place_on_body: the body is placed before LateUpdateBehavior, and an object set at the end of the frame
 -- was drawn the next one, a frame's step behind their hands; review 2026-12-02). Only while shown, under the player it
 -- was shown with (a load's new player: the old one's objects are gone), in play.
-re.on_pre_application_entry("PrepareRendering", function()
-    if coop8_carry_gen ~= GEN or not (B.go and B.shown_pk and B.info) then return end
+local function place_carried()
+    if not (B.go and B.shown_pk and B.info) then return end
     local ok, err = pcall(function()
         if not in_play() then return end
         local me = player()
@@ -309,6 +323,9 @@ re.on_pre_application_entry("PrepareRendering", function()
         if gtr then pcall(gtr.call, gtr, "set_Position", jp) pcall(gtr.call, gtr, "set_Rotation", jr) end
     end)
     if not ok and not B.place_err then B.place_err = true log("the friend's carried object before the drawing: " .. tostring(err)) end
+end
+re.on_pre_application_entry("PrepareRendering", function()
+    if coop8_carry_gen == GEN then each_friend(place_carried) end
 end)
 
 coop8_resync_providers = coop8_resync_providers or {}
@@ -316,6 +333,7 @@ coop8_resync_providers[#coop8_resync_providers + 1] = function()
     if coop8_carry_gen ~= GEN then return nil end
     return { "wcarry " .. (read_mine() or "-") }
 end
+if coop8_resync_personal then coop8_resync_personal[coop8_resync_providers[#coop8_resync_providers]] = true end
 
 coop8_event_handlers = coop8_event_handlers or {}
 coop8_event_handlers[#coop8_event_handlers + 1] = function(text)

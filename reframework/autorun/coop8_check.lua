@@ -38,6 +38,18 @@ coop8_check = { census = {}, census_t = 0, walk = nil, worst_ms = 0, per_frame =
     diff = {}, where = {}, addr_key = {}, want_where = {}, sums = {}, bytes_out = 0, sent_wkeys = {}, sent_wrec = {}, my_wkeys = {},
     story_hash = 0, story_same = true, errors = 0, changed_t = {} }
 local CK = coop8_check
+-- Parties of up to 4 (2026-12-22): the host compares its world with every guest's, each on its own; a guest only with the
+-- host's (friend 1). What the exchange keeps of a friend is swapped with them (coop8_use, coop8_ghost.lua).
+if coop8_slot_fields then
+    coop8_slot_fields("check", CK, { "diff", "sent_wkeys", "sent_wrec", "my_wkeys", "wsum_sent", "wsum_t", "was_linked", "role_was", "fixed",
+        "summary_t", "story_same", "story_sent", "story_sent_t", "friend_story", "friend_story_t", "friend_chapter", "status" },
+        function() return { diff = {}, sent_wkeys = {}, sent_wrec = {}, my_wkeys = {}, story_same = true } end)
+    coop8_ev_words(coop8_ev_host, "wsum wkeys wrec wfix wskip wlater wapply wstory")
+end
+local function every_friend(f, ...)
+    if coop8_each_friend and coop8_is_host_now and coop8_is_host_now() then return coop8_each_friend(f, ...) end
+    return f(...)
+end
 
 -- ---------------------------------------------------------------- keys, states, hashes
 
@@ -397,7 +409,7 @@ local function send(text)
     CK.bytes_by = CK.bytes_by or {}                      -- (by message kind: for the tests and the soak)
     CK.bytes_by[kind] = (CK.bytes_by[kind] or 0) + #text
     CK.outq = CK.outq or {}
-    CK.outq[#CK.outq + 1] = text
+    CK.outq[#CK.outq + 1] = coop8_to and coop8_to(coop8_slot, text) or text
 end
 local function flush()
     local q = CK.outq
@@ -407,6 +419,11 @@ local function flush()
     elseif coop8_send_event then for _, t in ipairs(q) do coop8_send_event(t, true) end end
 end
 local function linked(now) return coop8_friend_pos == nil or coop8_friend_pos(now) ~= nil end
+local function linked_any(now)                     -- anybody this game checks its world with
+    local any = false
+    every_friend(function() any = any or linked(now) end)
+    return any
+end
 
 local function story_hash(st)
     local t = {}
@@ -462,9 +479,9 @@ function coop8_check_decide(key, field) local d = CK.diff[key] return d and deci
 
 -- counts for the summary and the Session line: differs, fixed (since the link started), waiting (to be fixed
 -- here), reported (a field left to the log: unclassified, own, skipped, given up)
-local STATUS = { t = -100 }
 function coop8_check_status(now)
     now = now or os.clock()
+    local STATUS = CK.status or { t = -100 }
     if now - STATUS.t < 1.0 and now >= STATUS.t then return STATUS end
     local differs, waiting, reported = 0, 0, 0
     for key, d in pairs(CK.diff) do
@@ -475,6 +492,7 @@ function coop8_check_status(now)
         if rep then reported = reported + 1 elseif ok and fix then waiting = waiting + 1 end
     end
     STATUS = { t = now, differs = differs, fixed = CK.fixed or 0, waiting = waiting, reported = reported }
+    CK.status = STATUS
     return STATUS
 end
 -- the Session page's line (nil while not linked)
@@ -557,8 +575,8 @@ local function pre_step(now)
 end
 local function is_pre(key, e) return CK.pre ~= nil and e ~= nil and CK.pre[key] == e.hash end
 
-function coop8_check_on_census(now, old)
-    if coop8_check_mode() == "off" then return end
+-- (the friends in turn: a new link or role; then our own world, once; then each friend's differences and what we send them)
+local function census_link(now)
     local is_linked = linked(now) and (coop8_friend_pos == nil or coop8_friend_pos(now) ~= nil)
     if is_linked and not CK.was_linked then CK.fixed = 0 end          -- counts since the link started
     -- a new link or a new role (a joiner become guest): what was sent before may never have arrived, send it again
@@ -567,18 +585,33 @@ function coop8_check_on_census(now, old)
         CK.sent_wkeys, CK.sent_wrec, CK.wsum_sent = {}, {}, nil
     end
     CK.was_linked, CK.role_was = is_linked, role
+end
+local function fixing_here(key, now)
+    local d = CK.diff[key]
+    return d ~= nil and d.wfix_t ~= nil and now - d.wfix_t < FIX_AGAIN + CENSUS_EVERY
+end
+local census_friend
+function coop8_check_on_census(now, old)
+    if coop8_check_mode() == "off" then return end
+    every_friend(census_link, now)
     CK.sums = sums_of(CK.census)
     CK.story_hash = story_hash(CK.story)
     -- our own changes: a record whose state changed since the last census, unless our fix did it
     for key, e in pairs(CK.census) do
         local o = old and old[key]
         if o and o.hash ~= e.hash then
-            local d = CK.diff[key]
-            if not (d and d.wfix_t and now - d.wfix_t < FIX_AGAIN + CENSUS_EVERY) then CK.changed_t[key] = now end
+            local ours = true
+            every_friend(function() if fixing_here(key, now) then ours = false end end)
+            if ours then CK.changed_t[key] = now end
         end
     end
     for key, t in pairs(CK.changed_t) do if now - t > 60 then CK.changed_t[key] = nil end end
     pre_step(now)
+    every_friend(census_friend, now)
+    CK.fix_due = true                                   -- the fixes: the next frame (coop8_check_fix_pass)
+end
+census_friend = function(now)
+    local is_linked = CK.was_linked
     -- our side of each known difference, from this census (a fix that took shows now, not at the friend's next wrec)
     for key, d in pairs(CK.diff) do
         local e = CK.census[key]
@@ -592,7 +625,6 @@ function coop8_check_on_census(now, old)
             if left == 0 then clear(key) end
         end
     end
-    CK.fix_due = true                                   -- the fixes: the next frame (coop8_check_fix_pass)
     if is_linked and now - (CK.summary_t or -1e9) >= SUMMARY_EVERY then
         CK.summary_t = now
         local s = coop8_check_status(now + 2)          -- (fresh counts)
@@ -616,8 +648,10 @@ function coop8_check_diffs() return CK.diff end
 -- the fixes for every difference, then the new log lines: a frame of their own after a census end
 function coop8_check_fix_pass(now)
     CK.fix_due = nil
-    for key, d in pairs(CK.diff) do pcall(try_fix, key, d, now) end
-    log_new(now)
+    every_friend(function()
+        for key, d in pairs(CK.diff) do pcall(try_fix, key, d, now) end
+        log_new(now)
+    end)
 end
 
 local function at_of(d)
@@ -821,8 +855,8 @@ local SIT_READ = {
     menu = function(now) return coop8_menu_game_screen ~= nil and coop8_menu_game_screen(now) ~= nil end,
 }
 local function situation(now)
-    if SIT.t == now then return SIT end
-    SIT = setmetatable({ t = now }, { __index = function(t, k)
+    if SIT.t == now and SIT.k == coop8_slot then return SIT end
+    SIT = setmetatable({ t = now, k = coop8_slot }, { __index = function(t, k)
         local r = SIT_READ[k]
         if not r then return nil end
         local v = r(now)
@@ -1141,7 +1175,7 @@ local function on_wapply(key, line, now)
         if d.tries and #d.tries > 0 then table.remove(d.tries) end
         return
     end
-    for _, h in ipairs(coop8_event_handlers) do pcall(h, line) end
+    for _, h in ipairs(coop8_event_handlers) do pcall(h, line, coop8_slot) end
 end
 
 local function on_wskip(key, now)
@@ -1191,7 +1225,7 @@ local function census_step(now)
     if not w then
         if now - CK.census_t < CENSUS_EVERY then return end
         -- only while linked, and not while joining (the joiner's w* lines are held back: coop8_join_allows)
-        if not linked(now) or (coop8_join_role and coop8_join_role() == "joiner") then return end
+        if not linked_any(now) or (coop8_join_role and coop8_join_role() == "joiner") then return end
         local h = holder()
         if not h then return end
         w = { h = h, phase = 1, i = 0, out = {}, started = now }
@@ -1266,6 +1300,7 @@ function coop8_check_step_worst_ms() return CK.worst_ms end
 re.on_frame(function()
     if coop8_check_gen ~= GEN then return end
     if coop8_in_play ~= nil and not coop8_in_play() then CK.walk, CK.addr_key = nil, {} return end
+    if coop8_mercs_here and coop8_mercs_here() then CK.walk = nil return end         -- (nothing saved there to compare)
     if coop8_check_mode() == "off" then CK.walk = nil pcall(flush) return end
     local now = os.clock()
     if CK.fix_due then

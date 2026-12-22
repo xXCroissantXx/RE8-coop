@@ -13,7 +13,7 @@ SHIPPED = os.path.normpath(os.path.join(HERE, "..", "..", "reframework", "autoru
 
 
 def main(argv):
-    copies = ["A", "B"] if argv[1] == "AB" else [argv[1]]
+    copies = list(argv[1])
     for c in copies:
         for n in argv[2:]:
             src = os.path.join(SHIPPED, f"coop8_{n}.lua")

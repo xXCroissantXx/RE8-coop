@@ -41,6 +41,14 @@ local ok, err = pcall(function()
             through(P.invites(m[1], m[2]), m[2], total, "invites " .. m[1] .. " " .. total)
         end
     end
+    -- a party of 3-4: whoever is in it already isn't offered
+    coop8_friends_fake = {}
+    for i = 1, 4 do coop8_friends_fake[i] = { id = tostring(100 + i), flags = "C", ver = ver, name = "Friend " .. i } end
+    coop8_session_fake = { state = "hosting", type = "invite", lobby = "1", owner = "1", owner_name = "Me", peer = "101", members = 3, error = "-",
+        members_list = { { id = "1", me = true }, { id = "101" }, { id = "103" } } }
+    local names = {}
+    for _, l in ipairs(P.invite_friend("main", 7).build()) do names[#names + 1] = l.label end
+    want("invite: not the members", table.concat(names, ","), "Friend 2,Friend 4,Back")
     local T = "\t"
     local r = coop8_lobby_members_parse({ member1 = "222" .. T .. "-" .. T .. "0" .. T .. "-" .. T .. "-" .. T .. "0" .. T .. "-", self = "111" })
     want("an unknown name reads as none", r[1] and r[1].name, nil)

@@ -1,7 +1,7 @@
 """menu_suite.py (dev only): the main menu / Co-op checks in one go, on ONE bot copy that is fresh at the main menu
 (python -I title_only.py B first: a list another test changed, such as t_nosave.py's, makes these fail).
 
-    python -I menu_suite.py B
+    python -I menu_suite.py B [keys|nokeys]      (keys: only part 1, which waits for the owner to be idle; nokeys: the rest)
 
 1. the real mouse and keys (keys and clicks only to that copy's window, only after the owner has been idle; see
    botkeys.py): t_coop_reopen.py (TCR1-8), t_gamemenu_input.py (TGI 5);
@@ -21,7 +21,7 @@ def snip(name):
         return f.read()
 
 
-def main(c):
+def main(c, part=""):
     rows = []
 
     def note(name, ok, detail):
@@ -29,7 +29,7 @@ def main(c):
         print(("PASS " if ok else "FAIL ") + name + ": " + detail, flush=True)
 
     # 1. real input
-    for script, tag in (("t_coop_reopen.py", "TCR"), ("t_gamemenu_input.py", "TGI")):
+    for script, tag in (("t_coop_reopen.py", "TCR"), ("t_gamemenu_input.py", "TGI")) if part != "nokeys" else ():
         out = subprocess.run([sys.executable, "-I", os.path.join(HERE, script), c], capture_output=True, text=True,
                              timeout=900).stdout
         m = re.search(tag + r" (\d+)/(\d+)", out)
@@ -37,6 +37,9 @@ def main(c):
         note(script, bool(m) and m.group(1) == m.group(2), (m.group(0) if m else "no result") +
              ("; " + " | ".join(fails) if fails else ""))
         time.sleep(3)
+    if part == "keys":
+        print(f"MENU SUITE {sum(rows)}/{len(rows)}", flush=True)
+        return 0 if all(rows) else 1
     # 2. stress
     v8bots.lua(c, "GMS_CYCLES = 300 return 1")
     ok, r = v8bots.lua(c, snip("t_gamemenu_stress"), 30)
@@ -72,4 +75,4 @@ def main(c):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1] if len(sys.argv) > 1 else "B"))
+    sys.exit(main(sys.argv[1] if len(sys.argv) > 1 else "B", sys.argv[2] if len(sys.argv) > 2 else ""))

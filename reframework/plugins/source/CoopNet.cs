@@ -62,6 +62,7 @@ public class CoopNet
         public int localPort { get; set; } = 27777;
         public string peerHost { get; set; } = "127.0.0.1";
         public int peerPort { get; set; } = 27777;
+        public List<int> peerPorts { get; set; } = new List<int>();   // (dev) friends 2 and 3 of the "udp" link, on peerHost
         public int sendHz { get; set; } = 30;
         public string peerSteamId { get; set; } = "";   // friend's SteamID64, "steam" mode
         public List<string> extraPeers { get; set; } = new List<string>();   // friends 2 and 3 (v0.29)
@@ -790,7 +791,7 @@ public class CoopNet
         public float LookYaw, LookPitch;   // camera relative to body, radians
     }
 
-    const string Version = "0.80";   // v0.80 (2026-11-29): Steam lobby sessions; a session lists only its own version
+    const string Version = "0.90";   // v0.90 (2026-12-22): sessions of up to 4. v0.80 (2026-11-29): Steam lobby sessions; a session lists only its own version
     const int PacketSize = 64;
     static readonly byte[] Magic = { (byte)'R', (byte)'8', (byte)'C', (byte)'2' };
     const int KeepSamples = 32;
@@ -799,6 +800,7 @@ public class CoopNet
     static Config s_cfg;
     static UdpClient s_sock;
     static IPEndPoint s_peer;
+    static readonly IPEndPoint[] s_udpPeer = new IPEndPoint[MaxSlots + 1];   // the "udp" link's friends (1 = s_peer)
     static Thread s_recvThread, s_ioThread;
     static volatile bool s_running;
 
@@ -854,6 +856,9 @@ public class CoopNet
                 s_peer = s_cfg.mode == "echo"
                     ? new IPEndPoint(IPAddress.Loopback, s_cfg.localPort)
                     : new IPEndPoint(Dns.GetHostAddresses(s_cfg.peerHost)[0], s_cfg.peerPort);
+                s_udpPeer[1] = s_peer;
+                for (int i = 0; i < (s_cfg.peerPorts?.Count ?? 0) && i + 2 <= MaxSlots; i++)
+                    s_udpPeer[i + 2] = new IPEndPoint(s_peer.Address, s_cfg.peerPorts[i]);
                 s_recvThread = new Thread(RecvLoop) { IsBackground = true, Name = "CoopNet.Recv" };
                 s_recvThread.Start();
             }
@@ -953,7 +958,7 @@ public class CoopNet
     }
     static void OnParty(string text)
     {
-        // v0.80: a session is two players, the lobby's: nobody is added from party lists then (a stranger in a public
+        // v0.80: a session is its lobby's members: nobody is added from party lists then (a stranger in a public
         // session must never be linked to, or learn, the host's configured friends)
         if (s_session != null && s_session.Active) return;
         bool changed = false;
@@ -1327,7 +1332,7 @@ public class CoopNet
         foreach (var text in EvOutNew(lines, ref s_evOutLast))
         {
             // to every friend, the way its plugin takes them (EvFlush, see "Events in quick packets")
-            if (IsSteam || s_sock != null) { if (WorldLane.AskedId(text) is var ask && ask != 0) s_worldAsked = ask; if (EvQueue(text)) s_evSent++; }
+            if (IsSteam || s_sock != null) { EvTarget(text, out var said); if (WorldLane.AskedId(said) is var ask && ask != 0) s_worldAsked = ask; if (EvQueue(text)) s_evSent++; }
             // The bot copies our moves, so it also holds what we hold.
             else if (s_cfg.mode == "bot" && (text.StartsWith("weapon ") || text.StartsWith("bank ") || text.StartsWith("grip ")
                 || text.StartsWith("talk ") || text.StartsWith("catchup ") || text.StartsWith("hp ")
@@ -1438,9 +1443,9 @@ public class CoopNet
         return true;
     }
 
-    // A slot that has a friend to send events to, and who: over Steam its friend's id; a udp link has one friend.
-    static bool EvSlotLive(int i) => IsSteam ? s_slot[i] != 0 : s_sock != null && i == 1;
-    static ulong EvPeerOf(int i) => IsSteam ? s_slot[i] : 1UL;
+    // A slot that has a friend to send events to, and who: over Steam its friend's id; on a udp link the slot.
+    static bool EvSlotLive(int i) => IsSteam ? s_slot[i] != 0 : s_sock != null && s_udpPeer[i] != null;
+    static ulong EvPeerOf(int i) => IsSteam ? s_slot[i] : (ulong)i;
     // Quick-packet events to a slot's friend while its plugin keeps saying it takes them (every 2 s): one that stops
     // (another plugin took its place) gets them the old way CapsKeepMs after it last said so, as with snapshot parts.
     internal static bool EvQuickTo(ulong[] saidBy, long[] saidAt, ulong peerNow, int slot, long now) =>
@@ -1461,9 +1466,23 @@ public class CoopNet
         s_evTake[i] = null;
     }
 
-    // An event from Lua, for every friend; EvFlush sends it the way each friend's plugin takes it.
-    static bool EvQueue(string text)
+    // Who an event of ours is for: "@>2 text" for friend 2 alone (2026-12-22: 0 = everyone, -1 = a friend there can't be),
+    // and the text without that mark.
+    internal static int EvTarget(string text, out string body)
     {
+        body = text;
+        if (text.Length < 5 || text[0] != '@' || text[1] != '>' || text[3] != ' ' || !char.IsDigit(text[2])) return 0;
+        body = text.Substring(4);
+        int slot = text[2] - '0';
+        return slot >= 1 && slot <= MaxSlots ? slot : -1;
+    }
+
+    // An event from Lua, for every friend or the one it is addressed to; EvFlush sends it the way each friend's plugin
+    // takes it.
+    static bool EvQueue(string line)
+    {
+        int only = EvTarget(line, out var text);
+        if (only < 0) return false;
         var body = Encoding.UTF8.GetBytes(text);
         if (body.Length > MaxEventBytes)      // (the friend's plugin wouldn't take it either)
         {
@@ -1475,7 +1494,7 @@ public class CoopNet
         lock (s_evLock)
             for (int i = 1; i <= MaxSlots; i++)
             {
-                if (!EvSlotLive(i)) continue;
+                if (!EvSlotLive(i) || (only != 0 && i != only)) continue;
                 var l = s_evOut[i];
                 if (l == null || l.Peer != EvPeerOf(i))
                 {
@@ -1528,7 +1547,7 @@ public class CoopNet
             if (p == 0) return;
             if (reliable) Steam.SendToReliable(p, pkt); else Steam.SendTo(p, pkt);
         }
-        else if (s_sock != null && slot == 1) s_sock.Send(pkt, pkt.Length, s_peer);
+        else SendUdp(slot, pkt);
     }
 
     // "R8E2" from a friend: its events handed on in order, and answered.
@@ -1569,14 +1588,24 @@ public class CoopNet
     }
 
     // The host's world for a guest (2026-12-15) -----------------------------------------------------------------------
-    // Lua -> coopnet_world_out.txt ("world <stamp>", the text, "end <stamp>"; deleted once read) goes to friend 1 in quick
+    // Lua -> coopnet_world_out.txt ("world <stamp>", the text, "end <stamp>"; deleted once read) goes to friend 1
+    // (coopnet_world_out2.txt and 3: to friends 2 and 3, 2026-12-22), in quick
     // packets of its own (WorldSend); a world that came whole is written to coopnet_world_in.txt the same way. How far both
     // are is in coopnet_world_state.txt: "out <stamp> going|sent|failed <n>/<m>", "in <stamp> going|ready|bad <n>/<m>".
     static readonly object s_worldLock = new object();      // (never held while taking another lock)
-    static WorldSend s_worldSend;
+    static readonly WorldSend[] s_worldSend = new WorldSend[MaxSlots + 1];         // (a guest each)
     static WorldTake s_worldTake;
     static volatile uint s_worldAsked;          // the world our game asked for last: no other is taken
-    static string s_worldOutState = "", s_worldInState = "", s_worldWritten = "";
+    static readonly string[] s_worldOutState = { "", "", "", "" };
+    static string s_worldInState = "", s_worldWritten = "";
+    internal static string WorldOutFile(int slot) => slot == 1 ? "coopnet_world_out.txt" : $"coopnet_world_out{slot.ToString(Inv)}.txt";
+    // the state file: friend 1's "out" line, "in", then friends 2's and 3's "out" lines, if any
+    internal static string WorldStateText(string[] outs, string inn)
+    {
+        var s = outs[1] + "\n" + inn + "\n";
+        for (int k = 2; k < outs.Length; k++) if (outs[k].Length > 0) s += outs[k] + " to " + k.ToString(Inv) + "\n";
+        return s;
+    }
     static long s_worldLook, s_worldSay;
 
     static void OnWorldPart(byte[] data, int slot)
@@ -1611,7 +1640,7 @@ public class CoopNet
 
     static void OnWorldAck(byte[] data, int slot)
     {
-        if (slot == 1) lock (s_worldLock) s_worldSend?.Ack(data, Environment.TickCount64);
+        if (slot >= 1 && slot <= MaxSlots) lock (s_worldLock) s_worldSend[slot]?.Ack(data, Environment.TickCount64);
     }
 
     static void PumpWorld()
@@ -1620,40 +1649,42 @@ public class CoopNet
         if (now - s_worldLook >= 50)
         {
             s_worldLook = now;
-            var path = Path.Combine(s_dataDir, "coopnet_world_out.txt");
-            try
+            for (int k = 1; k <= MaxSlots; k++)
             {
-                if (File.Exists(path) && WorldLane.ReadOut(File.ReadAllText(path), out var stamp, out var text))
+                var path = Path.Combine(s_dataDir, WorldOutFile(k));
+                try
                 {
+                    if (!File.Exists(path) || !WorldLane.ReadOut(File.ReadAllText(path), out var stamp, out var text)) continue;
                     File.Delete(path);
-                    var body = EvSlotLive(1) ? WorldLane.Pack(text) : null;
+                    var body = EvSlotLive(k) ? WorldLane.Pack(text) : null;
                     lock (s_worldLock)
                     {
-                        s_worldSend = body != null && body.Length <= WorldLane.Room * WorldLane.MaxParts ? new WorldSend(stamp, body) : null;
-                        s_worldOutState = s_worldSend == null ? $"out {stamp} failed 0/0" : $"out {stamp} going 0/{s_worldSend.Count}";
+                        s_worldSend[k] = body != null && body.Length <= WorldLane.Room * WorldLane.MaxParts ? new WorldSend(stamp, body) : null;
+                        s_worldOutState[k] = s_worldSend[k] == null ? $"out {stamp} failed 0/0" : $"out {stamp} going 0/{s_worldSend[k].Count}";
                     }
-                    API.LogInfo($"[CoopNet] a world to send: {text.Length} characters, {(body == null ? "no friend or not packed" : body.Length + " bytes")}");
+                    API.LogInfo($"[CoopNet] a world to send{(k > 1 ? " to friend " + k : "")}: {text.Length} characters, {(body == null ? "no friend or not packed" : body.Length + " bytes")}");
                 }
+                catch (IOException) { }                     // Lua is writing it: next time
+                catch (UnauthorizedAccessException) { }
             }
-            catch (IOException) { }                     // Lua is writing it: next time
-            catch (UnauthorizedAccessException) { }
         }
-        List<byte[]> due = null;
-        lock (s_worldLock)
+        for (int k = 1; k <= MaxSlots; k++)
         {
-            var w = s_worldSend;
-            if (w != null)
+            List<byte[]> due = null;
+            lock (s_worldLock)
             {
-                if (w.Done) { s_worldOutState = $"out {w.Id} sent {w.Count}/{w.Count}"; s_worldSend = null; }
-                else if (w.GaveUp(now)) { s_worldOutState = $"out {w.Id} failed {w.Acked}/{w.Count}"; s_worldSend = null; }
-                else { due = w.Due(now); s_worldOutState = $"out {w.Id} going {w.Acked}/{w.Count}"; }
+                var w = s_worldSend[k];
+                if (w == null) continue;
+                if (w.Done) { s_worldOutState[k] = $"out {w.Id} sent {w.Count}/{w.Count}"; s_worldSend[k] = null; }
+                else if (w.GaveUp(now)) { s_worldOutState[k] = $"out {w.Id} failed {w.Acked}/{w.Count}"; s_worldSend[k] = null; }
+                else { due = w.Due(now); s_worldOutState[k] = $"out {w.Id} going {w.Acked}/{w.Count}"; }
             }
+            if (due != null) foreach (var p in due) SendToSlot(k, p, false);
         }
-        if (due != null) foreach (var p in due) SendToSlot(1, p, false);
         if (now - s_worldSay < 100) return;
         s_worldSay = now;
         string state;
-        lock (s_worldLock) state = s_worldOutState + "\n" + s_worldInState + "\n";
+        lock (s_worldLock) state = WorldStateText(s_worldOutState, s_worldInState);
         if (state == s_worldWritten || state == "\n\n") return;
         var sp = Path.Combine(s_dataDir, "coopnet_world_state.txt");
         try { File.WriteAllText(sp + ".tmp", state); File.Move(sp + ".tmp", sp, true); s_worldWritten = state; }
@@ -1750,8 +1781,8 @@ public class CoopNet
         return list;
     }
 
-    // A friend slot we send snapshots to: a udp link has one friend, slot 1; over Steam, every slot with a friend in it.
-    static bool SnapSlot(bool steam, ulong[] slots, int slot) => steam ? slots[slot] != 0 : slot == 1;
+    // A friend slot we send snapshots to: a udp link has slot 1 (and peerPorts'); over Steam, every slot with a friend in it.
+    static bool SnapSlot(bool steam, ulong[] slots, int slot) => steam ? slots[slot] != 0 : slot == 1 || s_udpPeer[slot] != null;
     // Parts to a friend while its plugin keeps saying it can put them together; the snapshot whole to the others (an
     // older plugin drops parts). Per friend (review 2026-12-02): one who never says it, an older plugin or a friend
     // from an earlier game who isn't here, mustn't turn parts off for the rest.
@@ -1771,7 +1802,7 @@ public class CoopNet
     static void SendCaps()
     {
         if (IsSteam) { if (Steam.HasPeers) { Steam.Send(CapsMagic); Steam.Send(Caps2Magic); } }
-        else if (s_sock != null) { s_sock.Send(CapsMagic, CapsMagic.Length, s_peer); s_sock.Send(Caps2Magic, Caps2Magic.Length, s_peer); }
+        else { SendUdpAll(CapsMagic); SendUdpAll(Caps2Magic); }
     }
 
     // Forget what a friend slot received (its friend changed or left). With s_lock held.
@@ -1780,7 +1811,7 @@ public class CoopNet
         s_rx[i].Clear(); s_rxDirty[i] = true; s_snapLast[i] = null;
         s_snapJoin[i] = null; s_capsAt[i] = 0;
         lock (s_evLock) { RetireOut(i); RetireTake(i); s_caps2Peer[i] = 0; s_caps2At[i] = 0; }
-        if (i == 1) lock (s_worldLock) { s_worldTake = null; s_worldSend = null; }
+        lock (s_worldLock) { s_worldSend[i] = null; if (i == 1) s_worldTake = null; }
     }
 
     static void PumpSnapshotOut(string path)
@@ -1830,7 +1861,7 @@ public class CoopNet
             foreach (var pkt in pkts)
             {
                 if (IsSteam) Steam.SendTo(s_slot[i], pkt);
-                else if (s_sock != null) s_sock.Send(pkt, pkt.Length, s_peer);
+                else if (s_sock != null) SendUdp(i, pkt);
                 else continue;
                 sent = true;
             }
@@ -1876,6 +1907,26 @@ public class CoopNet
         catch (Exception e) when (e is UnauthorizedAccessException
             || (e is IOException && !(e is DirectoryNotFoundException) && !(e is FileNotFoundException))) { return false; }
     }
+    // 2026-12-22 (parties of up to 4): then who is in which slot: "@P 0 <our own id>" ("-": not known) always, "@P <k> <id>" for each
+    // friend we link to.
+    // Another id in a slot, or none: Lua lets go of the one before (their body, clock and samples).
+    // Steam: friends 2 and 3 only in a session (party): old extraPeers of the config, online or not, would turn a pair's game into
+    // a party's on one side alone (review 2026-12-22).
+    internal static string PartyLines(bool steam, ulong[] slots, IPEndPoint[] udp, string self = null, bool party = true)
+    {
+        var sb = new StringBuilder("@P 0 ").Append(string.IsNullOrEmpty(self) ? "-" : self).Append('\n');
+        for (int k = 1; k <= MaxSlots; k++)
+        {
+            string id = steam ? (slots[k] != 0 && (k == 1 || party) ? slots[k].ToString(Inv) : null) : udp[k]?.ToString();
+            if (id != null) sb.Append("@P ").Append(k.ToString(Inv)).Append(' ').Append(id).Append('\n');
+        }
+        return sb.ToString();
+    }
+    // (as the others name us: our Steam id; over the test link our address there, all of them on this computer)
+    static string SelfText() => IsSteam ? (Steam.SelfId == 0 ? null : Steam.SelfId.ToString(Inv))
+        : s_peer != null && s_cfg != null && s_cfg.mode == "udp" ? new IPEndPoint(s_peer.Address, s_cfg.localPort).ToString() : null;
+    static string s_partyLast;
+
     // 2026-12-22: opening a file costs the game about 0.6 ms, and Lua did it 60 times a second (coopnet_tx.txt written,
     // coopnet_rx.txt read). coopnet_tx.dat and coopnet_rx.dat hold the same texts, but both sides keep them open and write in
     // place, which costs next to nothing: "L <n> <bytes>\n", the text, "\nE <n>\n" (what a longer one left behind it stays).
@@ -1960,9 +2011,11 @@ public class CoopNet
                 if (s_snapInS[k] != null) { s_snapLast[k] = s_snapInS[k]; s_snapInS[k] = null; dirty = true; }
                 if (s_rxDirty[k]) { s_rxDirty[k] = false; dirty = true; }
             }
-            if (!dirty) return;
+            var party = PartyLines(IsSteam, s_slot, s_udpPeer, SelfText(), s_sessionLinked);
+            if (!dirty && party == s_partyLast) return;
+            s_partyLast = party;
             var sb = new StringBuilder();
-            sb.Append("@R ").Append(s_rxRun.ToString(Inv)).Append('\n');
+            sb.Append("@R ").Append(s_rxRun.ToString(Inv)).Append('\n').Append(party);
             for (int k = 1; k <= MaxSlots; k++)
             {
                 if (s_rx[k].Count == 0 && s_snapLast[k] == null) continue;
@@ -2165,7 +2218,6 @@ public class CoopNet
     static string PeerText => IsSteam ? $"steam:{s_peerSteam}" : s_peer?.ToString() ?? "-";
     static string SlotFile(string baseName, int slot) => slot <= 1 ? baseName + ".txt" : baseName + "_" + slot.ToString(Inv) + ".txt";
 
-    static void OnPacket(byte[] data, string from) => OnPacket(data, from, 1);
     internal static void OnPacket(byte[] data, string from, int slot)
     {
         if (slot < 1 || slot > MaxSlots) return;
@@ -2255,6 +2307,25 @@ public class CoopNet
 
     // Receive thread ----------------------------------------------------------
 
+    // (dev) the slot of the udp friend a packet came from: with one friend everything is theirs, with more by its port
+    internal static int UdpSlotOf(IPEndPoint[] peers, IPEndPoint from)
+    {
+        int n = 0;
+        for (int i = 1; i < peers.Length; i++)
+        {
+            if (peers[i] == null) continue;
+            n++;
+            if (peers[i].Port == from.Port) return i;
+        }
+        return n == 1 && peers[1] != null ? 1 : 0;
+    }
+    static void SendUdp(int slot, byte[] pkt)
+    {
+        var to = s_sock != null && slot >= 1 && slot <= MaxSlots ? s_udpPeer[slot] : null;
+        if (to != null) s_sock.Send(pkt, pkt.Length, to);
+    }
+    static void SendUdpAll(byte[] pkt) { for (int i = 1; i <= MaxSlots; i++) SendUdp(i, pkt); }
+
     static void RecvLoop()
     {
         var from = new IPEndPoint(IPAddress.Any, 0);
@@ -2265,8 +2336,10 @@ public class CoopNet
             catch (SocketException) { if (!s_running) return; continue; }
             catch (ObjectDisposedException) { return; }
 
-            if (s_cfg.udpSim) SimEnqueue(data, from.ToString());
-            else OnPacket(data, from.ToString());
+            int slot = UdpSlotOf(s_udpPeer, from);
+            if (slot == 0) continue;
+            if (s_cfg.udpSim) SimEnqueue(data, from.ToString(), slot);
+            else OnPacket(data, from.ToString(), slot);
         }
     }
 
@@ -2278,7 +2351,7 @@ public class CoopNet
     // before, a big fight's snapshots went through this link as quick packets, so the hitch they caused over Steam
     // (one lost packet held back every snapshot after it) never showed on the bots.
     static readonly object s_simLock = new object();
-    static readonly List<(double at, byte[] data, string from)> s_simQ = new List<(double, byte[], string)>();
+    static readonly List<(double at, byte[] data, string from, int slot)> s_simQ = new List<(double, byte[], string, int)>();
     static readonly Random s_simRng = new Random();
     static readonly Stopwatch s_simClock = Stopwatch.StartNew();
     static double s_simLastReliable;
@@ -2287,7 +2360,7 @@ public class CoopNet
     internal static bool SimReliable(byte[] data) =>
         IsEvent(data) || data.Length > Steam.P2PMaxUnreliable || (data.Length >= 4 && data[0] == PartyMagic[0]
             && data[1] == PartyMagic[1] && data[2] == PartyMagic[2] && data[3] == PartyMagic[3]);
-    static void SimEnqueue(byte[] data, string from)
+    static void SimEnqueue(byte[] data, string from, int slot)
     {
         double now = s_simClock.Elapsed.TotalSeconds;
         double lat = s_cfg.simLatencyMs / 1000.0, jit = s_cfg.simJitterMs / 1000.0;
@@ -2308,7 +2381,7 @@ public class CoopNet
                 if (s_simRng.NextDouble() * 100 < s_cfg.simLossPct) return;
                 at = now + Math.Max(0, lat + (s_simRng.NextDouble() * 2 - 1) * jit);
             }
-            s_simQ.Add((at, data, from));
+            s_simQ.Add((at, data, from, slot));
             if (s_simThread == null)
             {
                 s_simThread = new Thread(SimLoop) { IsBackground = true, Name = "CoopNet.Sim" };
@@ -2319,7 +2392,7 @@ public class CoopNet
     }
     static void SimLoop()
     {
-        var due = new List<(double at, byte[] data, string from)>();
+        var due = new List<(double at, byte[] data, string from, int slot)>();
         while (s_running)
         {
             double now = s_simClock.Elapsed.TotalSeconds;
@@ -2333,7 +2406,7 @@ public class CoopNet
                 due.Sort((a, b) => a.at.CompareTo(b.at));
                 foreach (var d in due)
                 {
-                    try { OnPacket(d.data, d.from); } catch (Exception e) { API.LogWarning("[CoopNet] sim delivery: " + e.Message); }
+                    try { OnPacket(d.data, d.from, d.slot); } catch (Exception e) { API.LogWarning("[CoopNet] sim delivery: " + e.Message); }
                 }
                 due.Clear();
             }
@@ -2465,7 +2538,7 @@ public class CoopNet
         }
         else
         {
-            s_sock.Send(pkt, pkt.Length, s_peer);
+            SendUdpAll(pkt);
             s_sent++;
         }
     }
@@ -2491,7 +2564,7 @@ public class CoopNet
     }
     static void IoPasses(string txPath, string rxPath, string evOutPath)
     {
-        foreach (var f in new[] { "coopnet_world_out.txt", "coopnet_world_in.txt", "coopnet_world_state.txt" })
+        foreach (var f in new[] { "coopnet_world_out.txt", "coopnet_world_out2.txt", "coopnet_world_out3.txt", "coopnet_world_in.txt", "coopnet_world_state.txt" })
             try { File.Delete(Path.Combine(s_dataDir, f)); } catch (Exception) { }
         var period = TimeSpan.FromMilliseconds(1000.0 / Math.Max(1, s_cfg.sendHz));
         var lastStatus = Stopwatch.StartNew();
@@ -2753,23 +2826,27 @@ public class CoopNet
     static bool s_sessionLinked;                     // the slots follow the session (not the configured friends)
     static List<Steam.Friend> s_friendsCache = new List<Steam.Friend>();
 
-    // While a session is on, CoopNet links only to its other member (the host to the member, the guest to the
-    // owner); party lists are ignored (OnParty) and nothing is saved to coopnet_config.json. When it ends, the
+    // While a session is on, CoopNet links only to its other members (on a guest the owner is friend 1); party lists are ignored (OnParty) and nothing is saved to coopnet_config.json. When it ends, the
     // configured friends come back. Only in "steam" mode (the test copies link over "udp"; their lobbies still work).
     static void ApplySessionLink()
     {
         if (s_session == null || !IsSteam || !s_steamReady) return;
         if (s_session.Active)
         {
-            ulong want = s_session.LinkPeer;
-            if (s_sessionLinked && s_slot[1] == want && s_slot[2] == 0 && s_slot[3] == 0) return;
+            // The friends of a session keep their slots while they're in it (2026-12-22, SlotMap): what came from the
+            // others isn't touched by one who comes or goes. The first link lets go of the configured friends' data.
+            var next = SlotMap.Assign(s_sessionLinked ? s_slot : new ulong[MaxSlots + 1], s_session.LinkPeers, s_session.LinkFirst, out var changed);
+            if (s_sessionLinked && changed.Count == 0) return;
+            if (!s_sessionLinked) changed = new List<int> { 1, 2, 3 };
             s_sessionLinked = true;
-            s_slot[1] = want; s_slot[2] = 0; s_slot[3] = 0;
-            s_peerSteam = want;
-            Steam.SetPeers(new[] { want });
-            lock (s_lock) for (int i = 1; i <= MaxSlots; i++) ForgetSlot(i);
-            if (want != 0) SendCaps();      // (so the member's events needn't wait for our next "R8K2")
-            API.LogInfo("[CoopNet] session: linked to " + (want == 0 ? "nobody yet" : want.ToString(Inv)));
+            for (int i = 1; i <= MaxSlots; i++) s_slot[i] = next[i];
+            s_peerSteam = s_slot[1];
+            Steam.SetPeers(new[] { s_slot[1], s_slot[2], s_slot[3] });
+            lock (s_lock) foreach (var i in changed) ForgetSlot(i);
+            if (Steam.HasPeers) SendCaps();      // (so the member's events needn't wait for our next "R8K2")
+            var linked = new List<string>();
+            for (int i = 1; i <= MaxSlots; i++) if (s_slot[i] != 0) linked.Add(i == 1 ? s_slot[i].ToString(Inv) : i.ToString(Inv) + ":" + s_slot[i].ToString(Inv));
+            API.LogInfo("[CoopNet] session: linked to " + (linked.Count == 0 ? "nobody yet" : string.Join(", ", linked)));
         }
         else if (s_sessionLinked)
         {
@@ -3440,9 +3517,36 @@ internal interface ILobbySteam
     string PersonaName(ulong id);
 }
 
+// Which friend sits in which slot (1-3) through a session (2026-12-22). One who stays keeps theirs; one who leaves leaves
+// a hole, and the next to come takes the first; nobody else's data has to be let go. "first" (a guest's host) has slot 1
+// for itself, also while it isn't in the list yet.
+internal static class SlotMap
+{
+    internal static ulong[] Assign(ulong[] now, IReadOnlyList<ulong> members, ulong first, out List<int> changed)
+    {
+        var next = new ulong[now.Length];
+        var want = new List<ulong>();
+        foreach (var m in members) if (m != 0 && !want.Contains(m)) want.Add(m);
+        for (int i = 1; i < now.Length; i++)
+            if (now[i] != 0 && want.Contains(now[i]) && (first == 0 || (i == 1) == (now[i] == first)) && Array.IndexOf(next, now[i]) < 0) next[i] = now[i];
+        foreach (var m in want)
+        {
+            if (Array.IndexOf(next, m, 1) >= 1) continue;
+            for (int i = 1; i < next.Length; i++)
+                if (next[i] == 0 && (first == 0 || (i == 1) == (m == first))) { next[i] = m; break; }
+        }
+        changed = new List<int>();
+        for (int i = 1; i < now.Length; i++) if (next[i] != now[i]) changed.Add(i);
+        return next;
+    }
+}
+
 // One session at a time. Everything runs on CoopNet's IO thread (commands and Tick).
 internal sealed class CoopSession
 {
+    // Players in a session (docs/superpowers/specs/2026-12-22-four-players-design.md): CoopNet has room for 4 (MaxSlots
+    // friends). CoopNet.Version keeps v0.80's games, which link to the owner alone, out of these sessions.
+    internal static int MaxMembers = 4;
     const double Timeout = 15;                 // s for Steam to answer a call
     const double MembersEvery = 1.0;           // s between reads of the member list
     const double OrphanFor = 120;              // s to watch a call we gave up on (its lobby is left if it comes)
@@ -3455,7 +3559,8 @@ internal sealed class CoopSession
     readonly string _ver;
     readonly Func<double> _now;
     string _state = "none", _type = "-", _error = "-";
-    ulong _lobby, _owner, _peer;
+    ulong _lobby, _owner;
+    readonly List<ulong> _others = new List<ulong>();      // the lobby's members but us
     int _members;
     ulong _call;
     bool _callIsCreate;
@@ -3474,6 +3579,7 @@ internal sealed class CoopSession
     static readonly string[] MeKeys = { "look", "view", "ready", "diff", "ver" };
     readonly Dictionary<string, string> _me = new Dictionary<string, string>();
     string _hostChapter = "-";        // the lobby's "chapter": where its host plays ("-": at the menu)
+    string _game = "-";               // the lobby's "game", its host's word: "story", "rose", "merc <stage>"
     readonly List<string> _memberRows = new List<string>();
 
     public int Changes { get; private set; }        // grows whenever StateText() changes
@@ -3483,8 +3589,20 @@ internal sealed class CoopSession
 
     public string State => _state;
     public bool Active => _state == "creating" || _state == "hosting" || _state == "joining" || _state == "joined";
-    // whom CoopNet links to: the host the member, the guest the owner
-    public ulong LinkPeer => _state == "hosting" ? _peer : _state == "joined" ? _owner : 0;
+    // whom CoopNet links to: a host every member; a guest the owner, and the other guests when more than two may play
+    public IReadOnlyList<ulong> LinkPeers
+    {
+        get
+        {
+            var l = new List<ulong>();
+            if (_state == "joined" && _owner != 0) l.Add(_owner);
+            if (_state == "hosting" || (_state == "joined" && MaxMembers > 2))
+                foreach (var m in _others) if (!l.Contains(m) && l.Count < MaxMembers - 1) l.Add(m);
+            return l;
+        }
+    }
+    public ulong LinkFirst => _state == "joined" ? _owner : 0;      // who must be friend 1 (SlotMap)
+    public ulong LinkPeer { get { var l = LinkPeers; return l.Count > 0 ? l[0] : 0; } }      // the one the state file names
 
     // A lobby's Steam id: universe 1 (public), account type 8 (chat).
     public static bool IsLobbyId(ulong id) => (id >> 56) == 1 && ((id >> 52) & 0xF) == 8;
@@ -3552,7 +3670,7 @@ internal sealed class CoopSession
         if (t < 0) return "session: host public|friends|invite";
         if (Active) End("none", null);
         if (!_s.Ready) { End("failed", "Steam isn't running"); return "session: " + _error; }
-        ulong call = _s.CreateLobby(t, 2);
+        ulong call = _s.CreateLobby(t, MaxMembers);
         if (call == 0) { End("failed", "Steam said no"); return "session: " + _error; }
         _state = "creating"; _type = TypeNames[t]; _error = "-";
         _call = call; _callIsCreate = true; _callAt = _now();
@@ -3573,7 +3691,7 @@ internal sealed class CoopSession
         ulong call = _s.JoinLobby(lobby);
         if (call == 0) { End("failed", "Steam said no"); return "session: " + _error; }
         _state = "joining"; _type = "-"; _error = "-";
-        _lobby = lobby; _owner = 0; _peer = 0; _members = 0;
+        _lobby = lobby; _owner = 0; _others.Clear(); _members = 0;
         _call = call; _callIsCreate = false; _callAt = _now();
         Changes++;
         return "session: joining " + lobby.ToString(Inv);
@@ -3605,7 +3723,8 @@ internal sealed class CoopSession
         string key = sp < 0 ? rest : rest.Substring(0, sp), val = Clean(sp < 0 ? "" : rest.Substring(sp + 1));
         if (key == "chapter") _chapter = val;
         else if (key == "mode") _mode = val;
-        else return "session: data chapter|mode <value>";
+        else if (key == "game") val = Short(val, 24);
+        else return "session: data chapter|mode|game <value>";
         if (_state == "hosting") { _s.SetLobbyData(_lobby, key, val); Presence(); }
         return "session: " + key + " " + val;
     }
@@ -3621,11 +3740,12 @@ internal sealed class CoopSession
         if ((_state == "hosting" || _state == "joined") && _lobby != 0) _s.LeaveLobby(_lobby);
         if (_state == "hosting" || _state == "creating") { _s.SetPresence("coop_re8_lobby", ""); _s.SetPresence("coop_re8_to", ""); }
         _invited.Clear();
-        _lobby = _owner = _peer = 0;
+        _lobby = _owner = 0;
+        _others.Clear();
         _members = 0;
         _memberRows.Clear();
         _me.Remove("ready");          // (it belongs to that session: put on again at the next one's entry, its host saw us ready)
-        _hostChapter = "-";
+        _hostChapter = _game = "-";
         _goneSince = -1;
         _state = state; _type = "-"; _error = error ?? "-";
         Changes++;
@@ -3683,7 +3803,7 @@ internal sealed class CoopSession
         int result = BitConverter.ToInt32(data, 0);
         ulong lobby = BitConverter.ToUInt64(data, 8);
         if (result != 1 || lobby == 0) { End("failed", "Steam said no (" + result.ToString(Inv) + ")"); return; }
-        _lobby = lobby; _owner = _s.SelfId; _peer = 0;
+        _lobby = lobby; _owner = _s.SelfId; _others.Clear();
         _s.SetLobbyData(lobby, "coop8", "1");
         _s.SetLobbyData(lobby, "ver", _ver);
         _s.SetLobbyData(lobby, "host", Clean(_s.SelfName));
@@ -3750,13 +3870,15 @@ internal sealed class CoopSession
             // the host left (Steam hands the lobby to the one left, us) or quit
             if (owner == _s.SelfId || !list.Contains(_owner)) { End("none", "the host left"); return; }
         }
-        ulong peer = 0;
-        foreach (var m in list) if (m != _s.SelfId) { peer = m; break; }
+        var others = list.FindAll(m => m != _s.SelfId);
+        bool sameOthers = others.Count == _others.Count && others.TrueForAll(m => _others.Contains(m));
         bool rowsChanged = ReadMemberRows(list);
         string ch = Short(_s.GetLobbyData(_lobby, "chapter"), 24);        // where the host plays ("-": at the menu)
         if (ch != _hostChapter) { _hostChapter = ch; rowsChanged = true; }
-        if (n == _members && peer == _peer) { if (rowsChanged) Changes++; return; }
-        _members = n; _peer = peer;
+        string game = Short(_s.GetLobbyData(_lobby, "game"), 24);
+        if (game != _game) { _game = game; rowsChanged = true; }
+        if (n == _members && sameOthers) { if (rowsChanged) Changes++; return; }
+        _members = n; _others.Clear(); _others.AddRange(others);
         if (_state == "hosting") Presence();
         Changes++;
     }
@@ -3791,7 +3913,7 @@ internal sealed class CoopSession
             if (_s.GetLobbyData(l, "coop8") != "1" || _s.GetLobbyData(l, "ver") != _ver) continue;
             string host = _s.GetLobbyData(l, "hostid");
             if (host == self) continue;                               // our own (two copies on one Steam account)
-            _found.Add((l, $"{l.ToString(Inv)}\tpublic\t{IdText(host)}\t{Math.Max(1, Math.Min(2, _s.GetNumLobbyMembers(l)))}/2\t" +
+            _found.Add((l, $"{l.ToString(Inv)}\tpublic\t{IdText(host)}\t{Math.Max(1, Math.Min(MaxMembers, _s.GetNumLobbyMembers(l)))}/{MaxMembers}\t" +
                 $"{ModeText(_s.GetLobbyData(l, "mode"))}\t{Short(_s.GetLobbyData(l, "chapter"), 24)}\t{Short(_s.GetLobbyData(l, "host"), 32)}\n"));
         }
     }
@@ -3804,7 +3926,7 @@ internal sealed class CoopSession
         if (p.Length < 2 || !ulong.TryParse(p[0], NumberStyles.None, Inv, out lobby) || !IsLobbyId(lobby)) return false;
         if (Array.IndexOf(TypeNames, p[1]) < 0) return false;
         type = p[1];
-        if (p.Length > 2 && int.TryParse(p[2], NumberStyles.None, Inv, out int m)) members = Math.Max(1, Math.Min(2, m)).ToString(Inv);
+        if (p.Length > 2 && int.TryParse(p[2], NumberStyles.None, Inv, out int m)) members = Math.Max(1, Math.Min(MaxMembers, m)).ToString(Inv);
         if (p.Length > 3) mode = ModeText(p[3]);
         if (p.Length > 4) chapter = Short(p[4], 24);
         return true;
@@ -3817,8 +3939,8 @@ internal sealed class CoopSession
         string peerName = peer == 0 ? "-" : _s.PersonaName(peer);
         return $"state={_state}\ntype={_type}\nlobby={(_lobby == 0 ? "-" : _lobby.ToString(Inv))}\n" +
                $"owner={(_owner == 0 ? "-" : _owner.ToString(Inv))}\nownerName={Short(ownerName, 32)}\n" +
-               $"peer={(peer == 0 ? "-" : peer.ToString(Inv))}\npeerName={Short(peerName, 32)}\nmembers={_members.ToString(Inv)}\nerror={Clean(_error)}\n" +
-               $"chapter={_hostChapter}\nself={_s.SelfId.ToString(Inv)}\n" + MemberLines();
+               $"peer={(peer == 0 ? "-" : peer.ToString(Inv))}\npeerName={Short(peerName, 32)}\nmembers={_members.ToString(Inv)}\nmax={MaxMembers.ToString(Inv)}\nerror={Clean(_error)}\n" +
+               $"chapter={_hostChapter}\ngame={_game}\nself={_s.SelfId.ToString(Inv)}\n" + MemberLines();
     }
     string MemberLines()
     {
@@ -3838,7 +3960,7 @@ internal sealed class CoopSession
         {
             if (f.Version != _ver || !TryParsePresence(f.Lobby, out ulong l, out string type, out string members, out string mode, out string chapter)) continue;
             if (type == "invite" || l == _lobby || !listed.Add(l)) continue;
-            sb.Append($"{l.ToString(Inv)}\tfriend\t{f.Id.ToString(Inv)}\t{members}/2\t{mode}\t{chapter}\t{Short(f.Name, 32)}\n");
+            sb.Append($"{l.ToString(Inv)}\tfriend\t{f.Id.ToString(Inv)}\t{members}/{MaxMembers}\t{mode}\t{chapter}\t{Short(f.Name, 32)}\n");
         }
         foreach (var row in _found) if (listed.Add(row.lobby)) sb.Append(row.row);
         return sb.ToString();

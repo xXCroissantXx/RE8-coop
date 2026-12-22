@@ -24,7 +24,9 @@ if coop8_ghost_self_off then pcall(coop8_ghost_self_off) end      -- (and our ow
 
 local function safe(f, ...) local ok, r = pcall(f, ...) if ok then return r end return nil end
 local ref_log = log
-local function log(msg) if ref_log then pcall(ref_log.info, "[coop8_ghost] " .. tostring(msg)) end end
+local function log(msg)
+    if ref_log then pcall(ref_log.info, "[coop8_ghost] " .. (coop8_slot and coop8_slot > 1 and ("friend " .. coop8_slot .. ": ") or "") .. tostring(msg)) end
+end
 
 local DELAY = 0.15         -- seconds behind the friend (Molded Together: 0.15)
 local EXTRAP = 0.10        -- longest guess ahead when a packet is late
@@ -270,6 +272,11 @@ local PARTS = {   -- root first; the others follow its joints (SameJointsConstra
 --            fighting stance when he has the knife out"; bots: his left hand 1.40 m up, the player's own 0.90); his
 --            aim and slashes stay his own (bank, above). The list goes in the body's second DynamicMotionBank, bank id
 --            HOLD_BANK (arms_bank)
+--   real     { scale, lift } in The Mercenaries, where no clip has to meet the story's drawers and taps (owner 2026-12-22:
+--            "shouldn't Heisenberg be a bit taller for the mercenaries mode using his actual model"): coop8_look_size
+--   lobby    { bank, id, clip, scale, lift } how the lobby's body stands, when not in Ethan's stand (coop8_stage.lua). Lady
+--            Dimitrescu's claws have joints only her own clips move: in Ethan's they stuck out 0.6 m, through her dress
+--            (owner 2026-12-22). Her own idle is clip 0 of bank 21
 --   group / short   the menu page the character is on (Chris's outfits) and its name there
 local GALLERY_COAT = "character/ch/prefab/gallery/ch04_0000/ch04_0001.chain"
 local CHRIS_BANK = "_ge/character/ch/animation/ch01_1000/motbank/ch01_2100bank.motbank"
@@ -305,8 +312,20 @@ COOP8_LOOKS = {
       parts = { "5000/ch03_5000_body", "5001/ch03_5001_gpucloth", "5020/ch03_5020_face", "5030/ch03_5030_eyes",
           "5040/ch03_5040_hair", "5050/ch03_5050_glasses" },
       chain = "character/ch/ch03/5000/5040/ch03_5040.chain", part_chain = { [2] = GALLERY_COAT }, lift = 0.0637, scale = 0.9667,
+      real = { scale = 1.0, lift = 0.0659 },
       hair = { 5, { 0.30, 0.22, 0.16 } } },
+    -- (mode: only The Mercenaries' own list offers her, 2026-12-22. Not as tall as Ethan like the others: 2.2 m at the head, still the
+    -- tallest by far; tall: m over her feet a name stands, above the hat)
+    { key = "dimitrescu", name = "Lady Dimitrescu", mode = true, dir = "character/ch/ch02/1000/",
+      parts = { "1000/ch02_1000_body", "1001/ch02_1001_gpucloth", "1020/ch02_1020_face", "1030/ch02_1030_eyes", "1040/ch02_1040_hair" },
+      chain = "character/ch/ch02/1000/1040/ch02_1040.chain", lift = 0.521, scale = 0.85, tall = 2.27,
+      lobby = { bank = "character/ch/animation/ch02_1000/motbank/ch02_1000.motbank", id = 21, clip = 0, scale = 0.75, lift = 0.0 } },
 }
+-- how big character c is drawn -> scale, lift. mode: in The Mercenaries
+function coop8_look_size(c, mode)
+    local s = mode and c and c.real or c
+    return s and s.scale or 1.0, s and s.lift or 0
+end
 -- the character with this key; Ethan for nil or a key this version doesn't know (a newer version's character)
 function coop8_look_by_key(key)
     for _, c in ipairs(COOP8_LOOKS) do if c.key == key then return c end end
@@ -334,6 +353,7 @@ end
 -- world for its own, and the next checkpoint would have gone into the guest's own autosave).
 function coop8_own_new_game()
     if coop8_lobby_auto_new_t and os.clock() - coop8_lobby_auto_new_t < 5 and os.clock() >= coop8_lobby_auto_new_t then return true end
+    if coop8_rose_menu and coop8_rose_menu() then return true end       -- (the expansion's menu has no player)
     local props = safe(sdk.get_managed_singleton, "app.PropsManager")
     local pl = props and safe(props.get_field, props, "<Player>k__BackingField")
     return pl ~= nil and coop8_menu_player(pl) == true
@@ -385,7 +405,7 @@ local function destroy_ghost()
     G.state, G.shown, G.look_key, G.lift, G.face, G.flare, G.hair = "none", false, nil, 0, nil, nil, nil
     G.banks, G.bank_types, G.bank_kind, G.hold, G.hold_wait = nil, nil, nil, nil, nil
 end
-coop8_ghost_destroy = destroy_ghost
+coop8_ghost_destroy = function() coop8_each_friend(destroy_ghost) end
 -- Is the body still there? One that went with its folder (a load, an area let go of) is forgotten, and built again in
 -- play: before, it was called on for good and the friend stayed invisible (review 2026-12-21).
 function coop8_ghost_there()
@@ -755,7 +775,7 @@ local function build_ghost(player)
         G.objs[#G.objs + 1] = go
         if i == 1 then
             G.root, G.rtr = go, go:call("get_Transform")
-            local sc = c and c.scale or 1.0                           -- (a character's scale, COOP8_LOOKS)
+            local sc = coop8_look_size(c, coop8_mercs_stage ~= nil and coop8_mercs_stage() == true)     -- (COOP8_LOOKS)
             if sc ~= 1.0 then safe(G.rtr.call, G.rtr, "set_LocalScale", Vector3f.new(sc, sc, sc)) end
         else
             local tr = go:call("get_Transform")
@@ -829,7 +849,8 @@ local function build_ghost(player)
     -- (Ethan's face keeps the drawn blink, apply_blink.)
     if c and c.facial then G.face = add_face(G.objs[c.facial[1]], c.facial[2]) end
     G.hair = hair_of(G.objs, c)
-    G.look_key, G.lift, G.flare = c and c.key or "ethan", c and c.lift or 0, c and c.flare or nil
+    G.look_key, G.flare = c and c.key or "ethan", c and c.flare or nil
+    G.lift = select(2, coop8_look_size(c, coop8_mercs_stage ~= nil and coop8_mercs_stage() == true))
     if not c then sync_parts(player) end
     for _, m in ipairs(sdk.find_type_definition("via.motion.TreeLayer"):get_methods()) do
         if m:get_name() == "changeMotion" and #(m:get_param_types() or {}) == 6 then G.change = m end
@@ -852,7 +873,26 @@ local function start_face(now) start_face_of(G.face, now) end
 
 -- The friend's pick: their character's files are asked for, and once loaded the body is built again as them (it is
 -- Ethan, or the character before, until then; a pick whose files never load leaves it as it is).
-local function update_look(now)
+-- (2026-12-22) "ethan" is the story's own player: in Shadows of Rose that is Rose (LOOK.pick = what the friend picked,
+-- LOOK.key = who that is in the story we are in; the game's player there is pl3000).
+function coop8_ghost_look_for(pick, rose) return rose and pick == "ethan" and "rose" or pick end
+do
+local rose_pl = { addr = nil, v = false }
+function coop8_ghost_rose_player(go)
+    local a = go and safe(go.get_address, go)
+    if a and a ~= rose_pl.addr then
+        local n = safe(go.call, go, "get_Name")
+        if n then rose_pl.addr, rose_pl.v = a, tostring(n):find("^pl3000") ~= nil end
+    end
+    return a ~= nil and rose_pl.v
+end
+end
+local function settle_look(player)
+    local key = coop8_ghost_look_for(LOOK.pick or "ethan", coop8_ghost_rose_player(player))
+    if key ~= LOOK.key then LOOK.key, LOOK.failed = key, nil end
+end
+local function update_look(now, player)
+    settle_look(player)
     local c = coop8_look_by_key(LOOK.key)
     local want = c.parts and c.key or nil          -- nil: Ethan, his own meshes
     if not want then
@@ -1088,7 +1128,7 @@ local function update_self(player, now)
         SELF.head, SELF.head_hidden, SELF.hiding = {}, false, false
         SELF.wait_t0, SELF.failed = now, nil          -- (its own wait, as the friend's body gets: review 2026-11-30)
     end
-    local c = coop8_my_look and coop8_look_by_key(coop8_my_look) or nil
+    local c = coop8_my_look and not (coop8_mercs_stage and coop8_mercs_stage()) and coop8_look_by_key(coop8_my_look) or nil
     if c and not c.parts then c = nil end
     if not c or not player_is_tps(player) then
         if SELF.key or #SELF.off > 0 or #SELF.objs > 0 then self_off() end
@@ -1283,11 +1323,14 @@ local function hold_retry(now)
     coop8_ghost_upper(G.upper_req)
 end
 re.on_frame(function()
-    if coop8_ghost_gen ~= GEN or not coop8_ghost_there() then return end
-    local ok, err = pcall(fade_upper, coop8_draw_clock())
-    if not ok and not G.fade_err then G.fade_err = true log("arm fade error: " .. tostring(err)) end
-    ok, err = pcall(hold_retry, os.clock())
-    if not ok and not G.hold_err then G.hold_err = true log("arm pose retry error: " .. tostring(err)) end
+    if coop8_ghost_gen ~= GEN then return end
+    coop8_each_friend(function()
+        if not coop8_ghost_there() then return end
+        local ok, err = pcall(fade_upper, coop8_draw_clock())
+        if not ok and not G.fade_err then G.fade_err = true log("arm fade error: " .. tostring(err)) end
+        ok, err = pcall(hold_retry, os.clock())
+        if not ok and not G.hold_err then G.hold_err = true log("arm pose retry error: " .. tostring(err)) end
+    end)
 end)
 
 -- A short gesture on the friend's upper body when their own game sent no arm pose for it: the hand on a door they
@@ -1312,13 +1355,16 @@ function coop8_ghost_gesture(clip, seconds)
 end
 function coop8_ghost_gesture_active() return G.gesture_until ~= nil and os.clock() < G.gesture_until end
 re.on_frame(function()
-    if coop8_ghost_gen ~= GEN or not G.gesture_until or os.clock() < G.gesture_until then return end
-    G.gesture_until = nil
-    if not coop8_ghost_there() then G.gesture_prev = nil return end
-    local prev = G.gesture_prev
-    G.gesture_prev, G.upper_clip = nil, nil
-    if prev then coop8_ghost_upper(prev)
-    else G.upper_want, G.upper_fade = 0.0, UPPER_FADE end
+    if coop8_ghost_gen ~= GEN then return end
+    coop8_each_friend(function()
+        if not G.gesture_until or os.clock() < G.gesture_until then return end
+        G.gesture_until = nil
+        if not coop8_ghost_there() then G.gesture_prev = nil return end
+        local prev = G.gesture_prev
+        G.gesture_prev, G.upper_clip = nil, nil
+        if prev then coop8_ghost_upper(prev)
+        else G.upper_want, G.upper_fade = 0.0, UPPER_FADE end
+    end)
 end)
 
 local JACK_BANK = 902          -- the bank id an event's list plays under (coop8_ghost_jack)
@@ -1491,7 +1537,7 @@ function coop8_send_events(texts, why)
     for _, text in ipairs(texts) do
         -- drop-in (coop8_join.lua): while this game is joining a friend, only the join talk goes out, so nothing from
         -- the joiner's own save (its story, chapter, doors...) can move the friend's game
-        if not coop8_join_allows or coop8_join_allows(text) then
+        if not coop8_join_allows or coop8_join_allows(text:match("^@>%d (.*)$") or text) then
             E.seq = E.seq + 1
             E.lines[#E.lines + 1] = E.seq .. "\t" .. text
             E.at[#E.lines] = now
@@ -1742,11 +1788,28 @@ function coop8_ghost_s1_take(st, rows, restart, take)
 end
 coop8_snapshot_providers = coop8_snapshot_providers or {}
 coop8_snapshot_handlers = coop8_snapshot_handlers or {}
--- The friend's newest sample (for the other scripts: who is nearer to an enemy...), or nil when the link is quiet.
-function coop8_friend_pos(now)
+-- The friend's newest sample (for the other scripts: who is nearer to an enemy...), or nil when the link is quiet: the
+-- current friend's (coop8_use), or friend k's.
+function coop8_friend_pos(now, k)
     local s = coop8_friend_last
+    if k and k ~= coop8_slot then s = coop8_slots_on[k] and coop8_slot_data.ghost[k] and coop8_slot_data.ghost[k].last end
     if not s or (now or os.clock()) - s.recv > 3 then return nil end
     return s
+end
+-- The friend nearest to x, y, z of those heard from: their slot and sample (what we drop is for one of them alone).
+function coop8_nearest_friend(now, x, y, z)
+    local k, best, at = nil, nil, nil
+    for _, f in ipairs(coop8_friends_here(now)) do
+        local d = x and (f.s.px - x) ^ 2 + (f.s.py - y) ^ 2 + (f.s.pz - z) ^ 2 or 0
+        if not best or d < best then k, best, at = f.k, d, f.s end
+    end
+    return k, at
+end
+-- Every friend heard from now: { { k = slot, s = sample } }
+function coop8_friends_here(now)
+    local out = {}
+    for k = 1, 3 do local s = coop8_friend_pos(now, k) if s then out[#out + 1] = { k = k, s = s } end end
+    return out
 end
 -- How fast the friend is going down (2026-12-15: nobody is put at a friend who is falling - in another co-op mod the
 -- host fell out of the world after one). Over the last FALL_SPAN s of their samples, in m/s; 0 with too few. Pure.
@@ -1773,7 +1836,26 @@ end
 --   * after that, and whenever the friend's samples start arriving again after a quiet spell, we send "hello";
 --   * a "hello" from the friend is answered with our whole shared state, through every script's
 --     coop8_resync_providers (each returns event lines in its usual format; their handlers only move forward).
+-- With more than one friend (2026-12-22): everybody answers a hello with what is their own (coop8_resync_personal: the
+-- scripts' providers for our look, gun, pose, health...), the world only the host and to the host, to that friend alone ("@>k").
 coop8_resync_providers = coop8_resync_providers or {}
+coop8_resync_personal = coop8_resync_personal or {}
+coop8_slot_hello = coop8_slot_hello or {}          -- friends 2 and 3: { was = said hello to, t = answered at }
+function coop8_send_resync_to(k, why)
+    local st, now = coop8_slot_hello[k] or {}, os.clock()
+    coop8_slot_hello[k] = st
+    if st.t and now - st.t < 10 and now >= st.t or not coop8_send_events then return end
+    st.t = now
+    local whole = k == 1 or coop8_is_host_now()        -- (a guest's friend 1 is the host: it hears what we have)
+    local all = {}
+    for _, f in ipairs(coop8_resync_providers) do
+        if whole or coop8_resync_personal[f] then
+            local ok, lines = pcall(f)
+            if ok and lines then for _, l in ipairs(lines) do all[#all + 1] = "@>" .. k .. " " .. l end end
+        end
+    end
+    coop8_send_events(all, (whole and "the re-sync" or "what is ours") .. " to friend " .. k .. " (" .. tostring(why) .. ")")
+end
 local resync_t, hello_t, status_t2, friend_was_here = -100, -100, 0, false
 function coop8_send_resync(why)
     local now = os.clock()
@@ -1813,6 +1895,16 @@ local function watch_link(now)
     status_t2 = now
     -- (a restart of our CoopNet is seen in read_rx: coop8_ev_restarted)
     if hello_due then say_hello(hello_due) end
+    for k = 2, 3 do                              -- another friend who is here: a hello to them alone
+        local st = coop8_slot_hello[k] or {}
+        coop8_slot_hello[k] = st
+        if not coop8_friend_pos(now, k) then st.was = nil
+        elseif not st.was and (coop8_settled == nil or coop8_settled(now)) and coop8_send_event then
+            st.was = true
+            if coop8_version then coop8_send_event("@>" .. k .. " modver " .. coop8_version, true) end
+            coop8_send_event("@>" .. k .. " hello")
+        end
+    end
     local here = coop8_friend_pos and coop8_friend_pos(now) ~= nil
     if here and not friend_was_here then
         -- the answer changes this game's world: only once it is settled (loaded and steady); and again at the next
@@ -1824,13 +1916,31 @@ local function watch_link(now)
     friend_was_here = here
 end
 coop8_event_handlers = coop8_event_handlers or {}
-coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
+coop8_event_handlers[#coop8_event_handlers + 1] = function(text, from)
     if coop8_ghost_gen ~= GEN then return end
     local h = text:match("^hello ?(%S*)$")
+    local many = coop8_many_friends()
+    if h and from and from > 1 then
+        -- (a session's host is the host for whoever comes, friend 1 or not)
+        if coop8_join_forced and coop8_join_forced() == "host" and coop8_join_on_hello then pcall(coop8_join_on_hello, tonumber(h)) end
+        coop8_send_resync_to(from, "they said hello")
+        return
+    end
+    if h and many then
+        if coop8_join_on_hello then pcall(coop8_join_on_hello, tonumber(h)) end
+        coop8_send_resync_to(1, "they said hello")
+        return
+    end
     if h then
         if coop8_join_on_hello then pcall(coop8_join_on_hello, tonumber(h)) end
         -- a game that is joining sends none of its own state: it takes the friend's
         if not (coop8_join_role and coop8_join_role() == "joiner") then coop8_send_resync("the friend said hello") end
+        return
+    end
+    if text == "joinsync" and many then
+        coop8_slot_hello[from or 1] = coop8_slot_hello[from or 1] or {}
+        coop8_slot_hello[from or 1].t = nil
+        coop8_send_resync_to(from or 1, "they reached our chapter")
         return
     end
     if text == "joinsync" then
@@ -1857,6 +1967,7 @@ coop8_resync_providers[#coop8_resync_providers + 1] = function()
     if coop8_ghost_gen ~= GEN or not parts_sent then return nil end
     return { "gparts " .. parts_sent }
 end
+coop8_resync_personal[coop8_resync_providers[#coop8_resync_providers]] = true
 coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
     if coop8_ghost_gen ~= GEN then return end
     local s = text:match("^gparts ?(.*)$")
@@ -1869,11 +1980,24 @@ end
 -- Our character (coop8_my_look, the co-op menus' "Your character") for the friend: "look <key>" when it changes
 -- (looked at every second; a joining game sends it too, like gparts: coop8_join.lua's ALLOW), and in the re-sync. The
 -- friend's is put on their body here (update_look); a key this version doesn't know is Ethan.
+-- In The Mercenaries it is whoever we play there, picked in the mode's own lobby (the game's player is pl1000 for Ethan, pl2001 for
+-- Chris, pl4000 for Heisenberg, pl6000 for Lady Dimitrescu). my: our pick for the story; player: our player's name; stage: in a stage
+-- of the mode? Pure.
+local MODE_LOOKS = { pl2001 = "chris_gear", pl4000 = "heisenberg", pl6000 = "dimitrescu" }
+function coop8_look_out(my, player, stage)
+    if stage then return MODE_LOOKS[tostring(player):match("^pl%d+") or ""] or "ethan" end
+    return coop8_look_by_key(my).key
+end
+local function look_out()
+    local stage = coop8_mercs_stage ~= nil and coop8_mercs_stage() == true
+    local pl = stage and get_player() or nil
+    return coop8_look_out(coop8_my_look, pl and safe(pl.call, pl, "get_Name"), stage)
+end
 local look_t, look_sent = -100, nil
 local function send_look(now)
     if now - look_t < 1 or not coop8_send_event then return end
     look_t = now
-    local key = coop8_look_by_key(coop8_my_look).key
+    local key = look_out()
     if key == look_sent then return end
     if coop8_join_allows and not coop8_join_allows("look " .. key) then return end
     look_sent = key
@@ -1881,16 +2005,18 @@ local function send_look(now)
 end
 coop8_resync_providers[#coop8_resync_providers + 1] = function()
     if coop8_ghost_gen ~= GEN then return nil end
-    return { "look " .. coop8_look_by_key(coop8_my_look).key }
+    return { "look " .. look_out() }
 end
+coop8_resync_personal[coop8_resync_providers[#coop8_resync_providers]] = true
 coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
     if coop8_ghost_gen ~= GEN then return end
     local key = text:match("^look (%S+)$")
     if not key then return end
     local c = coop8_look_by_key(key)
     if c.key ~= key then log("look: the friend's '" .. key .. "' isn't a character here: Ethan") end
-    if c.key ~= LOOK.key then
-        LOOK.key, LOOK.failed = c.key, nil
+    if c.key ~= (LOOK.pick or "ethan") then
+        LOOK.pick, LOOK.failed = c.key, nil
+        settle_look(get_player())
         log("look: the friend picked " .. c.name)
     end
 end
@@ -1908,15 +2034,41 @@ function coop8_ev_restarted(seen, run, ack, top)
     if run and (top ~= nil or ack == 0) then return restarted, run end
     return restarted, seen
 end
+-- One event to every script, with the friend it is from: h(text, from). Friends 2's and 3's come as "@2 <text>"; the
+-- handlers get the text alone, with that friend the current one. Theirs reach the handlers only when their first word is
+-- in coop8_ev_any (a body's, or the world's: what anybody may say) or, in the host's game, in coop8_ev_host (questions:
+-- the host alone answers). The rest is the host's to say, and on a guest the host is friend 1. Each script adds its own.
+coop8_ev_words(coop8_ev_any, "look gparts hello")
+coop8_ev_words(coop8_ev_host, "joinsync")
+function coop8_ev_from_ok(k, text)
+    if k == 1 then return true end
+    local w = text:match("^%S+") or ""
+    return coop8_slots_on[k] == true and (coop8_ev_any[w] == true or (coop8_ev_host[w] == true and coop8_is_host_now()))
+end
+function coop8_ev_dispatch(text)
+    local k, rest = text:match("^@([123]) (.*)$")
+    k = tonumber(k) or 1
+    if rest then text = rest end
+    if not coop8_ev_from_ok(k, text) then return end
+    if coop8_mercs_drops and coop8_mercs_drops(k, text) then return end       -- (of another run of The Mercenaries than ours)
+    local was = coop8_use(k)
+    for _, h in ipairs(coop8_event_handlers or {}) do
+        local ok, err = pcall(h, text, k)
+        if not ok then log("event handler error: " .. tostring(err)) end
+    end
+    coop8_use(was)
+end
 local function read_rx(now)
     pcall(watch_link, now)
     local text = coop8_link_read()
     if text == nil or text == last_rx_text then return end
     last_rx_text = text
-    local in_s1, in_v, in_e = false, false, false
+    local in_s1, in_v, in_e = false, false, false          -- (the friend whose block it is: 1-3)
     local snap_lines, snap_seq, snap_time = {}, nil, nil
     local run, evs, top = nil, {}, nil
-    -- the friend's samples ("@S1"), taken once their block ends (coop8_ghost_s1_take)
+    local ids                                              -- who is in which slot ("@P", coop8_slots_take)
+    if coop8_slot ~= 1 then coop8_use(1) end
+    -- a friend's samples ("@S1"), taken once their block ends (coop8_ghost_s1_take)
     local s1 = {}
     local function restart()
         buf, offset = {}, nil
@@ -1940,22 +2092,45 @@ local function read_rx(now)
         coop8_friend_last = s
         last_arrival = now
     end
+    -- (friends 2 and 3 only while listed: a slot nobody is in has nothing)
+    local function s1_done()
+        if #s1 > 0 and coop8_slots_on[in_s1] then
+            coop8_use(in_s1)
+            local ok, err = pcall(coop8_ghost_s1_take, rx_st, s1, restart, take)
+            while #buf > 60 do table.remove(buf, 1) end
+            coop8_use(1)
+            if not ok then error(err, 0) end
+        end
+        s1 = {}
+    end
     for line in text:gmatch("[^\n]+") do
         if line:sub(1, 1) == "@" then
-            if #s1 > 0 then coop8_ghost_s1_take(rx_st, s1, restart, take) s1 = {} end
-            in_s1, in_v, in_e = (line == "@S1"), (line == "@V"), (line == "@E1")
+            s1_done()
+            if ids and not line:find("^@[RP]") and ids ~= coop8_slots_seen then coop8_slots_seen = ids coop8_slots_take(ids) end
+            in_s1, in_v, in_e = tonumber(line:match("^@S([123])$") or nil) or false, (line == "@V"), tonumber(line:match("^@E([123])$") or nil) or false
             if in_e then snap_lines = {} end
             run = run or line:match("^@R (%d+)$")
+            local pk, pid = line:match("^@P ([0-3]) (%S+)$")
+            if pk then
+                ids = ids or {}
+                if pk ~= "0" then ids[tonumber(pk)] = pid elseif pid ~= "-" then coop8_my_id = pid end
+            end
         elseif in_e then
             -- the friend's newest snapshot: "seq <n>", "t <their clock>", lines, "end"
             if line:sub(1, 4) == "seq " then snap_seq = tonumber(line:sub(5))
             elseif line:sub(1, 2) == "t " then snap_time = tonumber(line:sub(3))
             elseif line == "end" then
-                if coop8_snap_take(snap_taken, snap_seq, snap_time) then
-                    for _, h in ipairs(coop8_snapshot_handlers or {}) do
-                        local ok, err = pcall(h, snap_lines, snap_time, now)
-                        if not ok then log("snapshot handler error: " .. tostring(err)) end
+                if coop8_slots_on[in_e] then
+                    coop8_use(in_e)
+                    if coop8_snap_take(snap_taken, snap_seq, snap_time) then
+                        for _, h in ipairs(coop8_snapshot_handlers or {}) do
+                            if in_e == 1 or coop8_snapshot_any[h] then
+                                local ok, err = pcall(h, snap_lines, snap_time, now, in_e)
+                                if not ok then log("snapshot handler error: " .. tostring(err)) end
+                            end
+                        end
                     end
+                    coop8_use(1)
                 end
             else snap_lines[#snap_lines + 1] = line end
         elseif in_v then
@@ -1973,7 +2148,8 @@ local function read_rx(now)
             s1[#s1 + 1] = f
         end
     end
-    if #s1 > 0 then coop8_ghost_s1_take(rx_st, s1, restart, take) end
+    s1_done()
+    if ids and ids ~= coop8_slots_seen then coop8_slots_seen = ids coop8_slots_take(ids) end
     local restarted, keep = coop8_ev_restarted(coop8_ev_run, run, coop8_ev_ack, top)
     if restarted then
         log("CoopNet restarted (" .. (run and coop8_ev_run and ("its stamp " .. coop8_ev_run .. " -> " .. run)
@@ -1985,13 +2161,9 @@ local function read_rx(now)
     for _, e in ipairs(evs) do
         if e.n > (coop8_ev_ack or 0) then
             coop8_ev_ack = e.n
-            for _, h in ipairs(coop8_event_handlers or {}) do
-                local ok, err = pcall(h, e.text)
-                if not ok then log("event handler error: " .. tostring(err)) end
-            end
+            coop8_ev_dispatch(e.text)
         end
     end
-    while #buf > 60 do table.remove(buf, 1) end
 end
 
 -- The offset (owner's friend 2026-12-20: "the lycans animations not being totally sync like they were playing an idle
@@ -2070,12 +2242,70 @@ re.on_pre_application_entry("LateUpdateBehavior", coop8_guard("body place", func
     if not get_player() or (coop8_in_play and not coop8_in_play()) then return end
     local stm = sdk.get_managed_singleton("app.SceneTransitionManager")
     if stm and safe(stm.call, stm, "get_isRunningTransition") == true then return end
-    local ok, err = pcall(place_body, coop8_draw_clock())
-    if not ok and not G.place_err then G.place_err = true log("place error: " .. tostring(err)) end
+    coop8_each_friend(function()
+        local ok, err = pcall(place_body, coop8_draw_clock())
+        if not ok and not G.place_err then G.place_err = true log("place error: " .. tostring(err)) end
+    end)
 end))
 
+-- Friend k's things of this script (coop8_use); the rest of them: "body" below, at the end of the file
+coop8_slot_data.ghost = {}
+coop8_slot_swaps.ghost = function(from, to)
+    local all = coop8_slot_data.ghost
+    local o = all[from] or {}
+    all[from] = o
+    o.G, o.LOOK, o.CLOSE, o.same, o.buf, o.rx_st, o.offset, o.arrival, o.snap = G, LOOK, CLOSE, same_move.was, buf, rx_st, offset, last_arrival, snap_taken
+    o.last = coop8_friend_last
+    local s = all[to]
+    if not s then
+        s = { G = { objs = {}, state = "none" }, LOOK = { key = "ethan", res = {} }, CLOSE = {}, same = false, buf = {},
+            rx_st = { seq = -1, t = -1e9 }, arrival = -1e9, snap = {} }
+        all[to] = s
+    end
+    G, LOOK, CLOSE, same_move.was, buf, rx_st, offset, last_arrival, snap_taken = s.G, s.LOOK, s.CLOSE, s.same, s.buf, s.rx_st, s.offset, s.arrival, s.snap
+    coop8_friend_last = s.last
+end
+-- friend k's samples only (another player in the slot, or nobody): their clock and count aren't the old one's
+function coop8_ghost_forget_samples()
+    buf, rx_st, offset, last_arrival, snap_taken, coop8_friend_last = {}, { seq = -1, t = -1e9 }, nil, -1e9, {}, nil
+end
+-- Who is in which slot, from coopnet_rx.txt ("@P <k> <id>" for each friend CoopNet links to, "@P 0 -" always; nil: an
+-- older CoopNet, one friend).
+-- Another id in a slot: everything of the one before goes. Friends 2 and 3: here while listed.
+function coop8_slots_take(ids)
+    if not ids then return end
+    for k = 1, 3 do
+        local id, had = ids[k], coop8_slot_ids[k]
+        if id ~= had and not (k == 1 and id == nil) then      -- (friend 1's id stays known while they are away)
+            if k == 1 then
+                if had and id then
+                    log("friend 1 is another player now: the old one's things let go")
+                    local was = coop8_use(1)
+                    for _, f in pairs(coop8_slot_drops) do pcall(f, 1) end
+                    coop8_use(0)                              -- (nobody's: friend 1's are put away, thrown out, and start afresh)
+                    for _, d in pairs(coop8_slot_data) do d[1] = nil end
+                    coop8_use(1)
+                    for _, d in pairs(coop8_slot_data) do d[0] = nil end
+                    coop8_use(was)
+                end
+            else
+                if coop8_slots_on[k] then
+                    local was = coop8_use(k)
+                    log(id and "another player now" or "gone")
+                    for _, f in pairs(coop8_slot_drops) do pcall(f, k) end
+                    coop8_use(was)
+                    coop8_slots_on[k] = nil
+                    for _, d in pairs(coop8_slot_data) do d[k] = nil end
+                end
+                if id then coop8_slots_on[k] = true log("friend " .. k .. " is here (" .. id .. ")") end
+            end
+            coop8_slot_ids[k] = id
+        end
+    end
+end
+coop8_slot_drops.ghost = function(k) coop8_slot_hello[k] = nil destroy_ghost() pcall(release_look_files) end
+
 -- Per frame ---------------------------------------------------------------------------------------------------
-local prev = nil
 local status_t = 0   -- (unused since first person works, 2026-11-29)
 local now_err_t = -1
 local RX_HZ, rx_t = 30, -1
@@ -2085,11 +2315,12 @@ re.on_frame(function()
         local now = coop8_frame_clock()
         local player = get_player()
         if not player then
-            if G.state ~= "none" then destroy_ghost() end
+            coop8_each_friend(function() if G.state ~= "none" then destroy_ghost() end end)
+            for _, st in pairs(coop8_slot_hello) do st.was = nil end
             friend_was_here, our_load = false, true       -- loading: hello again once back (see watch_link)
             return
         end
-        if G.root then coop8_ghost_there() end
+        coop8_each_friend(function() if G.root then coop8_ghost_there() end end)
         local oks, errs = pcall(update_self, player, now)
         if not oks and not SELF.err then SELF.err = true log("our character error: " .. tostring(errs)) end
         -- (2026-11-28, profile) Opening a file costs ~0.7 ms here (fs.read or io.open alike), the most expensive
@@ -2103,9 +2334,19 @@ re.on_frame(function()
             rx_t = now
             read_rx(now)
         end
-
+        coop8_each_friend(coop8_ghost_friend_frame, player, now)
+    end)
+    if not ok and now_err_t ~= math.floor(os.clock()) then
+        now_err_t = math.floor(os.clock())
+        log("frame error: " .. tostring(err))
+    end
+end)
+-- One friend's body, each frame (the current friend's)
+function coop8_ghost_friend_frame(player, now)
         if G.state == "none" then
-            if coop8_ghost_build_ok(#buf, coop8_settled == nil or coop8_settled(now)) then build_ghost(player) end
+            -- (friends 2 and 3: one body made at a time, half a second apart - each costs the game a frame)
+            if coop8_slot > 1 and now - (coop8_ghost_built_t or -100) < 0.5 and now >= (coop8_ghost_built_t or -100) then return end
+            if coop8_ghost_build_ok(#buf, coop8_settled == nil or coop8_settled(now)) then coop8_ghost_built_t = now build_ghost(player) end
             return
         end
         if G.state == "waiting_clip" then
@@ -2135,7 +2376,7 @@ re.on_frame(function()
         -- the friend's character: their files asked for, and the body built again as them once loaded
         -- (a failure is logged with where it happened, and again when it changes or every 30 s: logged once, then
         -- failing quietly every frame, it left every later pick unbuilt, 2026-11-30)
-        local okl, errl = xpcall(update_look, debug and debug.traceback or tostring, now)
+        local okl, errl = xpcall(update_look, debug and debug.traceback or tostring, now, player)
         if not okl and (errl ~= LOOK.err or now - (LOOK.err_t or -100) > 30) then
             LOOK.err, LOOK.err_t = errl, now
             log("look error: " .. tostring(errl))
@@ -2149,7 +2390,7 @@ re.on_frame(function()
         -- ready: place and animate
         G.place = false
         if offset == nil or now - last_arrival > HIDE_AFTER then
-            set_drawn(false) prev = nil G.smooth = nil
+            set_drawn(false) G.smooth = nil
             -- the friend's link went quiet: whatever action they were in is over here (the re-sync on their return
             -- sends the one they are in then)
             G.ext, G.ext_playing, G.legs_action, G.legs_hold = nil, nil, nil, nil
@@ -2284,12 +2525,7 @@ re.on_frame(function()
             local rate = (ref and G.moving) and math.max(RATE_MIN, math.min(RATE_MAX, G.speed / ref)) or 1.0
             safe(G.layer.call, G.layer, "set_Speed", rate)
         end
-    end)
-    if not ok and now_err_t ~= math.floor(os.clock()) then
-        now_err_t = math.floor(os.clock())
-        log("frame error: " .. tostring(err))
-    end
-end)
+end
 
 log("loaded (generation " .. GEN .. ")")
 
@@ -2442,7 +2678,9 @@ end
 coop8_ghost_flare_on = flare_on                     -- (dev test t_flare_pause)
 local function apply_flare()
     if coop8_ghost_gen ~= GEN then return end
-    if G.state == "ready" and G.shown and G.rtr and G.flare then flare_on(flare.g, G.root, G.rtr, G.flare) end
+    coop8_each_friend(function()
+        if G.state == "ready" and G.shown and G.rtr and G.flare then flare_on(flare.g, G.root, G.rtr, G.flare) end
+    end)
     local c = SELF.key and coop8_look_by_key(SELF.key)
     if c and c.flare and SELF.rtr and not SELF.in_scene then
         -- our parts are on our player and go with it at a load, a frame before the loop sees it go (t_load_quiet.py:
@@ -2553,14 +2791,16 @@ function coat.follow(st)
 end
 function coat.apply()
     if coop8_ghost_gen ~= GEN then return end
-    if G.state == "ready" and G.shown and G.root then
-        local i = coat.part_of(coop8_look_by_key(G.look_key))
-        local part = i and G.objs[i]
-        if part then
-            if coat.g.root ~= G.root or coat.g.part ~= part then coat.setup(coat.g, G.root, part) end
-            coat.follow(coat.g)
+    coop8_each_friend(function()
+        if G.state == "ready" and G.shown and G.root then
+            local i = coat.part_of(coop8_look_by_key(G.look_key))
+            local part = i and G.objs[i]
+            if part then
+                if coat.g.root ~= G.root or coat.g.part ~= part then coat.setup(coat.g, G.root, part) end
+                coat.follow(coat.g)
+            end
         end
-    end
+    end)
     local i = coat.part_of(SELF.key and coop8_look_by_key(SELF.key))
     if i and SELF.rtr and SELF.objs[i] and not SELF.in_scene then
         -- (as the flare: only while the game's player is still the one our parts were made on)
@@ -2626,11 +2866,13 @@ re.on_pre_application_entry("PrepareRendering", coop8_guard("body details", func
     if coop8_in_play and not coop8_in_play() then return end
     local stm = sdk.get_managed_singleton("app.SceneTransitionManager")
     if stm and safe(stm.call, stm, "get_isRunningTransition") == true then return end
-    local ok, err = pcall(apply_bend)
-    if not ok and not bend.err then bend.err = true log("aim bend error: " .. tostring(err)) end
-    ok, err = pcall(apply_blink, os.clock())
-    if not ok and not blink.err then blink.err = true log("blink error: " .. tostring(err)) end
-    ok, err = pcall(coat.apply)
+    coop8_each_friend(function()
+        local ok, err = pcall(apply_bend)
+        if not ok and not bend.err then bend.err = true log("aim bend error: " .. tostring(err)) end
+        ok, err = pcall(apply_blink, os.clock())
+        if not ok and not blink.err then blink.err = true log("blink error: " .. tostring(err)) end
+    end)
+    local ok, err = pcall(coat.apply)
     if not ok and not coat.err then coat.err = true log("coat error: " .. tostring(err)) end
     ok, err = pcall(apply_flare)
     if not ok and not flare.err then flare.err = true log("coat flare error: " .. tostring(err)) end
@@ -2851,7 +3093,7 @@ function coop8_ghost_fin(x)
     return x
 end
 coop8_snapshot_handlers = coop8_snapshot_handlers or {}
-coop8_snapshot_handlers[#coop8_snapshot_handlers + 1] = function(lines, t, now)
+function coop8_ghost_pose_handler(lines, t, now)
     if coop8_ghost_gen ~= GEN then return end
     for _, l in ipairs(lines) do
         local v = nil
@@ -2884,6 +3126,7 @@ coop8_snapshot_handlers[#coop8_snapshot_handlers + 1] = function(lines, t, now)
         end
     end
 end
+coop8_snapshot_handlers[#coop8_snapshot_handlers + 1] = coop8_ghost_pose_handler
 -- The streamed pose drives the whole body this frame (the aim bend and the head's look keep off it then); while it
 -- blends in or out they still act on the body's own pose, which the stream is blended with.
 function coop8_ghost_pose_active() return pose_in.w >= 1.0 end
@@ -2980,9 +3223,21 @@ re.on_pre_application_entry("PrepareRendering", coop8_guard("body pose", functio
     -- not while loading: the body goes with a load, and posing it then threw (via.Joint.set_LocalPosition, bot B at a
     -- reload, 2026-12-01), as its eyelids' joints did for the blink (see the bend's callback above). The weight's clock
     -- goes on meanwhile (review 2026-12-01: the first frame after took a 0.1 s step, half the blend in one frame).
-    if coop8_in_play and not coop8_in_play() then pose_in.wt = coop8_draw_clock() return end
+    if coop8_in_play and not coop8_in_play() then coop8_each_friend(function() pose_in.wt = coop8_draw_clock() end) return end
     local stm = sdk.get_managed_singleton("app.SceneTransitionManager")
-    if stm and safe(stm.call, stm, "get_isRunningTransition") == true then pose_in.wt = coop8_draw_clock() return end
-    local ok, err = pcall(apply_pose)
-    if not ok and not pose_in.err then pose_in.err = true log("pose error: " .. tostring(err)) end
+    if stm and safe(stm.call, stm, "get_isRunningTransition") == true then coop8_each_friend(function() pose_in.wt = coop8_draw_clock() end) return end
+    coop8_each_friend(function()
+        local ok, err = pcall(apply_pose)
+        if not ok and not pose_in.err then pose_in.err = true log("pose error: " .. tostring(err)) end
+    end)
 end))
+coop8_snapshot_any[coop8_ghost_pose_handler] = true      -- (a pose is put on the body of whoever sent it)
+-- Friend k's things of the body details above (coop8_use; the rest: coop8_slot_swaps.ghost)
+coop8_slot_data.ghost_body = {}
+coop8_slot_swaps.ghost_body = function(from, to)
+    local all = coop8_slot_data.ghost_body
+    all[from] = { bend, look, flare.g, coat.g, blink, pose_in }
+    local s = all[to] or { { pitch = 0, err = false, retry_t = 0 }, { yaw = 0, pitch = 0 }, {}, {}, { err = false },
+        { buf = {}, t = -100, w = 0.0, live = false, gap = false } }
+    bend, look, flare.g, coat.g, blink, pose_in = s[1], s[2], s[3], s[4], s[5], s[6]
+end

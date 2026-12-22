@@ -793,6 +793,7 @@ coop8_resync_providers[#coop8_resync_providers + 1] = function()
 end
 
 coop8_event_handlers = coop8_event_handlers or {}
+if coop8_ev_words then coop8_ev_words(coop8_ev_any, "wpick fsm fsmsync crate cage useslot slotend prog keydoor gsuccess gbroken") end
 coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
     if coop8_gimmicks_gen ~= GEN then return end
     local px, py, pz = text:match("^wpick (%S+) (%S+) (%S+)$")

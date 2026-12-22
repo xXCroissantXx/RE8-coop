@@ -165,20 +165,22 @@ coop8_resync_providers[#coop8_resync_providers + 1] = function()
 end
 
 coop8_event_handlers = coop8_event_handlers or {}
-coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
+if coop8_ev_words then coop8_ev_words(coop8_ev_host, "goalsask") end
+coop8_event_handlers[#coop8_event_handlers + 1] = function(text, from)
     if coop8_goals_gen ~= GEN then return end
     if text == "goalsask" then                           -- a new guest wants the host's goals now
         local have = not following() and shown() or nil
         if have and coop8_send_event then
             G.seq = G.seq + 1
-            coop8_send_event("goals " .. G.seq .. " " .. as_text(have))
+            local line = "goals " .. G.seq .. " " .. as_text(have)
+            coop8_send_event(coop8_to and coop8_to(from, line) or line)
             log("the guest asked for our goals: sent")
         end
         return
     end
     -- the friend's hello: their numbering may start again (a new friend, or their game restarted with a clock behind
     -- the last one's: every goals line of theirs was "old", audit 2026-12-18)
-    if text:match("^hello") then G.friend_seq = -1 return end
+    if text:match("^hello") then if (from or 1) == 1 then G.friend_seq = -1 end return end
     local seq, list = text:match("^goals (%d+) (%S+)$")
     if not list then return end
     seq = tonumber(seq)

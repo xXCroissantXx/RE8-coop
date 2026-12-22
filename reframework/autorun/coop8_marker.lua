@@ -78,20 +78,36 @@ local function linked_friend_name(now)
 end
 local function friend_name(now)
     local s = coop8_session and safe(coop8_session)
+    -- (parties of up to 4, 2026-12-22: the member who is in this friend's slot)
+    local id = coop8_slot_ids and coop8_slot_ids[coop8_slot]
+    for _, m in ipairs(id and s and s.members_list or {}) do
+        if m.id == id and m.name and m.name ~= "" and m.name ~= "-" then return m.name end
+    end
+    if coop8_slot and coop8_slot > 1 then s = nil end
     if s and s.state == "hosting" and s.peer_name and s.peer_name ~= "-" then return s.peer_name end
     if s and s.state == "joined" and s.owner_name and s.owner_name ~= "-" then return s.owner_name end
-    local steam = linked_friend_name(now)
+    local steam = (coop8_slot or 1) == 1 and linked_friend_name(now)
     if steam then return steam end
     local key = coop8_ghost_friend_look and safe(coop8_ghost_friend_look)
     local c = key and key ~= "ethan" and coop8_look_by_key and safe(coop8_look_by_key, key)
     if c and c.name then return c.name end
     return "Your friend"
 end
+-- friend k's name, for the other scripts' words (one friend: "your friend", as they always said)
+function coop8_friend_name(k)
+    if not (coop8_many_friends and coop8_many_friends()) then return "your friend" end
+    local was = coop8_use(k or coop8_slot)
+    local ok, n = pcall(friend_name, os.clock())
+    coop8_use(was)
+    return ok and n or "your friend"
+end
+local function any_friend(f, ...) if coop8_any_friend then return (coop8_any_friend(f, ...)) end return f(...) end
+local function each_friend(f, ...) if coop8_each_friend then return coop8_each_friend(f, ...) end return f(...) end
 -- why it isn't drawn now (nil: it is drawn)
 function coop8_marker_hidden_why(now)
     now = now or os.clock()
     if coop8_marker_show == false then return "off" end
-    if not (coop8_friend_pos and coop8_friend_pos(now)) then return "no friend" end
+    if not (coop8_friend_pos and any_friend(coop8_friend_pos, now)) then return "no friend" end
     if coop8_in_play and not coop8_in_play() then return "not in play" end
     if coop8_cutscene_running and coop8_cutscene_running(now) then return "cutscene" end
     if coop8_menu_state and coop8_menu_state.open then return "co-op menu" end
@@ -107,8 +123,11 @@ local function place(now, W, H)
     feet = feet or { x = s.px, y = s.py, z = s.pz }
     -- a steady height over their feet: their head's (while their body shows), eased
     local want = head and math.max(1.2, math.min(2.6, head.y - feet.y + HEAD_UP)) or 1.95
-    K.hh = K.hh and (K.hh + (want - K.hh) * EASE) or want
-    local top = Vector3f.new(feet.x, feet.y + K.hh, feet.z)
+    K.hhs = K.hhs or {}
+    local slot = coop8_slot or 1
+    local hh = K.hhs[slot] and (K.hhs[slot] + (want - K.hhs[slot]) * EASE) or want
+    K.hhs[slot] = hh
+    local top = Vector3f.new(feet.x, feet.y + hh, feet.z)
     local me = player_pos()
     local dist = me and math.sqrt((feet.x - me.x) ^ 2 + (feet.y - me.y) ^ 2 + (feet.z - me.z) ^ 2) or 0
     local down = coop8_revive ~= nil and coop8_revive.friend_down == true
@@ -189,8 +208,12 @@ local function frame(now)
     local size = safe(imgui.get_display_size)
     local W, H = size and size.x or 1920, size and size.y or 1080
     fonts(H)
-    local p = place(now, W, H)
-    if not p then K.shown = false return end
+    K.shown = false
+    each_friend(coop8_marker_draw_one, now, W, H)
+end
+function coop8_marker_draw_one(now, W, H)
+    local p = coop8_friend_pos(now) and place(now, W, H)
+    if not p then return end
     local k = math.max(0.75, H / 1080)
     local hp = friend_health(now)
     local col = tint(hp, p.down, now)
@@ -406,7 +429,7 @@ re.on_frame(function()
     local ok, err = pcall(frame, now)
     if not ok and now - K.err_t > 10 then K.err_t = now log("frame error: " .. tostring(err)) end
     if K.map then
-        ok, err = pcall(map_frame, now)
+        ok, err = pcall(each_friend, map_frame, now)
         if not ok and now - K.err_t > 10 then K.err_t = now log("map error: " .. tostring(err)) end
     else K.map_shown = false end
 end)

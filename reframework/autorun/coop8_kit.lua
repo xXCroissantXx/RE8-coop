@@ -292,6 +292,8 @@ local RETRY_FOR = 30.0
 coop8_kit_on_jump = function(kind)
     if coop8_kit_gen ~= GEN then return end
     if kind == "retry" then K.retry_t = os.clock() log("a Restart: the game's own values are kept") return end
+    if coop8_mercs_here and coop8_mercs_here() then return end     -- (The Mercenaries: its own money and weapons, each run anew)
+    if coop8_rose_here and coop8_rose_here() then return end       -- (Shadows of Rose, 2026-12-22: no Lei, a bag of its own - not this record's)
     if kind == "new" and not (coop8_own_new_game and coop8_own_new_game()) then return end        -- (the story goes on: coop8_ghost.lua)
     if kind == "new" then K.reset, K.wanted, K.retry_t = true, false, nil log("a New Game: the record starts fresh") return end
     if K.retry_t and os.clock() - K.retry_t < RETRY_FOR and os.clock() >= K.retry_t then
@@ -351,7 +353,7 @@ local function steady()
     return not (stm and safe(stm.call, stm, "get_isRunningTransition") == true)
 end
 local function step(now)
-    if not steady() then return end
+    if not steady() or coop8_rose_here and coop8_rose_here() or coop8_mercs_here and coop8_mercs_here() then return end
     local pm = sdk.get_managed_singleton("app.PropsManager")
     local player = pm and safe(pm.get_field, pm, "<Player>k__BackingField")
     if not player or (coop8_menu_player and coop8_menu_player(player)) then return end

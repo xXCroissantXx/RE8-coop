@@ -56,6 +56,15 @@ local function say(text, why) J.msg, J.msg_t, J.msg_force = text, os.clock(), fa
 -- for the other scripts' messages; force: shown even with co-op messages off (the answer to the player's own action)
 function coop8_join_say(text, force) if coop8_join_gen == GEN then say(text) J.msg_force = force == true end end
 
+-- Parties of up to 4 (2026-12-22): the join itself is with the host alone (on a guest: friend 1). Each friend's own: are
+-- they in another chapter, and their version.
+if coop8_slot_fields then
+    coop8_slot_fields("join", J, { "friend_apart", "ver", "ver_said" }, function() return {} end)
+    coop8_ev_words(coop8_ev_any, "joinbehind joinahead joindone modver")
+    coop8_ev_words(coop8_ev_host, "joinwhere")
+end
+local function from_friend(from) return (from or 1) == 1 or (coop8_is_host_now ~= nil and coop8_is_host_now()) end
+
 function coop8_join_alone() return J.alone end
 function coop8_join_role() return J.role end
 -- A co-op session (coop8_lobby.lua, v0.4) decides the roles: its host (the Steam lobby's owner) is the host, the one
@@ -68,6 +77,7 @@ function coop8_join_force(role)
     J.forced = role
 end
 function coop8_join_forced() return J.forced end
+function coop8_join_host_chapter() return J.host_chapter end      -- (nil: not told, or we're the host)
 -- Whose objectives this game shows (coop8_goals.lua): a guest follows the host's; a joiner only once it stands in the
 -- host's chapter catching up ("story"). Behind, ahead or still waiting for the host's chapter it plays its own chapter,
 -- maybe for hours: its own goals (review 2026-11-29).
@@ -84,7 +94,7 @@ function coop8_join_apart() return (J.role == "joiner" and (J.phase == "behind" 
 -- saw the joiner as Ethan for the whole join, and a host's discard came back to the host while the joiner kept it too
 -- (review).
 local ALLOW = { "^hello", "^join", "^erank ", "^goalsask$", "^gparts ", "^wequip ", "^wres ", "^wpose ", "^wsnd ", "^wshot ",
-    "^wlegs ", "^wext ", "^wjack ", "^wpick ", "^wcarry ", "^wcsnd ", "^wback ", "^wparts ", "^lobbystart ", "^look ", "^idrop ", "^idropok ", "^hp ", "^edown ", "^worldask ", "^modver ",
+    "^wlegs ", "^wext ", "^wjack ", "^wpick ", "^wcarry ", "^wcsnd ", "^wback ", "^wparts ", "^lobbystart ", "^look ", "^merc ", "^idrop ", "^idropok ", "^hp ", "^edown ", "^worldask ", "^modver ",
     "^down$", "^up$", "^gameover$" }       -- (audit 2026-12-18: the joiner's down / up / real death, coop8_revive.lua)
 function coop8_join_allows(text)
     if coop8_join_gen ~= GEN or J.role ~= "joiner" then return true end
@@ -176,8 +186,9 @@ local function pick_by_rank()
 end
 
 coop8_event_handlers = coop8_event_handlers or {}
-local function on_event(text)
+local function on_event(text, from)
     if coop8_join_gen ~= GEN then return end
+    if (from or 1) > 1 and not text:find("^join") then return end          -- (the story's lines: the host's alone)
     local fname, fnode = text:match("^flowsync (%S+) (%S+)$")
     if fname then J.host_flows = J.host_flows or {} J.host_flows[fname] = fnode return end
     -- The host's answer to our "storyask" (a guest keeping up, see the header): a step we are behind on goes to the story
@@ -210,23 +221,30 @@ local function on_event(text)
     -- a joiner behind / ahead asks which chapter we are in (some chapter changes never reach the hook above)
     if text == "joinwhere" then
         local mine = coop8_current_chapter and coop8_current_chapter()
-        if mine and coop8_send_event then coop8_send_event("chapternow " .. mine) end
+        if mine and coop8_send_event then coop8_send_event(coop8_to and coop8_to(from, "chapternow " .. mine) or "chapternow " .. mine) end
         return
     end
     local behind = text:match("^joinbehind (%S+)$")
     if behind then
         J.friend_apart = true
-        say("Your friend's game is in an earlier chapter (" .. behind .. "). They can join you with \"Load the host's world\" in their co-op menu.")
+        if not from_friend(from) then return end             -- (two guests: the host is told)
+        say("Your friend's game is in an earlier chapter (" .. coop8_chapter_label(behind) .. "). They can join you with \"Load the host's world\" in their co-op menu.")
         return
     end
     local ahead = text:match("^joinahead (%S+)$")
     if ahead then
         J.friend_apart = true
-        say("Your friend's game is in a later chapter (" .. ahead .. "). They can join you with \"Load the host's world\" in their co-op menu.")
+        if not from_friend(from) then return end
+        if coop8_other_story(ahead, coop8_current_chapter and coop8_current_chapter()) then
+            say("Your friend's game is in another story (" .. coop8_chapter_label(ahead) .. ").")
+            return
+        end
+        say("Your friend's game is in a later chapter (" .. coop8_chapter_label(ahead) .. "). They can join you with \"Load the host's world\" in their co-op menu.")
         return
     end
     if text == "joindone" then
         J.friend_apart = nil
+        if not from_friend(from) then return end
         -- (audit 2026-12-18) only a game that isn't following becomes the host: a joiner / guest, or a game its session
         -- made the joiner, stays so (both thinking themselves the joiner, the first "joindone" made one the host alone)
         if J.role == "joiner" or J.role == "guest" or J.forced == "joiner" then
@@ -271,20 +289,30 @@ local function joiner_step(now)
             end
         end
         J.apart_t = nil
+        if mine == J.host_chapter and mine == "Mercenaries" then
+            -- (no story to catch up with, and everybody starts at the same place: coop8_mercs.lua keeps the run together)
+            finish("in The Mercenaries together")
+            return
+        end
         if mine == J.host_chapter then
             if coop8_settled and not coop8_settled(now) then return end     -- loaded and steady first
             J.phase, J.t, J.quiet_t = "story", now, nil
             if coop8_send_event then coop8_send_event("joinsync") end
             log("in the friend's chapter (" .. mine .. "): asked for everything again")
+        elseif coop8_other_story(J.host_chapter, mine) then
+            -- (2026-12-22) the main story and Shadows of Rose: nothing to catch up to; the way back is as for "ahead"
+            J.phase = "ahead"
+            say("Your friend is playing another story (" .. coop8_chapter_label(J.host_chapter) .. "). To play together: F9, \"Load the host's world\".")
+            if coop8_send_event then coop8_send_event("joinahead " .. mine) end
         elseif coop8_chapter_rank(J.host_chapter) > coop8_chapter_rank(mine) then
             -- (2026-11-29) no jump into the host's later chapter: the scripted chapter change loads the story but
             -- not the map (bot B: a grey world next to the host). Like a joiner who is ahead: a save from there.
             J.phase = "behind"
-            say("Your friend is in a later chapter (" .. J.host_chapter .. "). To play together: F9, \"Load the host's world\".")
+            say("Your friend is in a later chapter (" .. coop8_chapter_label(J.host_chapter) .. "). To play together: F9, \"Load the host's world\".")
             if coop8_send_event then coop8_send_event("joinbehind " .. mine) end
         else
             J.phase = "ahead"
-            say("Your friend is in an earlier chapter (" .. J.host_chapter .. "). To play together: F9, \"Load the host's world\".")
+            say("Your friend is in an earlier chapter (" .. coop8_chapter_label(J.host_chapter) .. "). To play together: F9, \"Load the host's world\".")
             if coop8_send_event then coop8_send_event("joinahead " .. mine) end
         end
     elseif J.phase == "behind" or J.phase == "ahead" then
@@ -462,7 +490,9 @@ re.on_frame(function()
     local dt = last_t and math.min(now - last_t, 0.5) or 0
     last_t = now
     local ok, err = pcall(function()
-        local here = coop8_friend_pos and coop8_friend_pos(now) ~= nil
+        -- (the host's friend: any of them; a guest's: the host)
+        local here = coop8_friend_pos and (coop8_friend_pos(now) ~= nil
+            or (coop8_many_friends ~= nil and coop8_many_friends() and coop8_is_host_now() and coop8_any_friend(coop8_friend_pos, now) ~= nil))
         local playing = coop8_in_play and coop8_in_play()
         if here then
             J.gone_t = nil

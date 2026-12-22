@@ -36,8 +36,10 @@ def start(c, chapter):
         time.sleep(2)
     print(c, chapter, "asked:", lua(c, f"local s = sdk.get_managed_singleton('app.SceneTransitionManager') return tostring(pcall(s.call, s, 'requestNewGameJumpCh10', '{chapter}', true))"), flush=True)
     time.sleep(4)
-    w = wait(c, "play=true pl", 120)
+    w = wait(c, "play=true pl", 75)
     print(c, w or ("NOT in play " + lua(c, WHERE)), flush=True)
+    for f in ("bot_prelude.lua", "snip/keep_unpaused.lua", "snip/_press.lua"):       # (as load_slot.py)
+        lua(c, open(join(dirname(abspath(__file__)), f), encoding="utf-8").read())
     return w
 
 

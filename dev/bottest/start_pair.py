@@ -30,6 +30,9 @@ STEAM_APP = "steam://rungameid/1196590"
 # alone (its own link stays on 27970 / 27971, these use 27973 / 27974)
 COPIES = {"A": {"dir": v8bots.TEST_GAME2, "port": 27973, "peer": 27974},
           "B": {"dir": v8bots.TEST_GAME, "port": 27974, "peer": 27973}}
+if "C" in v8bots.COPIES:                   # three games (COOP8_THREE): A is friend 1 of both others
+    COPIES["A"]["more"], COPIES["B"]["more"] = [27975], [27975]
+    COPIES["C"] = {"dir": v8bots.COPIES["C"], "port": 27975, "peer": 27973, "more": [27974]}
 IDLE_NEEDED = 60.0
 SAVES_BEFORE = os.path.join(HERE, "saves_before.json")
 
@@ -114,6 +117,7 @@ def prepare(only=None):
             os.makedirs(os.path.join(rf, sub), exist_ok=True)
         for src in (os.path.join(PROJECT, "dev", "coop8_dev.lua"), os.path.join(PROJECT, "dev", "coop8_saveguard.lua"),
                     os.path.join(PROJECT, "dev", "coop8_flowtrace.lua"),
+                    os.path.join(PROJECT, "reframework", "autorun", "coop8_a_slots.lua"),
                     os.path.join(PROJECT, "reframework", "autorun", "coop8_ghost.lua"),
                     os.path.join(PROJECT, "reframework", "autorun", "coop8_story.lua"),
                     os.path.join(PROJECT, "reframework", "autorun", "coop8_enemies.lua"),
@@ -132,6 +136,8 @@ def prepare(only=None):
                     os.path.join(PROJECT, "reframework", "autorun", "coop8_stage.lua"),
                     os.path.join(PROJECT, "reframework", "autorun", "coop8_lobbyui.lua"),
                     os.path.join(PROJECT, "reframework", "autorun", "coop8_lobbyscene.lua"),
+                    os.path.join(PROJECT, "reframework", "autorun", "coop8_rose.lua"),
+                    os.path.join(PROJECT, "reframework", "autorun", "coop8_mercs.lua"),
                     os.path.join(PROJECT, "reframework", "autorun", "coop8_kit.lua"),
                     os.path.join(PROJECT, "reframework", "autorun", "coop8_marker.lua"),
                     os.path.join(PROJECT, "reframework", "autorun", "coop8_pace.lua"),
@@ -159,6 +165,8 @@ def prepare(only=None):
             f.write("bot run: saving blocked\n")
         cfg = {"mode": "udp", "bindHost": "127.0.0.1", "localPort": info["port"], "peerHost": "127.0.0.1",
                "peerPort": info["peer"], "sendHz": 30, "peerSteamId": "", "steamChannel": 7}
+        if info.get("more"):
+            cfg["peerPorts"] = info["more"]
         # a bad connection on the test link (CoopNet.cs udpSim): COOP8_UDPSIM="<latency ms>,<jitter ms>,<loss %>"
         sim = os.environ.get("COOP8_UDPSIM", "")
         if sim:

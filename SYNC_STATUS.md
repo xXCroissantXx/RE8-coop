@@ -576,7 +576,7 @@ BulletEffect that follows the real bullet), made only in a game whose player has
 a test copy with one equipped and fired. And the friend's crash in the first lycan siege (its dump hasn't arrived).
 
 ## Not shared yet (to do, roughly in order)
-- **The host's world for the guest** (below): parties of 3-4 (CoopNet's world lane goes to friend 1 only), the DLC, a guest with
+- **The host's world for the guest** (below): a guest with
   no save, keeping story progress made in the host's world. Not tried: over real Steam.
 
 | What | Notes so far |
@@ -881,3 +881,32 @@ Facts for the in-game "Co-op" line (docs/superpowers/plans/2026-11-29-coop-in-ga
   requestLoadGameJump argument is false now (true skipped "press F" and left third-person loads black).
 * **Not tested yet:** a second Steam account joining a session (Friends only, Public), an invite arriving through
   Steam, the link between two different PCs in a session.
+
+## Parties of up to 4, and Shadows of Rose (v0.6.0)
+Designs: docs/superpowers/specs/2026-12-22-four-players-design.md and 2026-12-22-dlc-design.md. Each friend has a slot (1-3; on a guest,
+slot 1 is the host); the host alone answers for the world. CoopNet 0.90: a session lists only its own version, so v0.5.20 doesn't see it.
+* **Tested with three games** over local links: t_three_start.py (the story from the lobby, 16/16), t_three.py (everyone sees everyone, one host, doors), t_three_fight.py (enemies, somebody leaving).
+* **Shadows of Rose, two games:** t_rose_start / items / doors / lobby / prologue, t_ch10_world, t_ch10_fight, t_other_story.
+* **Not tested:** a fourth game, Steam links between more than two, Rose's bosses, mask puzzles and powers.
+* **Known:** a guest going from Rose's story to the main one in one sitting stands at the wrong spot for some seconds.
+
+## The Mercenaries together (v0.6.0)
+`coop8_mercs.lua`, design in docs/superpowers/specs/2026-12-22-mercenaries-design.md. One shared run for up to 4: started from the lobby,
+next area when everybody is at the shop's exit, one clock (the host's), one score, a goal reached by one moves all, pick-ups while the
+clock runs, over when all are down or time is up, Restart / Quit the host's, a guest's Quit their own. Money, purchases, abilities own.
+* **Tested with two games:** The Village and the next stage from the first shop to the stage's result (t_mercs_whole.py), start / Back /
+  not ready / no expansion (t_mercs_start, t_mercs_follow), down, all down, time up, restart, quit (t_mercs_end), orbs (t_mercs_things),
+  menus open (t_mercs_menus), money and doors (t_mercs_own). **With three:** t_mercs_three.py, all of The Village.
+* **Not tested:** two real PCs over Steam, a fourth player, the other stages, playing as Heisenberg or Lady
+  Dimitrescu (not unlocked in the owner's save; their bodies are only seen in the lobby), real fighting for a whole stage (the tests finish areas by script).
+
+## A lobby per game mode (v0.6.0)
+`What to play` in the co-op lobby: Story, Shadows of Rose or The Mercenaries; design in docs/superpowers/specs/2026-12-22-mode-lobbies-design.md.
+The choice goes to everybody as the session's `game` data (CoopNet.cs). The Mercenaries: stage and characters from what is unlocked
+(remembered in `coop8_mercs.json`, never written to the save), start straight into the stage. Rose: everybody appears as Rose.
+Armed poses there (KITS in coop8_stage.lua), Lady Dimitrescu's own idle, Heisenberg at his own height in the mode (`real` in COOP8_LOOKS).
+A guest pulled out of their story for a stage the host leaves again stays Ready and goes with the host's next start.
+Test run 2026-12-22: m_all.sh (every t_mercs_*), t_mercs_three.py 28/28, v0.6.0's full suites 201 + 200 of 228, the one failure a test's (its friend bot stood in the camera)
+(t_look_list, t_ghost_close); not run: menu_suite.py B keys (the PC was in use).
+In a stage a friend's Lady Dimitrescu still moves with the shared player clips: her claws may cut through her dress there.
+* **Tests:** snip/t_stage_mode_looks.lua (poses, weapons, heights), snip/t_lobby_modes.lua, t_mercs_lobby.py (two games: the guest is Chris, no character screen), t_lobby_scene.py (screen, bodies, names).

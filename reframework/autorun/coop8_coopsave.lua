@@ -16,7 +16,18 @@ local function safe(f, ...) local ok, r = pcall(f, ...) if ok then return r end 
 local ref_log = log
 local function log(msg) if ref_log then pcall(ref_log.info, "[coop8_coopsave] " .. tostring(msg)) end end
 
-local FIRST, LAST = 1, 20          -- the player's slots
+-- The slots: 0 the autosave, 1 to 20 the player's. Shadows of Rose (2026-12-22, bots) keeps its own in the same place: 41 its
+-- autosave, 42 to 51 the player's (40: its system save). The rules are the same for both; the stamps are always one story's.
+local MAIN, ROSE = { auto = 0, first = 1, last = 20 }, { auto = 41, first = 42, last = 51 }
+local function slots_of(slot) return math.type(slot) == "integer" and slot >= ROSE.auto and ROSE or MAIN end
+local function is_auto(slot) return slot == MAIN.auto or slot == ROSE.auto end
+local function is_player(slot)
+    if math.type(slot) ~= "integer" then return false end
+    local r = slots_of(slot)
+    return slot >= r.first and slot <= r.last
+end
+local PLAYER_SLOTS = {}
+for _, r in ipairs({ MAIN, ROSE }) do for n = r.first, r.last do PLAYER_SLOTS[#PLAYER_SLOTS + 1] = n end end
 local THE_END = "TheEnd"           -- the place of a finished game, in the list (no chapter has that name)
 
 -- The list and the rules (pure) ------------------------------------------------------------------------------------------
@@ -29,13 +40,13 @@ function coop8_coopsave_parse(text)
     for l in text:gmatch("[^\n]+") do
         local n, stamp, step, chapter, host = l:match("^slot (%d+) stamp (%-?%d+) step (%d+) chapter (%S+) host (%S.*)$")
         n, stamp, step = math.tointeger(tonumber(n)), math.tointeger(tonumber(stamp)), math.tointeger(tonumber(step))
-        if n and stamp and step and n >= FIRST and n <= LAST then list[n] = { host = host, stamp = stamp, chapter = chapter, step = step } end
+        if n and stamp and step and is_player(n) then list[n] = { host = host, stamp = stamp, chapter = chapter, step = step } end
     end
     return list
 end
 function coop8_coopsave_write_list(list)
     local out = { "coopsaves 1" }
-    for n = FIRST, LAST do
+    for _, n in ipairs(PLAYER_SLOTS) do
         local e = list[n]
         if e then out[#out + 1] = string.format("slot %d stamp %d step %d chapter %s host %s", n, e.stamp, e.step, e.chapter, e.host) end
     end
@@ -69,7 +80,7 @@ end
 -- the newest co-op save with this host (nil: with anybody). stamps: { [slot] = stamp } of the used slots, nil: not known
 function coop8_coopsave_pick(list, stamps, host)
     local best
-    for n = FIRST, LAST do
+    for _, n in ipairs(PLAYER_SLOTS) do
         local e = coop8_coopsave_listed(list, n, stamps and stamps[n])
         if e and (host == nil or e.host == host) and (not best or e.stamp > list[best].stamp) then best = n end
     end
@@ -78,15 +89,14 @@ end
 -- the newest save that is the player's own (the autosave too). One on the list with another stamp isn't called that.
 function coop8_coopsave_own(list, stamps)
     local best
-    for n = 0, LAST do
-        local t = stamps and stamps[n]
-        if t and not list[n] and (not best or t > stamps[best]) then best = n end
+    for n, t in pairs(stamps or {}) do
+        if (is_auto(n) or is_player(n)) and not list[n] and (not best or t > stamps[best] or t == stamps[best] and n < best) then best = n end
     end
     return best
 end
 -- a chapter's main story flow: Chapter2_6 -> c02_6_Main, Chapter1 -> c01_Main, Chapter3_122 -> c03_122_Main
 local function main_flow(chapter)
-    local a, b = tostring(chapter):match("^Chapter(%d+)_?(%d*)$")
+    local a, b = tostring(chapter):match("^Chapter(%d+)_?([%d_]*)$")
     return a and string.format("c%02d%s_Main", tonumber(a), b ~= "" and "_" .. b or "") or nil
 end
 -- is this world ({ chapter, step, steps }) at an earlier point than the co-op save? Not known: yes (a checkpoint doesn't go over it)
@@ -117,8 +127,8 @@ end
 -- host (whose world this is), auto (a checkpoint, not the player), behind. -> true, or false and why
 function coop8_coopsave_gate(s)
     if not s.coop then return true end
-    if s.slot == 0 then return false, "none" end
-    if math.type(s.slot) ~= "integer" or s.slot < FIRST or s.slot > LAST or s.used == nil then return false, "unknown" end
+    if is_auto(s.slot) then return false, "none" end
+    if not is_player(s.slot) or s.used == nil then return false, "unknown" end
     if not s.used then if s.host == nil then return false, "unknown" end return true end
     if not s.entry then return false, "own" end
     if s.host == nil or s.entry.host ~= s.host then return false, "host" end
@@ -152,6 +162,7 @@ function coop8_coopsave_none_rule(a)
     if a.used ~= 0 then return false, "slots" end
     if a.mark == true then return true end
     if a.idle ~= true then return false, "busy" end
+    if a.other == true then return true end                -- (the other story's saves are in it: it has been read)
     if a.menu ~= false then return false, "menu" end
     if a.disk ~= 0 then return false, "files" end
     return true
@@ -160,11 +171,12 @@ end
 function coop8_coopsave_disk()
     return math.tointeger(tonumber(("\n" .. (safe(fs.read, "coopnet_status.txt") or "")):match("\nsaveFiles=(%d+)")))
 end
--- the game's own table: the used slots' time stamps, 0 to 20; nil when it can't be read whole
-local function table_stamps()
+-- the game's own table: the used slots' time stamps, those of the story we're in (coop8_rose_here); nil when it can't be read whole
+local function here() return coop8_rose_here ~= nil and coop8_rose_here() == true and ROSE or MAIN end
+local function table_stamps(r)
     local ok, out = pcall(function()
         local find, t = SERVICE:get_method("findSaveFileDetailTbl"), {}
-        for n = 0, LAST do
+        for n = r.auto, r.last do
             local d = find:call(nil, n)
             if d then
                 local empty = d:call("get_EmptyData")
@@ -176,8 +188,8 @@ local function table_stamps()
     end)
     return ok and out or nil
 end
-local function none(t)
-    local a = { used = t and 0, idle = safe(function() return SERVICE:get_method("get_SaveState"):call(nil) end) == 1,
+local function none(t, r)
+    local a = { other = t ~= nil and next(t) == nil and next(table_stamps(r == ROSE and MAIN or ROSE) or {}) ~= nil, used = t and 0, idle = safe(function() return SERVICE:get_method("get_SaveState"):call(nil) end) == 1,
         menu = coop8_lobby_menu_save and safe(coop8_lobby_menu_save), disk = coop8_coopsave_disk(),
         mark = coop8_hostworld ~= nil and coop8_hostworld.borrowed == true and coop8_hostworld.nosave == true }
     for _ in pairs(t or {}) do a.used = a.used + 1 end
@@ -190,16 +202,18 @@ local function none(t)
     end
     return yes
 end
-function coop8_coopsave_none() return none(table_stamps()) end
+function coop8_coopsave_none() local r = here() return none(table_stamps(r), r) end
 -- the used slots' time stamps, 0 to 20: { [slot] = stamp }; empty only for a player who surely has no saves; nil when the
 -- game's table can't be read whole, or isn't read yet
-function coop8_coopsave_stamps()
-    local t = table_stamps()
+-- slot: those of that slot's story, wherever we are (nil: the story we're in)
+function coop8_coopsave_stamps(slot)
+    local r = slot and slots_of(slot) or here()
+    local t = table_stamps(r)
     if t and next(t) ~= nil then
         if coop8_hostworld_has_save then coop8_hostworld_has_save() end
         return t
     end
-    return t and none(t) and t or nil
+    return t and none(t, r) and t or nil
 end
 -- Whose world: the session's host, or without a session the friend CoopNet talks to (status: for the tests). nil: not known.
 function coop8_coopsave_host(status)
@@ -299,11 +313,25 @@ end
 -- The game's own Continue and Restart ask for slot -1: the game picks the save, from the disk (bots, 2026-12-16; not always the newest).
 local AIM_FOR = 120                -- s the next load may take to come
 function coop8_coopsave_load_next(slot) C.next, C.asking = slot and { slot = slot, t = os.clock() } or nil, nil end
+-- Back at the main menu straight from Shadows of Rose, the game's Continue still means HER last save (41) and fails on it ("Failed
+-- to load saved data", bots 2026-12-22): the newest main-story slot is meant, as in a game just started. Pure.
+function coop8_coopsave_menu_slot(slot, stamps, main_menu)
+    if not main_menu or math.type(slot) ~= "integer" or slot < ROSE.auto or slot > ROSE.last then return slot end
+    return coop8_coopsave_own({}, stamps) or slot
+end
+local function menu_slot(slot)
+    if math.type(slot) ~= "integer" or slot < ROSE.auto then return slot end
+    local stm = sdk.get_managed_singleton("app.SceneTransitionManager")
+    local to = coop8_coopsave_menu_slot(slot, coop8_coopsave_stamps(), stm ~= nil and safe(stm.call, stm, "get_CurrentView") == "MainMenu")
+    if to ~= slot then log("the main menu means slot " .. slot .. " (Shadows of Rose): slot " .. to) end
+    return to
+end
 -- A load is asked for (StartLoad): the slot it goes to. One the player picked stays.
 function coop8_coopsave_to_load(slot)
+    slot = menu_slot(slot)
     local n = C.next
     C.next = nil
-    if not n or slot > 0 or os.clock() - n.t > AIM_FOR or os.clock() < n.t then C.asking = nil return slot end
+    if not n or slot > 0 and not is_auto(slot) or os.clock() - n.t > AIM_FOR or os.clock() < n.t then C.asking = nil return slot end
     if C.asking then C.asking.loaded_t = os.clock() end
     log("this load goes to slot " .. n.slot)
     return n.slot
@@ -323,6 +351,7 @@ function coop8_coopsave_continue()          -- the menu's own Continue, by us ->
     return ok
 end
 function coop8_coopsave_lap_slot(slot)      -- the slot the game's question is to be about
+    slot = menu_slot(slot)
     local a, now = C.asking, os.clock()
     if not a then return slot end
     local t, life = a.loaded_t or a.t, a.loaded_t and ASK_AFTER or AIM_FOR
@@ -410,8 +439,11 @@ local function say(text) if coop8_join_say then coop8_join_say(text, true) end l
 -- credits on: bots, 2026-12-16): the place is THE_END then. (No rank, see coop8_coopsave_behind: any world is behind a finished game.)
 function coop8_coopsave_ending()
     local sc = sdk.call_native_func(sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene")
-    local arr = sc and safe(sc.call, sc, "findComponents(System.Type)", sdk.typeof("app.EndingSaveFlow"))
-    return arr ~= nil and #(safe(coop8_elements, arr) or {}) > 0
+    for _, tn in ipairs({ "app.EndingSaveFlow", "app.Ch10EndingSaveFlow" }) do
+        local arr = sc and safe(sc.call, sc, "findComponents(System.Type)", sdk.typeof(tn))
+        if arr ~= nil and #(safe(coop8_elements, arr) or {}) > 0 then return true end
+    end
+    return false
 end
 -- where this world's story is: the chapter, its main flow's step (0: a chapter without one) and the game's progress list
 -- ({ flow = step }, for coop8_coopsave_behind); nil: not known
@@ -430,13 +462,13 @@ function coop8_coopsave_point()
     for flow, node in pairs(list) do
         local a, b = flow:match("^c0?(%d+)_(%d)_Main$")
         if not a then a = flow:match("^c0?(%d+)_Main$") end
-        if a and "Chapter" .. a .. (b and "_" .. b or "") == ch then step = math.max(step, math.tointeger(tonumber(node)) or 0) end
+        if a and "Chapter" .. a .. (b and "_" .. b or "") == ch or coop8_rose_chapter(ch) and flow == main_flow(ch) then step = math.max(step, math.tointeger(tonumber(node)) or 0) end
     end
     return ch, step, list
 end
 -- A save is asked for (StartSave): a checkpoint in the host's world goes to the co-op save, if there is one.
 function coop8_coopsave_to_slot(slot)
-    local auto = slot == 0
+    local auto = is_auto(slot)
     C.auto = auto
     if C.coop and auto and C.slot then return C.slot end
     return slot
@@ -446,7 +478,8 @@ local WHY = { own = "Slot %d is your own save. Pick an empty slot.", host = "Slo
 local function why_text(why, slot, stamps)
     if (why == "own" or why == "host") and stamps then
         local full = true
-        for n = FIRST, LAST do full = full and stamps[n] ~= nil end
+        local r = slots_of(slot)
+        for n = r.first, r.last do full = full and stamps[n] ~= nil end
         if full and C.slot then return string.format("Slot %d isn't your co-op save with this host. That's slot %d.", slot, C.slot) end
         if full then return "No empty slot left: your progress here can't be saved." end
     end
@@ -456,7 +489,8 @@ local function judge(slot, auto)
     local stamps = coop8_coopsave_stamps()
     local coop = C.coop or (coop8_hostworld ~= nil and coop8_hostworld.borrowed == true)
     local s = { coop = coop, slot = slot, host = C.host, auto = auto, entry = coop8_coopsave_listed(C.list, slot, stamps and stamps[slot]) }
-    if stamps then s.used = stamps[slot] ~= nil end
+    -- (a slot of the other story's: it isn't in these stamps, and isn't this world's to write)
+    if stamps and (not coop or slots_of(slot) == here()) then s.used = stamps[slot] ~= nil end
     local ch, step, steps
     if coop then
         ch, step, steps = coop8_coopsave_point()
@@ -468,7 +502,7 @@ local function judge(slot, auto)
 end
 -- A slot picked at a typewriter: true if it can't be this co-op save's (the player is told; coop8_hostworld.lua closes the screen)
 function coop8_coopsave_refused(slot)
-    if not C.coop or math.type(slot) ~= "integer" or slot < FIRST then return false end
+    if not C.coop or not is_player(slot) then return false end
     local ok, why, _, stamps = judge(slot, false)
     if ok then return false end
     log("slot " .. slot .. " picked at a typewriter: refused, " .. why)
@@ -576,7 +610,8 @@ function coop8_coopsave_wrote(p, after)
 end
 -- what is on its way, looked at now
 function coop8_coopsave_settle()
-    local p, stamps = C.pending, coop8_coopsave_stamps()
+    local p = C.pending
+    local stamps = p and coop8_coopsave_stamps(p.slot)            -- (review 2026-12-22: at the main menu a note of Rose's was looked for among the main story's)
     if not p or not stamps then return false end
     local ok, done = pcall(coop8_coopsave_wrote, p, stamps[p.slot])
     if not ok then log("error after a save: " .. tostring(done)) end
@@ -594,9 +629,9 @@ re.on_frame(function()
     if now - p.t < 0.5 or (p.look_t and now - p.look_t < 0.5) then return end
     p.look_t = now
     if safe(function() return sdk.find_type_definition("app.SaveLoadHelper"):get_method("IsNowSave"):call(nil) end) == true then return end
-    if p.time and not coop8_coopsave_stamps() then p.t = now return end      -- (a game just started: not read yet)
+    if p.time and not coop8_coopsave_stamps(p.slot) then p.t = now return end      -- (a game just started: not read yet)
     if not coop8_coopsave_settle() and now - p.t > WRITE_FOR then
-        local s = coop8_coopsave_stamps()
+        local s = coop8_coopsave_stamps(p.slot)
         C.pending = nil
         if s and s[p.slot] ~= p.before then return log("slot " .. p.slot .. " was written, its note stays") end
         note(nil)

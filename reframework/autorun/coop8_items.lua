@@ -57,8 +57,18 @@ local function id_of(info)
 end
 -- (enemy drops come out of slots in the same folders, ItemSpawnInfo_EmDrop_00..09, each drop in whichever slot was free:
 -- the same slot name holds different drops in the two games, so they stay each game's own; bot A 2026-11-30)
-local function placed(id) return id and id:find("_ItemSet_") ~= nil and not id:find("_EmDrop_") end
-local function is_supply(id) return id:find("_ItemSet_ResourceItem") ~= nil end
+-- (Shadows of Rose, 2026-12-22: ItemSpawnInfo_GiftDrop_00..09 are such slots too. Her supplies lie in "..._ItemSet_Resource" and
+-- "..._ItemSet_Resource_...", with weapon parts, a shotgun and the RW-Variant Flasks among them: those stay each player's own.)
+local function placed(id) return id and id:find("_ItemSet_") ~= nil and not id:find("_EmDrop_") and not id:find("_GiftDrop_") end
+local function is_supply(id)
+    if id:find("_ItemSet_ResourceItem") then return true end
+    return id:find("^c10_[%d_]*ItemSet_Resource") ~= nil and not id:find("_CustomParts") and not id:find("_ReinforcementShard")
+        and not id:find("/SpawnInfo_%a+Gun_Ch10")
+end
+coop8_items_is_supply, coop8_items_placed = is_supply, placed          -- (for the tests)
+-- Key items to the game that make their player stronger once used: the four RW-Variant Flasks of Shadows of Rose. Each player
+-- finds and uses their own (one used up here would have gone from the friend's bag).
+local OWN_KEYS = { [3926554463] = true, [115291557] = true, [99244898] = true, [4283333959] = true }
 
 -- all placements now: id -> component
 local function placements()
@@ -150,7 +160,7 @@ function coop8_items_resync_keys(role) return role ~= "guest" end
 -- the same way, and the knife's copy was taken out of the world in the middle of the friend's own pick-up (a freeze).
 local KEY_CAT = 6
 local function handover(item)           -- true / false, nil when its kind can't be read now (tried again later)
-    if not item or item == 0 then return false end
+    if not item or item == 0 or OWN_KEYS[item] then return false end
     local s = sdk.get_managed_singleton("app.ItemSpecification")
     local spec = s and safe(s.call, s, "findItemSpec", item)
     if spec and safe(spec.call, spec, "get_itemID") ~= item then return false end     -- (no such item: a stand-in spec)
@@ -345,12 +355,17 @@ local function key_items()
         local w = it and safe(it.call, it, "get_work")
         if w and safe(w.get_field, w, "ItemCategoryHash") == KEYITEM_CAT then
             local id = safe(w.get_field, w, "ItemID")
-            if id then out[id] = (out[id] or 0) + (safe(w.get_field, w, "StackSize") or 1) end
+            if id and not OWN_KEYS[id] then out[id] = (out[id] or 0) + (safe(w.get_field, w, "StackSize") or 1) end
         end
     end
     return out, inv:get_address(), inv, items, n
 end
 
+-- Shadows of Rose's key items are marked as hers in the lines about them ("ikey ... rose")
+local function story_mark() return coop8_rose_here ~= nil and coop8_rose_here() == true and " rose" or "" end
+-- In The Mercenaries everybody's bag is their own: nothing of it is told, nothing taken (review 2026-12-22: its key items reached
+-- the bag of a friend still in the story, and a guest who quit took theirs out of everybody's)
+local function own_bag() return coop8_mercs_here ~= nil and coop8_mercs_here() == true end
 local function remove_key(item)
     local _, _, inv, items, n = key_items()
     if not inv then return false end
@@ -370,7 +385,7 @@ re.on_frame(function()
     if now - K.t < KEY_EVERY then return end
     K.t = now
     pcall(function()
-        local playing = coop8_in_play == nil or coop8_in_play()
+        local playing = (coop8_in_play == nil or coop8_in_play()) and not own_bag()
         local cur, addr = nil, nil
         if playing then cur, addr = key_items() end
         if not cur then K.last, K.stable_t = nil, nil return end
@@ -394,7 +409,7 @@ re.on_frame(function()
                         K.drop_on_return[id] = nil
                         queue_inv("remove", id, nil, "the friend used it up while ours was put away")
                     end
-                elseif coop8_send_event then coop8_send_event(string.format("ikey + %d %d", id, c)) log("key item " .. id .. " gained, told the friend") end
+                elseif coop8_send_event then coop8_send_event(string.format("ikey + %d %d", id, c) .. story_mark()) log("key item " .. id .. " gained, told the friend") end
             end
         end
         local box = nil
@@ -405,7 +420,7 @@ re.on_frame(function()
                 end
                 if K.expect[id] == "-" then K.expect[id] = nil
                 elseif box[id] then K.stored[id] = true log("key item " .. id .. " put in the story's item box: not sent")
-                elseif coop8_send_event then coop8_send_event(string.format("ikey - %d", id)) log("key item " .. id .. " used up, told the friend") end
+                elseif coop8_send_event then coop8_send_event(string.format("ikey - %d", id) .. story_mark()) log("key item " .. id .. " used up, told the friend") end
             end
         end
         K.last = cur
@@ -414,18 +429,21 @@ end)
 
 -- re-sync: every key item held now (the friend adds those they never had; nothing is taken away by a re-sync)
 coop8_resync_providers[#coop8_resync_providers + 1] = function()
-    if coop8_items_gen ~= GEN then return nil end
+    if coop8_items_gen ~= GEN or own_bag() then return nil end
     local cur = key_items()
     local out = {}
     if not coop8_items_resync_keys(coop8_join_role and coop8_join_role() or nil) then return nil end
-    for id, c in pairs(cur or {}) do out[#out + 1] = string.format("ikey = %d %d", id, c) end
+    for id, c in pairs(cur or {}) do out[#out + 1] = string.format("ikey = %d %d", id, c) .. story_mark() end
     return out
 end
 
 coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
     if coop8_items_gen ~= GEN then return end
-    local op, id, count = text:match("^ikey ([%+%-=]) (%d+) ?(%d*)$")
+    local op, id, count, story = text:match("^ikey ([%+%-=]) (%d+) ?(%d*) ?(%a*)$")
     if not op then return end
+    -- (review 2026-12-22: the host's key items of one story went into the bag, and the own save, of a guest playing the other)
+    if own_bag() then log("the friend's key item " .. id .. ": each has their own here, not taken") return end
+    if (story == "rose") ~= (story_mark() ~= "") then log("the friend's key item " .. id .. " is of the other story: not taken") return end
     id = tonumber(id)
     -- (each change is checked again when it is applied: see apply_inv)
     if op == "=" then
@@ -596,6 +614,16 @@ local function say_own(text)
     log(text)
     if coop8_join_say then pcall(coop8_join_say, text, true) end
 end
+-- Parties of up to 4 (2026-12-22): a pickup is told by anybody; a discard or a gift goes to one friend alone (both others
+-- took it: two items out of one).
+if coop8_ev_words then coop8_ev_words(coop8_ev_any, "ipick ikey idrop idropok") end
+local function any_here(now)
+    if not coop8_friend_pos then return false end
+    return coop8_friend_pos(now) ~= nil or (coop8_any_friend ~= nil and coop8_any_friend(coop8_friend_pos, now) ~= nil)
+end
+local function name_of(k) return coop8_friend_name and coop8_friend_name(k) or "your friend" end
+local function name_first(k) return (name_of(k):gsub("^your friend", "Your friend")) end
+local function sent_to(o) return o.to == nil or o.who == (coop8_slot_ids and coop8_slot_ids[o.to]) end      -- (the slot is still theirs)
 local function reply(tok, where) if coop8_send_event then coop8_send_event("idropok " .. tok .. " " .. where) end end
 local function count(t) local n = 0 for _ in pairs(t) do n = n + 1 end return n end
 -- pickups within r m of `at`: { [object address] = { id, n } }
@@ -840,9 +868,10 @@ local function send_drop(d, now)
     local tok = string.format("%x%04x", os.time() % 0x10000000, math.random(0, 0xFFFF))
     local line = string.format("idrop %s %d %d %.2f %.2f %.2f %s", tok, d.id, d.n, p.x, p.y, p.z, chapter())
     if coop8_join_allows and not coop8_join_allows(line) then return end
-    D.out[tok] = { id = d.id, n = d.n, t = now, last = now, waited = 0, got = false }
-    coop8_send_event(line)
-    say(string.format("%s x%d: dropped for your friend", coop8_items_item_name(d.id), d.n))
+    local to = coop8_nearest_friend and coop8_nearest_friend(now, p.x, p.y, p.z) or nil
+    D.out[tok] = { id = d.id, n = d.n, t = now, last = now, waited = 0, got = false, to = to, who = to and coop8_slot_ids[to] }
+    coop8_send_event(coop8_to and coop8_to(to, line) or line)
+    say(string.format("%s x%d: dropped for %s", coop8_items_item_name(d.id), d.n, name_of(to)))
 end
 
 -- Give an item (2026-11-30; the owner: "probe for the item box and see about the sync"). Village has no item box a
@@ -861,7 +890,8 @@ local function giveable(id)
     local c = spec and safe(spec.call, spec, "categoryOf")
     return (c and safe(c.get_field, c, "V")) ~= TREASURE
 end
-local function linked(now) return coop8_friend_pos ~= nil and coop8_friend_pos(now) ~= nil and coop8_send_event ~= nil end
+-- (to: the friend's slot, nil: any)
+local function linked(now, to) return coop8_send_event ~= nil and (to and coop8_friend_pos ~= nil and coop8_friend_pos(now, to) ~= nil or not to and any_here(now)) end
 -- what we can give now: { { id, n, name }... } by name (n: our total less gives on their way out); read again at most
 -- every GIVE_LOOK s (the F9 menu builds its page every frame) and after every give asked for
 local GIVE_LOOK = 0.25
@@ -884,24 +914,27 @@ function coop8_items_giveable()
     I.give_list = { t = now, ver = I.give_ver, out = out }
     return out
 end
--- ask to give n of item id (taken out on the game's update); false, with a message, when it can't be
-function coop8_items_give(id, n)
+-- ask to give n of item id (taken out on the game's update) to friend `to` (nil: the nearest); false, with a message, when
+-- it can't be
+function coop8_items_give(id, n, to)
     local name = coop8_items_item_name(id)
-    if not linked(os.clock()) then say_own("Your friend isn't connected") return false end
+    local at = player_pose()
+    to = to or (coop8_nearest_friend and at and coop8_nearest_friend(os.clock(), at.x, at.y, at.z)) or nil
+    if not linked(os.clock(), to) then say_own(name_first(to) .. " isn't connected") return false end
     n = math.floor(tonumber(n) or 0)
     local have = (total_of(id) or 0) - (I.give_pending[id] or 0)
     if n < 1 or not giveable(id) or have < n then say_own(string.format("You can't give %s x%d", name, n)) return false end
     I.give_pending[id] = (I.give_pending[id] or 0) + n
     I.give_ver = I.give_ver + 1
-    I.inv_queue[#I.inv_queue + 1] = { kind = "give", item = id, count = n, why = "a gift" }
-    say_own(string.format("Giving %s x%d to your friend...", name, n))
+    I.inv_queue[#I.inv_queue + 1] = { kind = "give", item = id, count = n, why = "a gift", to = to, who = to and coop8_slot_ids[to] }
+    say_own(string.format("Giving %s x%d to %s...", name, n, name_of(to)))
     return true
 end
 I.apply_give = function(q, now)
     I.give_pending[q.item] = math.max(0, (I.give_pending[q.item] or 0) - q.count)
     I.give_ver = I.give_ver + 1
     local name = coop8_items_item_name(q.item)
-    if not linked(now) then say_own("Your friend isn't connected: " .. name .. " stays with you") return end
+    if not linked(now, q.to) or not sent_to(q) then say_own(name_first(q.to) .. " isn't connected: " .. name .. " stays with you") return end
     local p = player_pose()
     if not p then say_own("Couldn't give " .. name .. " right now: it stays with you") return end
     local tok = string.format("%x%04x", os.time() % 0x10000000, math.random(0, 0xFFFF))
@@ -915,10 +948,10 @@ I.apply_give = function(q, now)
     pcall(inv.call, inv, "reduceItem(System.UInt32, System.Int32, System.Boolean, System.Boolean)", q.item, want, false, false)
     local gone = math.min(want, before - (total_of(q.item) or 0))
     if gone < 1 then say_own("Couldn't take " .. name .. " out of your bag") return end
-    D.out[tok] = { id = q.item, n = gone, t = now, last = now, waited = 0, got = false, give = true }
-    coop8_send_event(line(gone))
+    D.out[tok] = { id = q.item, n = gone, t = now, last = now, waited = 0, got = false, give = true, to = q.to, who = q.who }
+    coop8_send_event(coop8_to and coop8_to(q.to, line(gone)) or line(gone))
     I.gave = (I.gave or 0) + 1
-    say_own(string.format("%s x%d: on its way to your friend", name, gone))
+    say_own(string.format("%s x%d: on its way to %s", name, gone, name_of(q.to)))
 end
 -- Does a discard / gift of ours the friend's game hasn't taken come back to our bag (audit 2026-12-18)? After `wait` s
 -- with the friend here, or ABSENT_BACK s with the friend gone (it waited only while the friend was here: with a friend
@@ -933,12 +966,11 @@ local function send_steps(now)
     for i = #D.q, 1, -1 do
         local d = D.q[i]
         table.remove(D.q, i)
-        local linked = coop8_friend_pos and coop8_friend_pos(now) ~= nil
-        if linked and coop8_send_event and coop8_items_shareable(d.id) then send_drop(d, now) end
+        if any_here(now) and coop8_send_event and coop8_items_shareable(d.id) then send_drop(d, now) end
     end
-    local present = coop8_friend_pos and coop8_friend_pos(now) ~= nil
     local wait = coop8_items_test_drop_wait or DROP_WAIT
     for tok, o in pairs(D.out) do
+        local present = coop8_friend_pos and coop8_friend_pos(now, o.to) ~= nil and sent_to(o)
         if present then o.waited = (o.waited or 0) + math.max(0, now - (o.last or now))
             o.absent = nil
         else o.absent = (o.absent or 0) + math.max(0, now - (o.last or now)) end
@@ -1166,7 +1198,8 @@ function coop8_items_edrop_step(h, list, now)
     return "wait"
 end
 local function edrop_host() return coop8_enemies_is_host == nil or coop8_enemies_is_host() == true end
-local function friend_here(now) return coop8_friend_pos ~= nil and coop8_friend_pos(now) ~= nil end
+-- (for the host anybody; a guest waits for the host's word alone)
+local function friend_here(now) return coop8_friend_pos ~= nil and (coop8_friend_pos(now) ~= nil or (edrop_host() and any_here(now))) end
 -- (in the game's ChooseEnemyDrop, through the hook below) true: our pick is held, the call skipped
 function coop8_items_edrop_pre(args)
     X.last = nil

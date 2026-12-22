@@ -33,12 +33,14 @@ TESTS = [
     ("t_plank_break", "TPB", 8, (108.5, -2.0, -44.5)), ("t_jack_prop", None, 0, (108.5, -2.0, -44.5)),
     ("t_no_chapter_jump", "TNJ", 26, SPAWN),
     # review fixes 2026-11-29 (instant)
-    ("t_scene_other", None, 0, None), ("t_enemy_ids", None, 0, None), ("t_check_log", None, 0, None), ("t_door_twins", None, 0, None), ("t_done_copy", None, 0, None), ("t_join_hostchapter", None, 0, None), ("t_goals_follow", None, 0, None),
+    ("t_scene_other", None, 0, None), ("t_enemy_ids", None, 0, None), ("t_check_log", None, 0, None), ("t_door_twins", None, 0, None), ("t_done_copy", None, 0, None), ("t_ch10_names", None, 0, None), ("t_ch10_look", None, 0, None), ("t_join_hostchapter", None, 0, None), ("t_goals_follow", None, 0, None),
     ("t_eresync_validate", None, 0, None), ("t_slot_resync_memory", None, 0, None), ("t_menu_not_play", None, 0, None),
     # sessions and menus (v0.4, instant)
     ("t_forcerole", None, 0, None), ("t_f9_session", None, 0, None), ("t_lobby_members", None, 0, None), ("t_lobby_paging", None, 0, None), ("t_resync_props", "TRP", 8, None), ("t_link_files", None, 0, None), ("t_props_read", None, 0, None), ("t_lobby_ready_gate", None, 0, None), ("t_lobby_dropin", None, 0, None), ("t_world_forget", None, 0, None), ("t_lobby_page", None, 0, None), ("t_menu_wheel", "TMW", 12, None), ("t_stage_bodies", "TSB", 90, None), ("t_stage_idle", "TSI", 120, None), ("t_stage_tags", "TST", 25, None), ("t_lobby_view_click", "TVC", 30, None), ("t_lobbyui", "TLU", 45, None), ("t_lobbyscene", "TLS", 150, None), ("t_lobby_look", None, 0, None), ("t_stage_lobby_only", None, 0, None), ("t_quick_join", "TQJ", 8, None), ("t_cursor_keep", None, 0, None),
     # review minors 2026-11-29 (M3 M6 M8 M9 M11 M13; M6 / M13 are cases in t_scene_rule / t_fp_guard)
     ("t_out_in_scene", "TOS", 4, None), ("t_gun_player", "TGP2", 6, None), ("t_body_lost", "TBL", 22, None), ("t_door_sp", "TDS", 8, SPAWN),
+    # parties of up to 4 (2026-12-22): friends 2 and 3 beside the real one, by a made-up receive file
+    ("t_friends_rx", "TFR", 60, None), ("t_friends_world", None, 0, None), ("t_friends_enemies", None, 0, None),
     ("t_hello_retry", "THR", 48, None),
     # hanging item cages (2026-11-30). A cage breaks once per loaded save, so they take turns on a fresh slot 3, with
     # bot A at the house: B's t_cage_pending (cage 002, out of reach at CAGE_FAR, then B comes back to the house) and
@@ -140,7 +142,7 @@ TESTS = [
     ("t_crash_guards", None, 0, None), ("t_ev_restart", None, 0, None), ("t_tutorial_hold", None, 0, None),
     ("t_key_bundle", None, 0, None), ("t_pick_examine", "TPX2", 8, None), ("t_bag_update", "TBU", 16, None),
     # the friend's body too close to see, hidden (owner 2026-12-05; dev/bottest/snip/t_ghost_close.lua)
-    ("t_ghost_close", "TGC2", 4, None),
+    ("t_ghost_close", "TGC2", 4, [(26.0, -34.33, 91.6), (28.0, -34.33, 95.6)]),
     # ... and while both players are in the same scripted move (the cellar's crawl, playtest 2026-12-05; two bots on
     # one lever: t_same_move_live.py)
     ("t_same_move", None, 0, None),
@@ -155,7 +157,7 @@ TESTS = [
     # the host's world for the guest (2026-12-15): the decisions, the copier, the menus; live: t_hostworld_play / _menu / _link.py
     ("t_hostworld_rules", None, 0, None), ("t_hostworld_copy", "THC", 60, None), ("t_hostworld_join", None, 0, None),
     # the guest's co-op save in a real slot (2026-12-16): which slots may be written
-    ("t_coopsave_rules", None, 0, None), ("t_coopsave_state", None, 0, None), ("t_coopsave_menu", None, 0, None),
+    ("t_coopsave_rules", None, 0, None), ("t_coopsave_rose", None, 0, None), ("t_rose_start", None, 0, None), ("t_mercs_rules", None, 0, None), ("t_hostworld_way", None, 0, None), ("t_menu_slot", None, 0, None), ("t_rose_items", None, 0, None), ("t_kit_rose", None, 0, None), ("t_coopsave_state", None, 0, None), ("t_coopsave_menu", None, 0, None),
     ("t_elements", None, 0, None),
     # a guest with no save at all (2026-12-16); live: t_nosave_join.py
     ("t_nosave_rules", None, 0, None), ("t_nosave_swap", "TNW", 60, None), ("t_nosave_start", None, 0, None), ("t_nosave_retry", None, 0, None), ("t_coopsave_host", None, 0, None), ("t_nosave_words", "TNWO", 10, None),
@@ -195,21 +197,35 @@ SETUP = {
     "t_cage_pending": 'if BOT_WALK then BOT_WALK.follow2 = false end '
                       'CP_ID = "Chapter2_1/st10_ItemSet_ResourceItem_Separetor_03/PropsSpawnInfo_ItemBoxHangingCage_002" '
                       'CP_NEAR = {23.6, -35.0, 90.8}',
+    # (the friend bot follows to 2 m behind us, where our third-person camera is: hidden for real. Both stay put, 2026-12-22)
+    "t_ghost_close": 'if BOT_WALK then BOT_WALK.follow2 = false end',
     "t_cage_recv": 'if BOT_WALK then BOT_WALK.follow2 = false end CR_ID = nil',
 }
 
 
+FRIEND_STAYS = {"t_ghost_close"}              # the friend bot doesn't follow during these
+
+
 def run(c, name, glob, wait, place):
+    other = "B" if c == "A" else "A"
+    if name in FRIEND_STAYS:
+        v8bots.lua(other, "if BOT_WALK then BOT_WALK.follow2 = false end return 1", 10)
     try:
         return run_one(c, name, glob, wait, place)
     finally:
         if "follow2 = false" in SETUP.get(name, ""):       # the bot follows its friend again for the next tests
             v8bots.lua(c, "if BOT_WALK then BOT_WALK.follow2 = true end return 1", 10)
+        if name in FRIEND_STAYS:
+            v8bots.lua(other, "if BOT_WALK then BOT_WALK.follow2 = true end return 1", 10)
 
 
 def run_one(c, name, glob, wait, place):
     if name in SETUP:
         v8bots.lua(c, SETUP[name] + " return 1", 10)
+    if isinstance(place, list):                            # several spots: the one farthest from the friend
+        ok, r = v8bots.lua(c, "local s = coop8_friend_pos(os.clock(), 1) return s and s.px .. ' ' .. s.pz or ''", 10)
+        f = [float(x) for x in str(r).split()] if ok else []
+        place = max(place, key=lambda p: (p[0] - f[0]) ** 2 + (p[2] - f[1]) ** 2) if len(f) == 2 else place[0]
     if place:
         v8bots.lua(c, "return tostring(B.warp(%f, %f, %f))" % place, 10)
         time.sleep(5)

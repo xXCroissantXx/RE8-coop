@@ -74,7 +74,7 @@ def main():
     time.sleep(3)
     lua("A", "coop8_lobby_set_ready(true) return 1")
     if ROSE:
-        lua("B", "for _, l in ipairs(coop8_lobby_start_lines('main')) do if l.label:find('Rose') then l.run() end end return 1")
+        lua("B", "coop8_lobby_set_game('rose') return tostring(coop8_rose_open_menu())")
         till("B", "return tostring(coop8_rose_menu())", lambda r: r == "true", 60)
         time.sleep(3)
         lua("B", f"sdk.get_managed_singleton('app.Ch10GameRecordManager'):call('setDifficulty', {CASUAL}, false) return 1")
