@@ -8,7 +8,7 @@ if type(coop8_join_step) ~= "function" or type(coop8_join_on_event) ~= "function
     return "TJH FAIL: coop8_join_step / coop8_join_on_event missing"
 end
 local keep = { role = J.role, phase = J.phase, host_chapter = J.host_chapter, t = J.t, quiet_t = J.quiet_t, rounds = J.rounds,
-    step_t = J.step_t, where_t = J.where_t, ask_t = J.ask_t }
+    step_t = J.step_t, where_t = J.where_t, ask_t = J.ask_t, apart_t = J.apart_t or false }
 local real_send, real_go, real_ch = coop8_send_event, coop8_go_to_friend, coop8_current_chapter
 local sent, warped, reads = {}, 0, 0
 local bad = {}
@@ -39,8 +39,26 @@ local ok, err = pcall(function()
     reads = 0
     for k = 0, 60 do coop8_join_step(now + 200 + k / 60) end               -- one second of frames
     if reads > 3 then bad[#bad + 1] = reads .. " chapter reads in one second of frames (want <= 3)" end
+    -- 5. (2026-12-22) both went on to the next chapter, the friend 2 s earlier: not told "your friend is in a later
+    --    chapter, load the host's world" until it has lasted 20 s with no scene running here; a first join is told at once
+    local real_scene, scene = coop8_event_running, false
+    coop8_event_running = function() return scene end
+    local function step(t) J.step_t = nil coop8_join_step(t) end
+    J.role, J.phase, J.host_chapter, J.t, J.quiet_t = "joiner", "story", "Chapter3", now, nil
+    sent = {}
+    step(now + 300) step(now + 301)
+    if J.phase ~= "wait_chapter" then bad[#bad + 1] = "told apart at once (" .. tostring(J.phase) .. ")" end
+    scene = true step(now + 330) scene = false step(now + 340)
+    if J.phase ~= "wait_chapter" then bad[#bad + 1] = "told apart 10 s after our scene (" .. tostring(J.phase) .. ")" end
+    step(now + 351)
+    if J.phase ~= "behind" then bad[#bad + 1] = "not told apart after 21 s (" .. tostring(J.phase) .. ")" end
+    J.phase, J.apart_t = "wait_chapter", nil
+    step(now + 400)
+    if J.phase ~= "behind" then bad[#bad + 1] = "a first join isn't told at once (" .. tostring(J.phase) .. ")" end
+    coop8_event_running = real_scene
 end)
 coop8_send_event, coop8_go_to_friend, coop8_current_chapter = real_send, real_go, real_ch
 for k, v in pairs(keep) do J[k] = v end
+J.apart_t = J.apart_t or nil
 if not ok then return "TJH FAIL: error " .. tostring(err) end
 return #bad == 0 and "TJH PASS" or ("TJH FAIL: " .. table.concat(bad, "; "))

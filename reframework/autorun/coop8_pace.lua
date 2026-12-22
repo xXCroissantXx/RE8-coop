@@ -16,8 +16,25 @@
 -- SprintSpeed 4.125, BackSpeedRate 0.5, GuardSpeedRate 0.9, CatchSpeedRate 0.5, DyingWalkSpeed 1.3125, crouching
 -- 1.8 - except AimSpeedRate: 0.9 in first person (app.PlayerConfigureFPS), 0.5 in third (app.PlayerConfigurePl1001).
 -- So in a third-person game (UtilApp.isTPSGameMode) our player's AimSpeedRate is set to first person's 0.9. The
--- planted foot doesn't slide at that pace (0.003 m/s). AccelSec, DeccelSec and AngleFollowSec differ too (how quickly
--- third person's body starts, stops and turns): that is feel, not pace, and stays the game's.
+-- planted foot doesn't slide at that pace (0.003 m/s).
+-- 2026-12-21 (owner: "make sure the player speed is matched no matter what view model they use"), real keys held 3 s on
+-- the bots' straight lane, first person / third person as the game has it / third person with this script's values:
+--     walk: top m/s            2.61          2.62-2.63          2.62
+--           s to 95% of it     0.27          0.23-0.27          0.29
+--           m in 1st second    2.25          2.25-2.28          2.19
+--           stop, s / m        0.24 / 0.18   0.15 / 0.06        0.24 / 0.17
+--     sprint: top m/s          4.10-4.13     4.08-4.11          4.11
+--           stop, s / m        0.26 / 0.28   1.36 / 0.71        1.38 / 0.76
+--           m in all           12.2          13.5               13.4
+-- So the pace is the same; third person starts and stops a walk quicker by its AccelSec 0.20 / DeccelSec 0.10 (first
+-- person: 0.25 / 0.25), and with first person's two values it measures as first person does. They are set too.
+-- NOT matched: the stop from a sprint. Third person keeps its pace 0.2 s longer after the key is let go and takes
+-- 1.4 s to stop, 1.3 m further than first person, whatever these two values are: that is its stop animation's own
+-- travel, not a setting.
+-- CompleteUnderWaterSpeedRate (the pace fully under water) is 0.35 in first person and 0.5 in third: set to 0.35 as
+-- well, from the settings alone - not measured in water.
+-- AngleFollowSec (0.2 / 1.0: how the third-person body turns toward where it walks) stays the game's: it is how the
+-- body looks, not how fast the player goes.
 -- It applies whenever we play in third person, with or without a friend (owner: third person matched to first).
 -- Only Ethan's third-person settings were measured: another third-person character is left as the game has it.
 -- The game rebuilds the settings on every load (back to 0.5, set again within a second), so nothing outlives a load
@@ -32,6 +49,9 @@ local function log(msg) if ref_log then pcall(ref_log.info, "[coop8_pace] " .. t
 -- First person's values (app.PlayerConfigureFPS, read in game 2026-12-01), by "<sub-configuration>.<field>".
 local FIRST_PERSON = {
     ["playerMovementConfig.AimSpeedRate"] = 0.9,
+    ["playerMovementConfig.AccelSec"] = 0.25,
+    ["playerMovementConfig.DeccelSec"] = 0.25,
+    ["playerMovementWaterConfig.CompleteUnderWaterSpeedRate"] = 0.35,
 }
 local MEASURED = "app.PlayerConfigurePl1001"      -- Ethan in third person: the one whose settings were measured
 local CHECK_EVERY = 1.0                            -- s

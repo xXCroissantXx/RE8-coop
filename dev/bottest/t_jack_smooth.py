@@ -244,6 +244,61 @@ def analyse(A, Bt, verbose=True, action="jack", stall=False):
     return rows, text
 
 
+def clip_frame(r):
+    """A row's layer-0 (bank, clip, frame); (-1, -1, -1.0) if unreadable."""
+    try:
+        head, fr = r["clip"].split("#")
+        b = head.split(":")
+        return int(b[0]), int(b[1]), float(fr)
+    except (IndexError, ValueError):
+        return -1, -1, -1.0
+
+
+CLIP_STEP_P95, CLIP_SNAP_DEG = 6.0, 20.0
+
+
+def analyse_clip(A, B):
+    """A first-person actor (owner 2026-12-21: "make sure third person animations are always played on the friends body
+    even if they are playing in first person"): its game sends no pose, the viewer plays the move's own clip. A: the
+    viewer's rows, B: the actor's own. Measured 2026-12-21 (the shelf, clip 5, ch01_1000_Event_Move_Shelf_R_End): the
+    viewer's clip within 1.0 frame of the actor's at the drawn moment, worst one-frame joint step 12.8 degrees (with the
+    stream: 19.7), and the drawn pose 85 degrees (median, the worst joint) and 0.28 m at the hip from the first-person
+    body's own - which is the point: that body is turned for its camera. A third-person actor's own body is the clip's
+    (12.5 degrees, 0.02 m without its stream)."""
+    on = [r for r in A if r["on"] == 1 and r["rt"] > 0]
+    rows = [("a first-person actor sends no pose: frames drawn with the stream on (%d)" % len(on), len(on) == 0)]
+    bj = [r for r in B if r["jk"] == 1]
+    av = [r for r in A if clip_frame(r)[0] == JACK_BANK]
+    if not bj or len(av) < 30:
+        rows.append(("the viewer played the borrowed clip in 30+ frames (%d; the actor jacked in %d)" % (len(av), len(bj)), False))
+        return rows
+    bt = [r["t"] for r in bj]
+    diffs = []
+    for r in av:
+        i = bisect.bisect_left(bt, r["rt"])
+        if r["rt"] <= 0 or i <= 0 or i >= len(bj): continue
+        a, b = bj[i - 1], bj[i]
+        if clip_frame(a)[1] != clip_frame(r)[1] or clip_frame(b)[1] != clip_frame(r)[1]: continue
+        k = (r["rt"] - a["t"]) / ((b["t"] - a["t"]) or 1)
+        diffs.append(abs(clip_frame(r)[2] - (clip_frame(a)[2] + (clip_frame(b)[2] - clip_frame(a)[2]) * k)))
+    diffs.sort()
+    p95 = diffs[int(len(diffs) * 0.95)] if diffs else 999.0
+    rows.append(("the viewer's clip is in step with the actor's at the drawn moment: within %.0f frames in 95%% of %d "
+                 "frames (%.1f; worst %.1f)" % (CLIP_STEP_P95, len(diffs), p95, diffs[-1] if diffs else 999.0),
+                 len(diffs) >= 30 and p95 <= CLIP_STEP_P95))
+    t0, t1 = av[0]["t"] - 1.0, av[-1]["t"] + 1.5
+    win = [r for r in A if t0 <= r["t"] <= t1]
+    worst = (0.0, "", 0.0)
+    for a, b in zip(win, win[1:]):
+        if b["t"] - a["t"] > 0.1: continue                      # (not drawn in between)
+        for j, (qa, qb) in enumerate(zip(a["q"], b["q"])):
+            g = qangle(qa, qb)
+            if g > worst[0]: worst = (g, JOINTS[j], b["t"] - av[0]["t"])
+    rows.append(("no snap from 1 s before the move to 1.5 s after: no drawn joint turns over %.0f degrees in a frame "
+                 "(worst %.1f, %s at %+.2f s)" % (CLIP_SNAP_DEG, worst[0], worst[1], worst[2]), worst[0] <= CLIP_SNAP_DEG))
+    return rows
+
+
 def report(rows, tag="TJS"):
     for name, ok in rows:
         print(("PASS " if ok else "FAIL ") + name)
@@ -393,7 +448,12 @@ def main_live():
     if len(Bs) < 30:
         print("FAIL too few frames from the actor")
         return 1
-    rows, _ = analyse(A, Track(Bs), stall=bool(stall))
+    first_person = lua(actor, "local m = sdk.find_type_definition('app.UtilApp'):get_method('isTPSGameMode') return tostring(m:call(nil))") == "false"
+    if first_person and not stall:
+        print("the actor plays in first person: the move's own clip on the friend's body (its pose only until that is in)")
+        rows = analyse_clip(A, Bs)
+    else:
+        rows, _ = analyse(A, Track(Bs), stall=bool(stall))
     # the event's own clip plays under the stream (what shows while the stream blends in and out)
     jk = [x.split() for x in l0]
     jk = [(float(x[2]), float(x[3])) for x in jk if len(x) == 4 and x[0] == str(JACK_BANK)]
@@ -402,6 +462,9 @@ def main_live():
                  "(%d samples)" % (JACK_BANK, len(jk)), bool(jk) and all(e > 0 for e, _ in jk) and moving))
     rows.append(("the actor's snapshots while jacked fit one unreliable Steam packet: at most %d bytes (%s)" % (
         SNAP_MAX, ", ".join(str(n) for n in snap_len) or "none read"), bool(snap_len) and max(snap_len) <= SNAP_MAX))
+    if first_person and not stall:
+        kinds = lua(actor, "return tostring(coop8_ghost_pose_send(true, false, true, false))")
+        rows.append(("and carry the pose as \"posef\", for the friend's game until the clip is in (%s)" % kinds, kinds == "posef" and max(snap_len) > 100))
     return report(rows)
 
 

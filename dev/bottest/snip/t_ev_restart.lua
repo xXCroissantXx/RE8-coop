@@ -29,7 +29,7 @@ check(false, nil, "older CoopNet: a burst", nil, nil, 4, 104)
 check(false, nil, "older CoopNet: no events", nil, nil, 147, nil)
 check(false, nil, "older CoopNet: the newest is our ack", nil, nil, 147, 147)
 -- the live file and what we made of it
-local rx = fs.read("coopnet_rx.txt") or ""
+local rx = coop8_link_read() or ""
 local run = rx:match("^@R (%d+)")
 if not run then
     bad[#bad + 1] = "coopnet_rx.txt doesn't start with its CoopNet's stamp (" .. (rx:sub(1, 12):gsub("%c", "|")) .. ")"

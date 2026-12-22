@@ -38,10 +38,25 @@ MOD = ["README.md", "LICENSE", "LICENSE.molded-together", "reframework/data/coop
        "reframework/plugins/source/CoopNet.cs"]
 MOD += ["reframework/autorun/" + f for f in sorted(os.listdir(os.path.join(ROOT, "reframework", "autorun"))) if f.endswith(".lua")]
 OURS = [m for m in MOD if m.startswith("reframework/autorun/")] + ["reframework/plugins/source/CoopNet.cs"]
-OUR_DINPUT = "cb1acc11be71184be1eb5c29ccea2db156a55eee861686b71bbc522865d2c98a"   # dinput8.dll in REFramework.zip
+OUR_DINPUT = "02fbd5fd044106e3bd95449d753f59682976c5173ee257f5a96314a9f9bf865b"   # dinput8.dll in REFramework.zip
 GAME = "Resident Evil Village BIOHAZARD VILLAGE"
 PEER = "76561198000000002"                       # a made-up SteamID64 for the tests
 OTHER_DINPUT = b"another mod's dinput8.dll"
+# The REFramework of village-coop v0.5.19 and older (nightly-01433). An update from there must not ask, nor call it another mod's.
+# The file is 22 MB: a stand-in takes its place, in a copy of the package whose installers carry the stand-in's hash for it.
+OLD_DINPUT_SHA, OLD_DINPUT = "cb1acc11be71184be1eb5c29ccea2db156a55eee861686b71bbc522865d2c98a", b"the REFramework of v0.5.19"
+
+
+def with_old(pkg, to):
+    shutil.copytree(pkg, to)
+    for f in ("install-village-coop.ps1", "install-linux.sh"):
+        p = os.path.join(to, f)
+        if os.path.isfile(p):
+            with open(p, "rb") as fh:
+                b = fh.read()
+            with open(p, "wb") as fh:
+                fh.write(b.replace(OLD_DINPUT_SHA.encode(), hashlib.sha256(OLD_DINPUT).hexdigest().encode()))
+    return to
 VERSION_FILE = "reframework/data/village-coop-version.txt"
 CONFIG = "reframework/data/coopnet_config.json"
 NET_SETTINGS = "reframework/plugins/REFramework.NET.settings.json"    # REFramework.NET's own (its console window)
@@ -370,6 +385,17 @@ def group_win(r):
                 code == 0 and d is not None and hashlib.sha256(d).hexdigest() == OUR_DINPUT
                 and get(g8, "dinput8.dll.backup") == OTHER_DINPUT, tail(out))
 
+        pold = with_old(pkg, os.path.join(base, "pold"))
+        g8o = fake_game(base, "g8o", OLD_DINPUT)
+        code, out = ps(pold, g8o, *zd, *net)                # stdin closed: a question would stop it
+        d = get(g8o, "dinput8.dll")
+        r.check("updating from v0.5.19: its REFramework replaced by the new one, no question, no backup",
+                code == 0 and d is not None and hashlib.sha256(d).hexdigest() == OUR_DINPUT and "another mod" not in out
+                and get(g8o, "dinput8.dll.backup") is None and not mod_differs(pkg, g8o), tail(out))
+        g8u = fake_game(base, "g8u", OLD_DINPUT)
+        code, out = ps(pold, g8u, "-Uninstall")
+        r.check("uninstall with v0.5.19's REFramework still there: removed", code == 0 and get(g8u, "dinput8.dll") is None, tail(out))
+
         # (audit 2026-12-18, E18) a second other dinput8.dll later: the first backup kept, the new one beside it; uninstall
         # says where they are
         put(g8, "dinput8.dll", OTHER_DINPUT + b" 2")
@@ -632,6 +658,17 @@ def group_lin(r):
                 r.check("uninstall with backups: they are left and named",
                         code == 0 and get(gy, "dinput8.dll.backup") == OTHER_DINPUT and "dinput8.dll.backup2" in out
                         and "dinput8.dll.backup," in out, tail(out))
+
+        pold = with_old(pkg, os.path.join(base, "pold"))
+        _, go, _ = fake_library(base, "lib13", dinput=OLD_DINPUT)
+        code, out = sh(pold, "--game-dir", fwd(go), *zd)     # stdin closed: a question would stop it
+        d = get(go, "dinput8.dll")
+        r.check("updating from v0.5.19: its REFramework replaced by the new one, no question, no backup",
+                code == 0 and d is not None and hashlib.sha256(d).hexdigest() == OUR_DINPUT and "another mod" not in out
+                and get(go, "dinput8.dll.backup") is None and not mod_differs(pkg, go), tail(out))
+        _, gu, _ = fake_library(base, "lib14", dinput=OLD_DINPUT)
+        code, out = sh(pold, "--game-dir", fwd(gu), "--uninstall")
+        r.check("uninstall with v0.5.19's REFramework still there: removed", code == 0 and get(gu, "dinput8.dll") is None, tail(out))
 
         lone = os.path.join(base, "lone")
         os.makedirs(lone)

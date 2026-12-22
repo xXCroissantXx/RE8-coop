@@ -89,7 +89,28 @@ local function save_rec()
     local ok = pcall(fs.write, f, serialize(K.rec))
     if not ok then log("couldn't write " .. f) end
 end
-local function read_rec(src) K.src, K.rec = src, src ~= "none" and parse(safe(fs.read, file_of(src))) or {} end
+-- A record that is there but can't be read (held by a virus scanner, a backup) isn't an empty one: taken as empty, the
+-- next look wrote over it (review 2026-12-21). false then: the record isn't kept until it could be read.
+function coop8_kit_read(src, read, exists)
+    if src == "none" then return {} end
+    local f = file_of(src)
+    local text = read(f)
+    if (text == nil or text == "") and exists(f) then return nil end
+    return parse(text) or {}
+end
+local function on_disk(f)
+    for _, p in ipairs(safe(fs.glob, [[coop8_kit.*\.txt]]) or {}) do if p:sub(-#f) == f then return true end end
+    return false
+end
+local function read_rec(src)
+    local rec = coop8_kit_read(src, function(f) return safe(fs.read, f) end, on_disk)
+    if not rec then
+        if not K.unread then K.unread = true log(file_of(src) .. " can't be read right now: asked again") end
+        return false
+    end
+    K.src, K.rec, K.unread = src, rec, nil
+    return true
+end
 if not K.rec or not K.src then read_rec("own") end
 -- whose things these are: "own", a co-op save's slot, nil (the host's world, not saved yet), "none" (a save in doubt: no record)
 local function source()
@@ -103,10 +124,13 @@ local function list_items(list)
     for i = 0, (list and safe(list.call, list, "get_Count") or 0) - 1 do out[#out + 1] = safe(list.call, list, "get_Item", i) end
     return out
 end
--- our inventory now, as a record section
-local function snapshot(inv)
-    local sec = { money = safe(inv.call, inv, "getMoney") or 0, weapons = {} }
-    for _, it in ipairs(list_items(safe(inv.call, inv, "get_items"))) do
+-- our inventory now, as a record section; nil when it can't be read (written down as no money and no weapons, it would
+-- have been "put back" so at the next load; review 2026-12-21)
+function coop8_kit_snapshot(inv)
+    local money, items = safe(inv.call, inv, "getMoney"), safe(inv.call, inv, "get_items")
+    if money == nil or items == nil or safe(items.call, items, "get_Count") == nil then return nil end
+    local sec = { money = money, weapons = {} }
+    for _, it in ipairs(list_items(items)) do
         local tn = safe(function() return it:get_type_definition():get_name() end)
         local w = WEAPONS[tn] and safe(it.call, it, "get_work")
         local id = w and safe(w.get_field, w, "ItemID")
@@ -340,7 +364,7 @@ local function step(now)
     local src = source()
     if not K.applied then
         if now < K.settle_t then return end
-        if K.src ~= (src or "own") or not K.rec then read_rec(src or "own") end
+        if (K.src ~= (src or "own") or not K.rec) and not read_rec(src or "own") then K.settle_t = now + 1.0 return end
         if K.reset then K.rec, K.reset = {}, false end
         local sec = K.rec[n]
         if K.wanted and sec then
@@ -362,7 +386,8 @@ local function step(now)
     K.read_t = now
     K.away = gear_stored(im, inv, K.rec[n])
     if K.away then return end                                       -- the record kept as it was before the story took it
-    local snap = snapshot(inv)
+    local snap = coop8_kit_snapshot(inv)
+    if not snap then return end
     if not K.rec[n] or section_text(n, K.rec[n]) ~= section_text(n, snap) then
         K.rec[n] = snap
         save_rec()
@@ -381,5 +406,6 @@ function coop8_kit_state()
     return { rec = K.rec, applied = K.applied, wanted = K.wanted, reset = K.reset, puts = K.puts, inv = im and inv_name(im) or nil,
         away = K.away == true }
 end
+coop8_kit_on_disk = on_disk
 coop8_kit_parse, coop8_kit_serialize, coop8_kit_stored_away = parse, serialize, stored_away
 log("loaded (generation " .. GEN .. ")")

@@ -47,19 +47,19 @@ Last update: 2026-12-05 evening, v0.5.9: the fixes from the 2026-12-05 playtest 
 | Your character in your own third-person view | `coop8_ghost.lua` update_self: the character's meshes on our player's own joints (SameJointsConstraint: the game's animation, IK and our gun fit), its chains and face, our player's third-person Ethan meshes off (on again for Ethan, first person, cutscenes); its head parts (face, eyes, hair, head gear) hidden while the camera is within 0.45 m of the head joint (first-person moments of a third-person game, v0.5.3) | bot-tested 2026-11-30 (`t_look_self`, `t_self_head`: Chris (tactical gear) with eyes, 3 head parts hidden at the head and drawn again; bot A in third person) |
 | Characters' hair colour | `coop8_ghost.lua` tint_hair, `COOP8_LOOKS` hair: Rose's and Heisenberg's hair materials have no colour of their own (BaseColor 1, 1, 1; Ethan's carries 0.53/0.40/0.30, Chris's 0.6 grey): the game colours them where it builds them, and built from the files they drew pale, white-blond strands (owner 2026-11-30: "roses hair is messed up for her model"). Their hair materials (not Rose's cap) get dirty blonde (0.70, 0.53, 0.36) and dark brown (0.30, 0.22, 0.16) once loaded, on the friend's body and on our own. Rose's hair texture is faint: at her material's own cut-off (DissolveThreshold 0.45) most of each strand was cut away and her hair drew as a thin see-through net (owner 2026-12-01: "roses hair is still messed up"); her hair materials get 0.15 (Ethan's are 0.41-0.45, Heisenberg's 0.30; ray tracing, the dither range and the mesh's flags changed nothing) | bot-tested 2026-11-30 (`t_look_hair`, `t_look_self`); looked at from bot B before and after; Rose's cut-off 2026-12-02 (`t_look_hair`, screenshots front and back; no Rose of the game's own to compare) |
 | Friend's gun when this game doesn't own that gun | `wres`: model, skeleton, effects and sound container built from the friend's resource paths | bot test (forced paths) |
-| Interactions seen on the friend's body: doors (reach gesture), pickups, drawers, ladders, and the moves where an event takes the body over (crawling under barbed wire, closets, shelves; full pose incl. fingers, blended since 2026-12-01) | interactables: `InteractNormal`, `InteractDrawer`, `InteractHold`, `InteractRelease`, `InteractItemGet`, `InteractFile`, `InteractInsight` (snapshot counts `InteractedStartNum/EndNum`). An event move: `wjack <name@x,y,z> <bank> <clip> <clip list path>` (the friend's body borrows the clip: since v0.5.6 the list is loaded by that path - `_GE/...`, as the friend's game resolved it - into a DynamicMotionBank under bank 902 and played from there; before, from v0.2 on, it was handed over the wrong way, never loaded, and the body stood still under the pose) and, while the friend's layer 0 is Jacked, the pose stream (55 joints, with each snapshot: about 12 a second). Since v0.5.6 (owner 2026-12-01: "only certain animations were choppy or jittery like when he goes under the barbwire and when he opens the closet doors") the pose goes packed (`posec`: 7 characters a rotation, 12 bits for each of its three smallest parts, within 0.06 degrees), so a snapshot in an event is ~435 bytes instead of ~1,670: over 1,196 bytes CoopNet sends it the reliable way over Steam (legacy P2P's 1,200-byte limit for unreliable packets), and one lost packet holds back every later one - a freeze, then a jump (two games on one PC never lose one, so the bots never showed it; since 2026-12-02 snapshots go in quick parts to a friend whose CoopNet can put them together, and the bots' link simulation sends a packet over 1,200 bytes the reliable way, as Steam does). The pose runs on 0.6 s after the move (the body takes 0.5 s to settle); the receiver keeps it by the friend's clock, blends it in and out over 0.2 s (the body's own rotations turned toward it) instead of switching it on and off, in a gap carries it on the way it was going, slowing to a stop over 0.1 s, then eases to the borrowed clip, and when poses come again catches up over 0.15 s instead of jumping. Known limit: a first-person friend's pose isn't the clip's - their game turns the body and arms for its camera, 30-60 degrees at the hips and hands, changing as the move goes - so in a gap over 0.1 s their body eases toward a pose up to that far off, and back (tried: carrying the clip on with the offset at the gap's start drifted further, up to 72 degrees; holding still is worse). Since v0.5.8 the pose is put on at the draw clock's moment, as the body is placed, through stalls and long frames too (by os.clock just before the drawing it stepped 0.85-1.15 of the frame's time; `t_pose_even` with stalls 0.99-1.04; long frames: `t_draw_clock_step`); 20 poses kept (6 held it still after a stall) | v0.5.6: `t_jack_smooth.py` (sm83_219_Shelf_00_MoveBreak in the village square, the actor's body as its own game draws it against the other game's copy at the same moment; 9 checks, among them the borrowed clip playing - bank 902, frames moving - and the snapshots' size, 434-436 bytes): worst one-frame joint jump over the actor's own 87.6 before -> 5.9 and 14.9 degrees with A (first person) acting (the second at the bots' ~75 fps), 9.6-10.2 with B (third person), 2.8-4.0 with B after a load; median of the worst joint's angle to the actor's 1.4-2.0. With the snapshots held back 0.3 s of every second (STALL=0.3/1.0) and B acting: p95 19.8-22.4 degrees, worst jump 5.3; 7% held back (0.07/0.5), A acting: p95 21.5-26.4; A acting with 0.3/1.0: p95 36-83, the known limit. `t_list_cold.py` (a game that hasn't used the event loads the list in ~3.2 s and draws nothing from it before); `t_gesture_smooth.py` (the reach gesture 3160 on doors, drawers, closets and pickups, with the arms layer off as with no gun in hand: worst 11-12 degrees in a frame at the bots' ~120 fps, 6-9 per 1/120 s at 73-76 fps; the instant switch v0.5.5 made, forced in the same run: 86-89, 25-34 per 1/120 s) |
+| Interactions seen on the friend's body: doors (reach gesture), pickups, drawers, ladders, and the moves where an event takes the body over (crawling under barbed wire, closets, shelves; full pose incl. fingers, blended since 2026-12-01) | interactables: `InteractNormal`, `InteractDrawer`, `InteractHold`, `InteractRelease`, `InteractItemGet`, `InteractFile`, `InteractInsight` (snapshot counts `InteractedStartNum/EndNum`). An event move: `wjack <name@x,y,z> <bank> <clip> <clip list path>` (the friend's body borrows the clip: since v0.5.6 the list is loaded by that path - `_GE/...`, as the friend's game resolved it - into a DynamicMotionBank under bank 902 and played from there; before, from v0.2 on, it was handed over the wrong way, never loaded, and the body stood still under the pose) and, while the friend's layer 0 is Jacked, the pose stream (55 joints, with each snapshot: about 12 a second). Since v0.5.6 (owner 2026-12-01: "only certain animations were choppy or jittery like when he goes under the barbwire and when he opens the closet doors") the pose goes packed (`posec`: 7 characters a rotation, 12 bits for each of its three smallest parts, within 0.06 degrees), so a snapshot in an event is ~435 bytes instead of ~1,670: over 1,196 bytes CoopNet sends it the reliable way over Steam (legacy P2P's 1,200-byte limit for unreliable packets), and one lost packet holds back every later one - a freeze, then a jump (two games on one PC never lose one, so the bots never showed it; since 2026-12-02 snapshots go in quick parts to a friend whose CoopNet can put them together, and the bots' link simulation sends a packet over 1,200 bytes the reliable way, as Steam does). The pose runs on 0.6 s after the move (the body takes 0.5 s to settle); the receiver keeps it by the friend's clock, blends it in and out over 0.2 s (the body's own rotations turned toward it) instead of switching it on and off, in a gap carries it on the way it was going, slowing to a stop over 0.1 s, then eases to the borrowed clip, and when poses come again catches up over 0.15 s instead of jumping. Known limit: a first-person friend's pose isn't the clip's - their game turns the body and arms for its camera, 30-60 degrees at the hips and hands, changing as the move goes - so in a gap over 0.1 s their body eases toward a pose up to that far off, and back (tried: carrying the clip on with the offset at the gap's start drifted further, up to 72 degrees; holding still is worse). Since 2026-12-21 (after v0.5.19, not released; owner: "make sure third person animations are always played on the friends body even if they are playing in first person") a first-person game sends no pose in a move at all (`coop8_ghost_pose_send`), so the friend's game plays the move's own clip - the third-person one, the only one there is - and the limit above is gone for them. Bots, the shelf, A in first person acting: with its stream the copy was within 1.8 degrees of A's own camera-turned body; without it the copy is the clip's pose (85 degrees and 0.28 m at the hip from A's own body, as meant), its clip within 1.0-3.5 frames of A's at the drawn moment, worst one-frame joint step 12.8-14.4 degrees (19.7 with the stream), snapshots 22 bytes. A third-person game keeps its stream: without it (test switch `coop8_pose_test = "off"`) its copy was 12.5 degrees (median, p95 55) from its own body, which is not the bare clip. Since v0.5.8 the pose is put on at the draw clock's moment, as the body is placed, through stalls and long frames too (by os.clock just before the drawing it stepped 0.85-1.15 of the frame's time; `t_pose_even` with stalls 0.99-1.04; long frames: `t_draw_clock_step`); 20 poses kept (6 held it still after a stall) | v0.5.6: `t_jack_smooth.py` (sm83_219_Shelf_00_MoveBreak in the village square, the actor's body as its own game draws it against the other game's copy at the same moment; 9 checks, among them the borrowed clip playing - bank 902, frames moving - and the snapshots' size, 434-436 bytes): worst one-frame joint jump over the actor's own 87.6 before -> 5.9 and 14.9 degrees with A (first person) acting (the second at the bots' ~75 fps), 9.6-10.2 with B (third person), 2.8-4.0 with B after a load; median of the worst joint's angle to the actor's 1.4-2.0. With the snapshots held back 0.3 s of every second (STALL=0.3/1.0) and B acting: p95 19.8-22.4 degrees, worst jump 5.3; 7% held back (0.07/0.5), A acting: p95 21.5-26.4; A acting with 0.3/1.0: p95 36-83, the known limit. `t_list_cold.py` (a game that hasn't used the event loads the list in ~3.2 s and draws nothing from it before); `t_gesture_smooth.py` (the reach gesture 3160 on doors, drawers, closets and pickups, with the arms layer off as with no gun in hand: worst 11-12 degrees in a frame at the bots' ~120 fps, 6-9 per 1/120 s at 73-76 fps; the instant switch v0.5.5 made, forced in the same run: 86-89, 25-34 per 1/120 s) |
 | On-screen goal (objective) | `coop8_goals.lua`, event `goals <seq> <keys>` when the set shown changes; the other game takes away goals the friend doesn't have (`ObjectiveManager.unregisterObjective`) and adds the friend's through their `app.Objective.addObjective()`. Old messages ignored by seq | bot test 2026-11-27: added and removed in one game, mirrored in the other, no bounce |
 | Items lying in the world (`app.Spawn.ItemSpawnInfo` in `*_ItemSet_*` folders) | `coop8_items.lua`, event `ipick <placement> <item> <count>`; re-sync sends every completed placement. Key items (app.ItemCategory KeyItem: keys, crests, the chain cutter) go to both inventories, unless already owned (InventoryManager histories); weapons, maps, upgrade parts, recipes and hints stay in each world for each player (v0.5.3: a weapon put in the bag by script froze one pick-up and came before both crashes of the playtest), nothing is handled while a scene runs here. Supplies: F9 "Supplies" = One shared world (default: picked up once, gone for both) or Each your own | bot test 2026-11-27: bot picked a herb, gone in the owner's game; bot's key item added to the owner's inventory |
 | Key items handed over by the story or used up on a lock / puzzle | `coop8_items.lua`: the KeyItem part of the inventory compared every 1 s in play; `ikey + <id> <n>` (friend adds it unless held or ever held), `ikey - <id>` (friend's copy taken out); re-sync sends every key item held | bot-tested 2026-11-27 night: use-up, gain and re-sync each mirrored in the other copy, no bounce |
 | Discarded items go to the friend (Discard to give) | `coop8_items.lua`: Village lets only ammo be discarded (item data: `BasicSpec.CanDiscard` true for the Bullet items only). The real Discard (context menu > Discard > "Discard item?" Yes) runs none of the `GUIInventory` discard methods a hook could see, nor `Inventory.removeItem`; at the Yes the entry is marked `isReserveOnRemove` / `IsHidden` and it goes when the inventory closes. So while the inventory shows (`GUIManager.isShowingGUIInventory`, 5 looks a second): the discardable items' totals at opening and each entry marked; once closed, an item's discard is what was marked, at most what left the bag. Event `idrop <token> <item> <count> <x> <y> <z> <chapter>` (only while the friend is linked); answers `idropok <token> got` at once, then `ground`, `bag` or `back`. The friend's game puts it on its ground at our spot with the game's enemy-drop call (`ItemSpawnInfoHolder.RequestEnemyDrop`) when the chapter is the same, the spot is within 30 m, one area's drop pool is loaded with an unused one and fewer than 3 of ours lie there; a drop not out in 3 s is taken back on its slot (`IsRequestEnemyDropCancel`, `cancelRequestOption`, `ResetRequestEnemyDropCancel`) and goes to the bag; the bag is `createAndAddItem` on the game's update (like key items) when `Inventory.canAddItem` says it fits. A full bag or a non-supply comes back to us; a drop never acknowledged comes back after 90 s of the friend being there; an acknowledged one never by itself. A joining game sends and answers drops (and its character) too (`coop8_join.lua` ALLOW). Enemy-drop slots (`ItemSpawnInfo_EmDrop_NN`, in ItemSet folders) are left out of `ipick` now: the same slot name holds different drops in the two games | bot-tested 2026-11-30: `t_drop_rules`, `t_drop_recv` (ground / bag / far / other chapter / key item / repeat / full bag), `t_drop_send`, `t_drop_back`, `t_drop_cancel`, `t_join_allows`, `t_drop_e2e.py`, and `t_discard_ui.py` with the real inventory and real keys (30 bullets discarded in B were in A's bag); reviewed (the review's give-back and join findings fixed). The village start's drop pool has no ammo, so there ammo goes to the bag |
 | Following the friend between chapters | by playing on only (see Chapter changes); forward only | bot-tested 2026-11-29 |
-| Cutscenes the friend starts | `coop8_story.lua`: a scene is sent only once it runs and can be skipped (v0.5.3: a book, Rose's crib or carrying her stays the player's own); replays the friend's scene here: never one this game has played; since 2026-11-29 always (no distance limit), the player pulled to the friend and this game's story caught up first, never into another chapter's scene; skipped after 120 s if still running | `t_scene_rule` (the decision; not walked through again) |
+| Cutscenes the friend starts | `coop8_story.lua`: a scene is sent only once it runs and can be skipped (v0.5.3: a book stays the player's own; since 2026-12-21 Rose is the host's alone to carry, and the crib scene is the host's, replayed for guests: see "The opening with Rose"); replays the friend's scene here: never one this game has played; since 2026-11-29 always (no distance limit), the player pulled to the friend and this game's story caught up first, never into another chapter's scene; skipped after 120 s if still running | `t_scene_rule` (the decision; not walked through again) |
 | Breakable crates | `coop8_gimmicks.lua`, event `crate <name@x,y,z>` when the LIVE crate's tree goes to "Broken" (crates are pool objects: a stale copy can stand on the same spot); the other game breaks its live crate the knife's way (`PhysicsRigidbody.startBreak`: pieces, drop, spot finished), now or once it is live; re-sync sends every crate broken this session. The drop is an item placement, shared by `coop8_items.lua` | bot-tested 2026-11-29 (`t_crate_live`: send, receive, what's drawn; spot stays finished after leaving and coming back) |
 | Hanging item cages (`sm83_207` at `PropsSpawnInfo_ItemBoxHangingCage_<n>` spots) | `coop8_gimmicks.lua`, event `cage <chapter>/<folder>/<spot>` (the chapter folder from the spot's folder path, then the folder's name and the spot's name: the same in first and third person, and kept apart from a later chapter's copy of the village, which can reuse the names) when a cage spot's `PastSpawnItem` turns true between two looks in play (its cage fell, broke and dropped its supply). The other game notes it, and once its cage hangs there, it is in play and settled after a load, hits it with the game's manual damage (`PropsDamageController.addManualDamage` from its player): the cage falls, breaks and drops the same way, 40 m away too; again every 5 s until it is broken, for up to 30 min (a re-sync starts the wait again). More hits while a cage falls change nothing (measured). Nothing is sent back while the friend's break is on its way. `PhysicsRigidbody.startBreak` (the crates' way) shattered a cage in the air and, 40 m away, left it half-broken (no supply, spot not done). Re-sync sends every cage broken this session. The supply is an item placement, shared by `coop8_items.lua`. Not sent: a cage broken in the half second before a chapter change's transition | bot-tested 2026-11-30 (`t_cage_send`, `t_cage_recv`, `t_cage_pending`, `t_cage_resync`; live: a cage broken in bot A came down in bot B's game 1 s later, and again when B reloaded its save); reviewed. Not tried: a real gunshot or explosive (the bots can't aim up), a later chapter's village |
 | Key items placed in puzzles (the village gate's crests) | `useslot <gate@x,y,z/slot>`: an item-use slot (`app.ItemUseCheckParam` under a set model) reached Success, the other game runs RemoveItem -> Success; `prog <gate@x,y,z/picture> <n>`: the crest picture's progress. With every slot placed the gate opens by its own flow (colliders switched). Forward only; re-sync | `t_useslot`, `t_pe_noback`, walk test through the gate; owner walked both bots through 2026-11-29 |
 | Catching up after one game loads a save | that game says hello once settled, the friend answers with its whole state (forward only) | bot B reloaded an older save: the gate the friend had opened opened again by itself |
 | Boss fight: Moreau (Chapter2_4) | same as enemies: `ehp` health, `ekill` death, AI run by one game (host on ties) | bot-tested 2026-11-28: damage from either game matched in both (22400, 19400), a kill in one killed it in both, same story steps and death scene in both |
-| What the friend carries (the baby at the start of the game) | `coop8_carry.lua`: `wcarry ...` with the carried object's meshes, joint, bank and clip; built on the friend's body (face animated with the body's bank); poses re-sent on re-sync | bot-tested 2026-11-28, screenshots of both games |
+| What the friend carries (the baby at the start of the game) | `coop8_carry.lua`: `wcarry ...` with the carried object's meshes, joint, bank and clip; built on the friend's body (face animated with the body's bank); poses re-sent on re-sync; since 2026-12-21 only the host carries Rose (guests' arms stay empty, their own Rose hidden) | bot-tested 2026-11-28, screenshots of both games; `t_rose_host_only.py`, `t_carry_host_only` |
 | Going down (revive) | `coop8_revive.lua`: the downed player falls (clip 800) and sits on the ground (clip 305 held on frame 3, like Molded Together's sitting pose in RE7), in their own game and on their body in the friend's game; standing again on `up`. v0.5.3: a lycan's kill grab is an event action on our player (app.EventActionController, owner ch1300g54_00_EventPlayerWork) that never ends once its game over is refused; the action active when we go down is ended with EventActionController.endForceActiveTask() when we get up (owner 2026-11-30: "It didn't actually bring me up"). v0.5.4: a game whose player is gone while down (a load) sends `up`; a friend's down with no `up` / `gameover` for 100 s is dropped every frame and before our own fatal hit (it was checked only when we went down, which a friend's down prevents: bot B kept bot A down 10 min after A loaded a save, A's body sitting, B's revive off) | bot-tested 2026-11-28 with screenshots; 2026-11-30 `t_revive_grab.py` in the barn fight (third person: grabbed down by the lycans, up, the action ended, walking again 0.94 m; before the fix 0.00 m on clip 0); 2026-12-01 `t_revive_lost_up` (fails on the old behaviour: no `up` sent, a 105 s old down held) |
 | Lycan grabs, seen by the other player | The grabbed player's body: the pose stream, as on ladders (their main joints, 15 times a second, while the grab's controller ch01_0000_ch1301gNN_00_A drives their layer 0). The lycan: while an event drives its layer 0 (a grab: Jacked, on the grab's own bank 0 clip 0, which the other game can't play: the grab's list is loaded only where it runs, and its own bank 0 clip 0 is another clip) the game that runs it sends its pose (`epc <id>` lines since v0.5.6: offset and hip positions, 25 joints' rotations at 7 characters each, ~270 bytes against 738 written out as `ep`, which a v0.5.5 game sends and is still read; at most 2 a snapshot, the nearest its player: with the grabbed body's packed pose and the lycans' "e" lines, nearest first, a grab's snapshot fits one unreliable Steam packet unless a big fight's "e" lines fill it), and the other game puts it on its copy just before drawing (after a scan of its own that frame, not while loading) and leaves the copy's own clips alone; its copy follows it to the grab (the stuck-copy warp above). Both poses are blended (owner 2026-12-01: "the animations for the other person being grabbed appear jittery"): kept with the friend's clock and put on as they were at the moment the friend's body is drawn (0.15 s behind, like its place), between the two around it, instead of stepping 15 times a second. After the grab, the lycan knocked back plays its own clips again, with its roar layer mirrored (see the row above: it used to slide on, frozen and sunk into the ground) | bot-tested 2026-12-01 in the barn fight, A grabbed by g40, g46, g52, g65: `t_grab_view.py` 4/4 (compared at the moment B draws: B's copy of A's body within 2 degrees of A's, median of the worst joint; the lycan's copy within 3 degrees and 0.03-0.59 m of A's lycan; before: the copy on its roof 11-12 m away, 87 degrees off), `t_ghost_pose_smooth` and `t_puppet_pose` (a pose stepping 15 times a second shows in between in 68-74% of frames; before 0%), `t_pose_interp`, `t_enemy_pose_fmt` (v0.5.6: the packed line out and back, rotations within 0.043 degrees, 269 characters), `t_enemy_unstick`; `t_grab_view.py` now also prints the snapshot sizes while grabbed, but wasn't run again with `epc` (the bots' newest save is no longer the barn fight, 2026-12-01 night). Not seen in a playtest yet; other enemies' grabs (castle, factory) go the same way but weren't tested |
 | Enemy hits and deaths, seen by the other player | A copy our player hits: the damage goes to the friend's game ("ehp"), its enemy reacts there, and the reaction plays on our copy from its lines. A copy that dies, by our hand or the friend's ("ekill"), stays a copy for its death: the game that runs it sends a dead enemy's lines for 8 s (a lycan's body is taken away after about 2 s), and our copy plays the same death clips (bank 1200), lying down where the real one does; it is given back once they stop. Every death is sent but one the friend's own "ekill" made (a kill within 2 s of applying the friend's damage wasn't: when you both shot the same lycan, the friend's game kept it alive - running and attacking in one game while dead in the other, or standing up again after its death); a dead enemy's lines carry " D", so a copy whose kill never came dies too; a kill that came while this game couldn't look is applied once it can; a re-sync sends the kills again; and a dead copy still shown alive by the friend's lines sends its kill again, and is let go after 10 s. Before (2026-12-01): a copy our player killed died with its AI off, the game's death (its dead action) never started on it, and it stood frozen on its last clip (hip 1.02 m above its feet) while the real one lay down in the friend's game | bot-tested 2026-12-01 in the barn fight: `t_barn_hits.py` 12/12 (B hits and kills one, A kills another: the hit's health and reaction on both within 0.5 s, both deaths' clips on our copy within 0.5 s, both down - hips 0.20/0.21 m above the feet - 0.02-0.04 m apart; A hits and B kills 0.3 s later, B hits and A kills 0.3 s later: dead in the other game 0.15 / 0.17 s after - never before). Not seen in a playtest yet; other enemies' deaths (castle, factory) go the same way but weren't tested |
@@ -291,6 +291,204 @@ Left for the owner to decide (not built): one kit record across playthroughs (C2
 supplies it picked since the checkpoint (C9), a former guest handing out its own world (D8), a friend's party list
 in direct play (E15), the guest keeping its own key items in the host's world, parties of 3-4, the DLC.
 
+## The co-op lobby (bots, 2026-12-21, in v0.5.20)
+
+In a session the main menu's Co-op page is the session's lobby: who is in it (name, character, view, Ready) on the
+left and standing in the castle's main hall as their characters. Measured on the bots:
+
+- Who's in a session: Steam's lobby member data (SetLobbyMemberData / GetLobbyMemberData) carries each member's own
+  look, view, ready, difficulty and mod version (CoopNet "session me <key> <value>"; each member writes only its own).
+  It reaches the others within ~3 s on real Steam (bot B). coopnet_session.txt has one memberN line per member and
+  self=. The host's difficulty reads empty at the main menu (getDifficulty has no named value there).
+- Ready: a guest picks Ready; a host's start (the page's or the game's own Continue / Load Game / New Game) is held
+  while someone isn't, with "Start anyway". lobbystart carries the anyway flag as a 4th field; v0.5.19 reads only the
+  3-field line, so both are sent (one start: the same stamp). A guest that wasn't ready stays at the menu, sees "is
+  playing" with the host's chapter, and picking Ready there joins the game.
+- The menu's field: no character's files are loaded at the main menu, Ethan's third-person ones included; a body is
+  built once a probe object with each of its meshes has joints (about 0.3 s each, one character asked for per second,
+  10 s then Ethan). The stand clip (bank 0, clip 10) binds a frame or two after the bank is set up; the body stays
+  hidden until it does.
+- Only the lobby page has the field: the game's own main menu, in a session or not, keeps its own camera, logo and
+  list (owner 2026-12-21). The menu's own camera looks about 44 degrees up at the scarecrow: nothing on the ground
+  shows. While the lobby shows, the mod holds its own camera (the menu's place raised 1.4 m over the tall grass,
+  heading -180 near the menu's own -145, 12 down, FOV 50: the snowy path by the fence) after LateUpdateBehavior and
+  again before BeginRendering (set before the late update, only the FOV held), and gives the menu's back exactly.
+  Turned the other way (heading 30, first try) the view showed the scene's unbuilt back, its textures missing.
+- Pictures in the game's own GUI: via.gui.png.createPngTexture(bytes) and via.gui.Texture.setPngTexture draw a PNG.
+  A GUI parent takes only one unnamed element of ours (a second addChild returns false); a made element can't be
+  named (no setter; copyProperties doesn't copy the name) and a Texture holds no children: the four view icons hang
+  one under each of four menu panels (main, main/c_bg_main, main/c_layout, main/c_layout/c_ver).
+- The lobby's place is the castle's main hall (owner 2026-12-21: flat ground, "the main room of the castle"; on the
+  menu's path everyone's feet were in the slope), coop8_lobbyscene.lua. The menu's scene holds the game's chapters as
+  folders, all off: `Chapter` > `Chapter2_2` > one folder per room. `via.Folder.activate` loads one once its parent is
+  active: the hall's two rooms (`st11_Env/st11_016_MainHall_In2F`, `st11_017_MainHall_Pr2F`) are up 0.8 s after the
+  lobby opens, at the game's own coordinates (floor y -8.70). Its lamps are in
+  `Chapter2_2_Light/Area02_time/Area02_morning/st11_017_MainHall_Pr2F` (15 lights, 2 cube maps), there but not drawn
+  until that folder's DrawSelf is true (the game switches it by where the player is); the same for the room's light
+  probes (`Area02_Probe_morning/st11_016_MainHall_In2F`). The menu's snow is one object,
+  `effect_snow`, that follows the camera: hidden while the hall is up. `deactivate` on Chapter2_2 takes all of it out
+  within a frame; "Chapter" is put back off at the menu. The screen is black while it loads.
+- The hall's light (owner: with the menu's lights left on it was "a little too light"): the menu's own outdoor light
+  (its moon `DirectionalLight_n`, sky light and probes: `MainMenu/MainMenu_<time>/Light/<x>/Area01_Common_<time>` and
+  `MainMenu_probe_<time>`) isn't drawn while the hall is up. The hall's lamps alone read near black at the menu's
+  exposure (tone mapping EV 3, white point 7-15; the castle in play has white point 2-5), so the camera's
+  `via.render.ToneMapping` gets EV 0.8 and white point 2-5 just before BeginRendering each frame. Set from
+  re.on_frame it doesn't hold: `app.ToneMapController` writes its own values every late update, which is also what
+  puts the menu's exposure back the frame after the hall goes. Only Morning seen on the bots: where those folders
+  aren't found, the menu's light and exposure stay.
+- The light on the characters in the hall is its light probes (`via.render.LightProbes` in the probes folder,
+  Intensity 1.0), not its lamps: with each lamp, the castle's sun and the camera's assist light switched off in turn a
+  character's brightness didn't change; with the probes off it halved, the hall behind unchanged (its own light is
+  baked). Owner: Rose "a little over exposed", the front light "a bit softer": Intensity 0.75 while the lobby is up.
+  The object is made anew with each load of the folder (1.0 again); it is set back before the folder goes all the same.
+- The lobby's characters gesture now and then (owner 2026-12-21: the shiver and the look at the hands). The player
+  banks hold the story's first-person reactions as whole-body clips: Ethan's (Heisenberg plays Ethan's) 9080
+  `General_1040_Stage_Reaction_Cold` and 1010 `..._Dollhouse_A`; Rose's 1010 only; Chris's neither (8670 `..._Shake_A`,
+  a shift of weight, for him). Read from each body's bank (`getMotionInfoByIndex`), one body at a time, blended 20
+  frames in and out of the stand loop; a one-shot clip stops on its last frame. `t_stage_idle`.
+- A page shorter than the game's list scrolled with the mouse wheel (owner 2026-12-21: "Online Store" under the
+  lobby's lines, "Start the game" gone for good): `via.gui.ScrollList` counts its entries by ItemMax for its own
+  `next()` / `prev()`, its rows in use by ItemCount; both are now the lines shown. `t_menu_wheel`.
+- The game starting with the hall up: every `SceneTransitionManager.request...Jump` (10 of them) is hooked and the
+  hall is let go in that call, before the game loads its own chapters (t_lobbyscene_start.py: the castle's own
+  chapter and another). Where the hall can't be loaded (8 s), everyone stands by the menu's path as before, each on
+  the terrain's height (`via.physics.System.castRay`; the path slopes sideways).
+- Native GUI lessons (coop8_lobbyui.lua): `a:copyProperties(b)` writes a's properties ONTO b (a new text's plain look
+  went onto the game's menu rows); an element made and let go in the same frame crashed the game seconds later in
+  unrelated code (twice): every element is kept referenced 2 s after it is taken off. Draw order is by Priority.
+- The menu's list (main/c_layout/sl_list) can be moved: its rows' click zones (MouseHitController units' hitArea) move
+  with it. The logo is main/c_intro ("resident evil" is c_logo, "VILLAGE" its sibling title).
+
+To check in a real two-player session (the bots can't: one Steam account, stood-in members, Morning only):
+
+1. Host a session, friend joins: within a few seconds both stand in the castle's hall with the right name, character,
+   first / third person icon and Host / Ready / Not ready, in both games. Everyone's feet are on the floor.
+2. The hall: lit by its chandelier and lamps, no snow indoors, nothing flat grey or untextured (the armour by the
+   wall), at whatever time of day your menu shows. Opening the lobby: black for under a second, then a fade in.
+3. Change your character on the lobby's page: your body changes in both games.
+4. The friend picks Ready, then Not ready: the tag over their head and the card ("Waiting for ...") follow.
+5. Start with the friend not ready: the page says who; Start anyway starts for everyone, Back waits.
+6. Continue, Load Game and New Game from the lobby, each once: the game loads as usual (no hall left behind, no
+   crash), both arrive together. One of them into a castle save (the hall's own chapter).
+7. Leave the session, and Back out of the lobby: the game's own main menu is as it always was (scarecrow, snow, its
+   own list and fonts). The plain Co-op page (no session) is as before too.
+8. A friend on an older version of the mod in the lobby: they can't pick Ready (their menu has no such line); Start
+   anyway is how you start with them, and their game follows as it did before.
+
+## Found and fixed in the night of 2026-12-22 (bots, in v0.5.20; most were in v0.5.19)
+
+- Enemies with the same name in one place shared one id: the wrong one could die or be left standing in the friend's game. They are
+  numbered in the level's order now, the last one of a kind as "#2" so v0.5.19 means the same enemy (`t_enemy_ids`).
+- An enemy the friend had finished off could stand up again in the other game (`t_done_copy`).
+- Two doors with one name in one place: the switched-off one was followed, so opening or unlocking the other wasn't shared
+  (`t_door_twins`).
+- The world check wrote a line for every record only the friend's game had, hundreds at a time; now one line per kind (`t_check_log`).
+- Restart (after a death) in a New Game the guest had followed loaded the guest's own old save instead: another chapter, 495 m from the
+  host, with their old bag. It asks for the host's world now, like joining does. In the released mod; seen live before the fix
+  (`t_new_restart.py` 3 of 9, now 9 of 9; `t_nosave_retry`).
+- The co-op save of a guest who had followed a New Game was filed under the host's display name, not their Steam ID, so it wasn't found
+  again at the next join (a name with a space lost it altogether). Filed by Steam ID; entries under a name are moved over when that host is
+  met again (`t_coopsave_host`). In the released mod.
+- That Restart, with an older co-op save of the same host on the disk, took the older save up as this game's: its checkpoints and its
+  Lei and weapons record would have been written over. It stays without a save till one is made (`t_coopsave_host`, `t_nosave_retry`).
+  Found by the review of the Restart fix, before any release.
+- A cutscene of over 120 s that one game played for the other was skipped in both games by the mod's own watchdog. It looks at the scene's
+  cut now and skips only one that stands on the same cut for 120 s (`t_scene_rule`). In the released mod; seen in Shadows of Rose's
+  prologue (a 130 s scene).
+- A friend's cutscene that arrived while this game was loading, or while one of its own was running, could be played before this game's own
+  story started it, and that story then stood still. It waits for the load or the scene, and 1.5 s more (`t_scene_rule`,
+  `t_rose_prologue.py`: both games through the prologue, every scene in full). The main story's opening runs the same in both games
+  (`t_opening.py`, watched to the first walk with Rose).
+- "Your friend is in a later chapter ... Load the host's world" came up when both were in the same cutscene and one game changed chapter
+  2 s earlier. Two who were together are told only after 20 s apart with no scene running (`t_join_hostchapter`).
+- Reading the friend's data while it was being written could, very rarely, give half old and half new text: read twice and compared now
+  (`t_link_files`).
+- REFramework is nightly-01480 now (owner's yes, 2026-12-22; before: nightly-01433, which can free the game's objects while they are in
+  use: 7 crashes of 7 in a stress test, none with the new one; likely the barn crash, not proven). Updating from v0.5.19 replaces the old
+  one without asking (`dev/test_installers.py`; done once with the real old file on a bot).
+- The lobby: your own view icon can be clicked to change between first and third person (`t_lobby_view_click`). Mouse only.
+
+## The opening with Rose, the first village door, the cutter gate (bots, 2026-12-21, in v0.5.20)
+
+Owner, 2026-12-21: "only the host should hold baby rose and only he should get the little cutscene while walking up
+the stairs but the other players hear it and have that flag checked"; "the first door you open in the village seems
+to be really scrippted and isn't fully sync'd and for the gate you use bolt cutters on my friend didn't see the bolt
+cutters when I opened the gate and then after it still showed the chain on the gate when I cut it but he could still
+open it".
+
+- **Rose** (`coop8_carry.lua`, "Only the host carries Rose"): a guest's game still wants her carried (the story asks
+  for it), and the mod ends the hold at once: empty arms, the guest's own Rose hidden, the host's drawn on the host's
+  body. The two fussing zones (the foot of the stairs, upstairs) answer only the host; the host's game tells guests
+  when each fired (`wfussed x y z`: the guest's zone is switched off, the flag the game keeps) and passes Rose's
+  sounds on (`wcsnd`). The crib is the host's to use; its scene is replayed for guests with Rose lent to them for it.
+  A guest gets Rose back if the host is gone for 5 s or the guest leaves the session.
+  `t_rose_host_only.py` 17 of 18 four times on fresh bots. The miss each time was the test's: a bot warped into the
+  middle of the upstairs zone doesn't fire it (stood there up to 75 s); it fired each time as the host moved on to
+  the crib. The check now sends the host through it: 17 of 17 (21:15; the guest's half of that check - "its upstairs zone goes off with the host's" - did not count, the guest's zone was already off; the stairs zone shows that path). The bots are muted: sound is checked by trigger
+  counts.
+- **The first door** (`sm81_051_WoodDoor_00_Door_EventOpen4`, `coop8_gimmicks.lua` "Scripted doors"): the pushing
+  game's door opened, the friend's stayed shut. The door is two objects: the door, and under it its drawn leaf, which
+  the slow push plays on. The friend's game got neither the leaf's motion (no interaction or save marker of its own)
+  nor the door's finished logic (held back as a "passage": its event carries the player 2.9 m through the doorway).
+  Now such a leaf is a shared prop and a door's logic goes to the friend at End. `t_door_event.py`: the friend's leaf
+  plays the same 280-frame clip in step (frames 13..146 over the first 3 s), swings to 98.6 degrees, the friend's own
+  player is never taken or moved.
+  From End on the door is an ordinary one in both games (the leaf is hidden, the door drawn): unlocked, it opens
+  when walked into. Checked with a real key in the friend's game after the push: shut -> pushed -> open, the player
+  inside, no event. `t_door_event.py` 11 of 11 on fresh bots (10 of 11 once, the old check "the friend's door was
+  seen open": see next line), 12 of 12 with `keys` (the test file itself, 2026-12-21 21:09) and 11 of 11 with B pushing.
+  Not the same: the moment after the push. The pushing game's door ends held open by its event or as an open
+  ordinary door (both seen, cause unknown); the friend's is shut when the leaf gives way to it, and opens for a few
+  seconds only in the second case (then shuts by itself like any door a friend opened). So the friend sees the push,
+  then a shut door. Both games put the door back to untouched when the area is left and loaded again (the game's own).
+- **The cutter gate** (`sm81_154_FenceGate_00_DoubleDoor_CutOpen`, `coop8_gimmicks.lua` "Slots whose use is an event"):
+  reproduced as reported. Its slot had no id (it sits straight under the gate), so nothing was sent; the doors came
+  unlocked through their own states and the chain stayed. Now: the chain (a leaf under the left door) plays the cut
+  in the friend's game in step, and when the cutting game's slot ends the friend's is ended too (`slotend`), which
+  hides the chain. The friend's game is never set to the slot's Success: that takes its own player to the gate.
+  The cutters (`sm90_056_ChainCutter_00_Set`, "The tool of a prop's event" in `coop8_gimmicks.lua`): a hidden child
+  of the chain with no clips of its own. In the cutting game the event moves it onto the chain and plays clip 0 of
+  the chain's own list on it (`sm90_056_Event_Cut_Chain`), frame for frame with the chain. The friend's game now
+  shows a copy built by the mod (the cutters' mesh, a clip bank of its own with that list; the game's own cutters and
+  their banks are not touched), at the chain, on the chain's frame, hidden again when the chain's clip ends. The rule
+  is by name (a hidden child whose id + the state's name is a clip in the prop's list), so it is not tied to this
+  gate; only this gate is tested. Seen in a picture from the watching game (`dev/shots/cutters_in_friends_game.png`).
+  `t_cut_gate.py` 18 of 18 with A cutting and 18 of 18 with B cutting, each from two games at the title
+  (`t_tool_clip_rules` 10 of 10). A game that loads the area after the cut gets the gate already cut (seen once, by
+  accident: a bot restarted next to one that had cut it).
+  Not the same: in the cutting game the cutters show 0.4 s before the clip and 0.5 s after it, moving in from where
+  the player holds them; the friend's copy shows for the clip only. The friend also keeps the cutters in the bag
+  after the cut (not looked at).
+- **First person**: a first-person friend's shell-by-shell reloads, thrown explosive and grip / ammunition change now
+  have their third-person clips on the body (`FP_SLOTS`, `t_fp_slots` 24 of 24). The poses of scripted moves
+  (ladders, pushes, crawls) are the move's own clip now, not the first-person game's camera-turned pose: a
+  first-person game sends no pose in a move (`coop8_ghost_pose_send`, `t_pose_send_rules` 9 of 9; live with a
+  first-person actor `t_jack_smooth.py` 6 of 6, with a third-person actor 10 of 10; numbers in the row "Interactions
+  seen on the friend's body"). Checked on one move, the shelf push; ladders and crawls use the same path but were not
+  run. A mine being set has no third-person clip.
+- **Pace by view** (`coop8_pace.lua`, `pace_keys.py`: a real W / W+Shift held 3 s on one straight lane, A in first
+  person, B in third; `results/pace_runs.txt`). First person / third person as the game has it / third person now:
+
+  |  | first | third (game) | third (now) |
+  |---|---|---|---|
+  | walk, top m/s | 2.61 | 2.62-2.63 | 2.62 |
+  | walk, s to 95% of it | 0.27 | 0.23-0.27 | 0.29 |
+  | walk, m in the first second | 2.25 | 2.25-2.28 | 2.20 |
+  | walk, stop s / m | 0.24 / 0.18 | 0.15 / 0.06 | 0.26 / 0.21 |
+  | sprint, top m/s | 4.10-4.13 | 4.08-4.11 | 4.11 |
+  | sprint, stop s / m | 0.26 / 0.28 | 1.36 / 0.71 | 1.38 / 0.76 |
+  | sprint, m in all | 12.2 | 13.5 | 13.4 |
+
+  The pace was already the same. Third person started and stopped a walk quicker by two settings (AccelSec 0.20,
+  DeccelSec 0.10 against 0.25 / 0.25): the mod now sets first person's values in a third-person game, and a walk
+  measures the same in both views. The pace fully under water is set to first person's too (0.5 -> 0.35), from the
+  settings alone: not measured in water. `t_tps_pace` passes in both views (set, put back, set again).
+  **Not matched: the stop from a sprint.** Third person keeps its pace 0.2 s longer after the key is let go and takes
+  1.4 s to stop, ending 1.3 m further than first person; the two settings don't change it (measured), it is the
+  third-person stop animation's own travel. Matching it means cutting that animation's travel (feet would slide) or
+  making first person slide on: the owner's call, not done. Sideways, backward and aiming were measured 2026-12-01
+  (same pace; aiming set to first person's then) and not again.
+
 ## Playtest 2026-12-19 (v0.5.17, the owner hosting in third person, the friend in first person; not released)
 
 Found in the two players' logs and fixed on the bots; each fix has a test that failed first.
@@ -435,6 +633,19 @@ owner), jogs when far, teleports when 30 m behind, on another floor or stuck 4 s
 | Bad connection (150 ms lag, +/- 50 ms jitter, 5 percent loss) | Bot-tested with CoopNet's link simulation (`udpSim` in the config, dev only; since 2026-12-02 it sends a packet over 1,200 bytes the reliable way, as Village's Steam does: before, big snapshots went through it as quick packets and their stall never showed on the bots): short drop back as guest 18 s after returning; long catch-up from a Chapter 1 save over 33 s after reaching the host's chapter, 2 m from the host. Lag can make both games say hello twice: the joiner asks for everything twice (harmless). |
 | Long session (90 min, bad connection) | Bot-tested: 8 drops (5 short, 3 long restarts), every join finished as guest beside the host, no mod errors, no crash; game and Lua memory flat (Lua 3 MB). |
 
+## Performance (2026-12-22, in v0.5.20)
+
+Bot A, third person, slot 3 in the village, bot B linked, 60 fps, `dev/bottest/profile.py` and `profile_deep.py`:
+
+| | November | Before tonight | Now |
+|---|---|---|---|
+| Whole mod, per frame | 4.27 ms | 3.54 ms | 2.56 ms |
+
+- The link's files are kept open and written in place (`coopnet_tx.dat`, `coopnet_rx.dat`; the .txt files stay as the
+  fallback for an older half): the friend's data also arrives up to 33 ms sooner.
+- The props' tree list is checked again an eighth per look; the re-sync of props takes turns (270 ms in one frame before,
+  1 ms now).
+
 ## Performance (2026-11-30)
 
 Owner: "can you also make the game more optimized". Measured in bot A (third person, slot 3 in the village, bot B
@@ -456,7 +667,8 @@ grown since.
 - What is left: the link's files, about 1.7 ms per frame (coopnet_tx.txt written and coopnet_rx.txt read 30 times a
   second, about 1 ms per file operation); only CoopNet and the scripts talking without files would remove it. The
   enemies' id refresh (every 5 s, about 6 ms) and their per-frame safety scan (0.45 ms) are as they were.
-- Found 2026-12-02 (bots; not fixed yet): answering the friend's hello (joining, rejoining, a CoopNet restart)
+- Found 2026-12-02 (bots; fixed since: the lines go out in one write, `coop8_send_events`; the props' part of it, 270 ms
+  in one frame, takes turns since 2026-12-21): answering the friend's hello (joining, rejoining, a CoopNet restart)
   freezes the answering game for about a second. Each re-sync line (184 in the barn save) goes through
   `coop8_send_event`, which rewrites the whole coopnet_ev_out.txt (up to 200 lines) and logs the line: about
   4.5 ms each, all in one frame (bot B: one frame of 1.1 s, 1.3 s after bot A's CoopNet restarted; none in 3

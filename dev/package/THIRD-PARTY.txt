@@ -1,9 +1,9 @@
 Third-party software
 
 In the bundled folder
-  bundled/REFramework.zip and bundled/csharp-api.zip are REFramework's official nightly-01433 build (commit
-  d4611aef1d63effd3a736bdf9404ea702428017d), unchanged, from
-  https://github.com/praydog/REFramework-nightly/releases/tag/nightly-01433-d4611aef1d63effd3a736bdf9404ea702428017d
+  bundled/REFramework.zip and bundled/csharp-api.zip are REFramework's official nightly-01480 build (commit
+  d8f215acbb7c69edfe959a8c60730f6910b12e52), unchanged, from
+  https://github.com/praydog/REFramework-nightly/releases/tag/nightly-01480-d8f215acbb7c69edfe959a8c60730f6910b12e52
   What for: the mod loader. The installer puts its dinput8.dll and its C# add-on (csharp-api.zip) next to
   re8.exe; the mod's scripts run inside it. The installer checks both files' SHA-256 before using them.
 

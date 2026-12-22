@@ -377,7 +377,7 @@ G.friend_parts = nil        -- the friend's own body's mesh parts ("gparts"), ke
 local LOOK = { key = "ethan", res = {} }
 
 local function destroy_ghost()
-    for _, go in ipairs(G.objs) do pcall(go.call, go, "destroy", go) end
+    for _, go in ipairs(G.objs) do if coop8_alive(go) then pcall(go.call, go, "destroy", go) end end   -- (a load took the others)
     G.objs, G.root, G.rtr, G.motion, G.layer, G.cur_clip = {}, nil, nil, nil, nil, nil
     -- the legs' clip memory goes with the body: kept, a body built again jogged on for STANCE_HOLD while the friend
     -- walked, and took its first clip as a change of direction (review 2026-12-02, t_ghost_rebuild_stance)
@@ -386,6 +386,15 @@ local function destroy_ghost()
     G.banks, G.bank_types, G.bank_kind, G.hold, G.hold_wait = nil, nil, nil, nil, nil
 end
 coop8_ghost_destroy = destroy_ghost
+-- Is the body still there? One that went with its folder (a load, an area let go of) is forgotten, and built again in
+-- play: before, it was called on for good and the friend stayed invisible (review 2026-12-21).
+function coop8_ghost_there()
+    if not G.root then return false end
+    if coop8_alive(G.root) then return true end
+    log("the friend's body went away with its folder: built again")
+    destroy_ghost()
+    return false
+end
 -- For coop8_weapons.lua: the friend's body (root object) and whether it is shown right now.
 -- (playtest 2026-12-19) The friend's body is built only once our game is settled in play: built while the friend's
 -- game was still loading the host's New Game, its standing clip never bound and it stayed hidden for 30 s. In every
@@ -397,7 +406,7 @@ function coop8_ghost_bind_giveup(t_build, now)
     return t_build ~= nil and now >= t_build and now - t_build > coop8_ghost_BIND_GIVEUP
 end
 function coop8_ghost_body()
-    if coop8_ghost_gen ~= GEN or not G.root then return nil, false end
+    if coop8_ghost_gen ~= GEN or not coop8_alive(G.root) then return nil, false end
     return G.root, G.shown == true
 end
 -- For coop8_marker.lua: where the friend's body stands as drawn (its smoothed place) and its head joint's position,
@@ -908,11 +917,11 @@ end
 local SELF = { key = nil, objs = {}, res = {}, player = nil, off = {}, wait_t0 = 0, probe_t = 0 }
 local function self_show_ethan()
     SELF.hiding = false
-    for _, m in ipairs(SELF.off) do pcall(m.call, m, "set_Enabled", true) end
+    for _, m in ipairs(SELF.off) do if coop8_alive(m) then pcall(m.call, m, "set_Enabled", true) end end
     SELF.off = {}
 end
 local function self_off()
-    for _, go in ipairs(SELF.objs) do pcall(go.call, go, "destroy", go) end
+    for _, go in ipairs(SELF.objs) do if coop8_alive(go) then pcall(go.call, go, "destroy", go) end end
     SELF.objs, SELF.key, SELF.player, SELF.face, SELF.rtr, SELF.show_t, SELF.in_scene, SELF.hair = {}, nil, nil, nil, nil, nil, nil, nil
     SELF.head, SELF.head_hidden = {}, false
     self_show_ethan()
@@ -921,6 +930,7 @@ coop8_ghost_self_off = self_off
 pcall(re.on_script_reset, function()
     if coop8_ghost_gen ~= GEN then return end
     pcall(self_off)
+    pcall(destroy_ghost)          -- ("Reset scripts" left the old body standing beside the new one, review 2026-12-21)
 end)
 -- our player's third-person Ethan meshes off (kept, to be switched on again); again each frame if the game drew them
 -- (playtest 2026-12-19, "after most cutscenes ethan model would show back up and overlap") Taken only once, as a scene
@@ -948,7 +958,9 @@ end
 -- player clears it).
 pcall(re.on_pre_application_entry, "PrepareRendering", function()
     if coop8_ghost_gen ~= GEN or not SELF.hiding then return end
-    for _, m in ipairs(SELF.off) do if safe(m.call, m, "get_Enabled") == true then pcall(m.call, m, "set_Enabled", false) end end
+    for _, m in ipairs(SELF.off) do
+        if coop8_alive(m) and safe(m.call, m, "get_Enabled") == true then pcall(m.call, m, "set_Enabled", false) end
+    end
 end)
 local function self_ask_files(c, now)
     for _, r in ipairs(SELF.res) do pcall(r.release, r) end
@@ -1192,7 +1204,7 @@ end
 coop8_ghost_TYPE_ALIAS = { [300] = 100, [310] = 30 }
 function coop8_ghost_bank_alias(bt) return bt and coop8_ghost_TYPE_ALIAS[bt] or bt end
 function coop8_ghost_upper(clip, bank_type)
-    if coop8_ghost_gen ~= GEN or not G.motion or not G.change then return false end
+    if coop8_ghost_gen ~= GEN or not coop8_ghost_there() or not G.motion or not G.change then return false end
     bank_type = coop8_ghost_bank_alias(bank_type)
     local layer = safe(G.motion.call, G.motion, "getLayer", 1)
     if not layer then return false end
@@ -1271,7 +1283,7 @@ local function hold_retry(now)
     coop8_ghost_upper(G.upper_req)
 end
 re.on_frame(function()
-    if coop8_ghost_gen ~= GEN then return end
+    if coop8_ghost_gen ~= GEN or not coop8_ghost_there() then return end
     local ok, err = pcall(fade_upper, coop8_draw_clock())
     if not ok and not G.fade_err then G.fade_err = true log("arm fade error: " .. tostring(err)) end
     ok, err = pcall(hold_retry, os.clock())
@@ -1285,7 +1297,7 @@ end)
 -- pose underneath comes back when the gesture is over.
 local function plain_pose(c) return c == nil or (c >= 2000 and c <= 2036) end
 function coop8_ghost_gesture(clip, seconds)
-    if coop8_ghost_gen ~= GEN or not G.motion or not G.change or not plain_pose(G.upper_clip) then return false end
+    if coop8_ghost_gen ~= GEN or not coop8_ghost_there() or not G.motion or not G.change or not plain_pose(G.upper_clip) then return false end
     local layer = safe(G.motion.call, G.motion, "getLayer", 1)
     if not layer then return false end
     if not pcall(G.change.call, G.change, layer, 0, clip, 0.0, 6.0, 2, 0) then return false end
@@ -1302,6 +1314,7 @@ function coop8_ghost_gesture_active() return G.gesture_until ~= nil and os.clock
 re.on_frame(function()
     if coop8_ghost_gen ~= GEN or not G.gesture_until or os.clock() < G.gesture_until then return end
     G.gesture_until = nil
+    if not coop8_ghost_there() then G.gesture_prev = nil return end
     local prev = G.gesture_prev
     G.gesture_prev, G.upper_clip = nil, nil
     if prev then coop8_ghost_upper(prev)
@@ -1326,7 +1339,7 @@ local function put_list(path, bank_id)
     if not h then
         local r = safe(sdk.create_resource, "via.motion.MotionListResource", path)
         if r then r:add_ref() h = safe(r.create_holder, r, "via.motion.MotionListResourceHolder") end
-        if h then h:add_ref() LISTS[path] = h end
+        if h then h:add_ref_permanent() LISTS[path] = h end      -- (kept: add_ref alone let a kept holder go, 2026-12-15)
     end
     if not (db and h) then log("the friend's clip list isn't here: " .. tostring(path)) return false end
     safe(db.call, db, "set_MotionList", h)
@@ -1343,7 +1356,7 @@ local function put_list(path, bank_id)
 end
 -- An outside clip (an object-driven action: a layer-0 clip of the friend's from a bank of theirs other than 0, 1, 100)
 function coop8_ghost_ext(path, bank_id, clip)
-    if coop8_ghost_gen ~= GEN or not G.motion then return false end
+    if coop8_ghost_gen ~= GEN or not coop8_ghost_there() or not G.motion then return false end
     -- An event's clip (coop8_ghost_jack) keeps the body until "wjack -": the friend's game sends "wjack" before "wext"
     -- in a frame, so an outside clip ending as an event starts ("wext -") cleared the event's clip just set, and the
     -- event's own clip seen as an outside one (a jack bank with an id of its own) would have replaced it with a list
@@ -1371,7 +1384,7 @@ function coop8_ghost_jack(key, path, clip, move)
     -- the friend's move, for same_move (below): which controller, and whether the friend is in it or when they left it
     if key ~= nil then G.fmove = { key = move or key, on = true, t = os.clock() }
     elseif G.fmove and G.fmove.on then G.fmove.on, G.fmove.t = false, os.clock() end
-    if not G.motion then return false end
+    if not coop8_ghost_there() or not G.motion then return false end
     if key == nil then
         if G.ext and G.ext.bank == JACK_BANK then G.ext, G.ext_playing = nil, nil end
         return true
@@ -1585,9 +1598,100 @@ local function send_state(player, now)
     end)
     if coop8_test_pitch then pitch = coop8_test_pitch end     -- bot tests only (a bot's camera won't tilt when set)
     if coop8_test_yaw then yaw = coop8_test_yaw end
-    fs.write("coopnet_tx.txt", string.format("S %d %.4f %.4f %.4f %.4f %.5f %.5f %.5f %.5f %d %d %.3f %.4f %.4f\nA %d\n",
+    coop8_link_write(string.format("S %d %.4f %.4f %.4f %.4f %.5f %.5f %.5f %.5f %d %d %.3f %.4f %.4f\nA %d\n",
         seq, now, p.x, p.y, p.z, q.x, q.y, q.z, q.w, flags, 1, now % 1000, yaw, pitch, coop8_ev_ack or 0) .. (coop8_snap_text or ""))
     return true
+end
+
+-- The link's two files (2026-12-22). fs.read / fs.write open a file each time, about 0.6 ms here, and this did both 30 times a
+-- second: the dearest thing the mod did. coopnet_tx.dat (ours) and coopnet_rx.dat (CoopNet's) hold the same texts, are kept
+-- open by both and written in place, for next to nothing: "L <n> <bytes>", the text, "E <n>" (CoopNet.cs, LinkFile). Without
+-- them (an older CoopNet, a file that won't open) the older coopnet_tx.txt / coopnet_rx.txt are used; coop8_link_files = true
+-- asks for those (tests).
+coop8_link = coop8_link or {}
+coop8_link.names = coop8_link.names or { r = "coopnet_rx.dat", w = "coopnet_tx.dat" }
+-- what the file holds -> n, text; nil: not one whole text (yet). Second value then: how many bytes it needs. Pure.
+function coop8_link_unpack(all)
+    local n, len, from = all:match("^L (%d+) (%d+)\n()")
+    if not n or #len > 7 then return nil end
+    local tail = "\nE " .. n .. "\n"
+    local to = from + tonumber(len) - 1
+    if #all < to + #tail then return nil, to + #tail end
+    if all:sub(to + 1, to + #tail) ~= tail then return nil end
+    return tonumber(n), all:sub(from, to)
+end
+function coop8_link_handle(which)
+    local K = coop8_link
+    if coop8_link_files then return nil end
+    if K[which] then return K[which] end
+    local now = os.clock()
+    if K[which .. "t"] and now - K[which .. "t"] < 2 and now >= K[which .. "t"] then return nil end        -- (tried just now)
+    K[which .. "t"] = now
+    local ok, f = pcall(io.open, K.names[which], "r+b")                       -- (never made here: CoopNet makes them)
+    if not ok or not f or not pcall(f.setvbuf, f, "no") then return nil end   -- (unbuffered: a buffer would give old text again)
+    K[which] = f
+    return f
+end
+-- what CoopNet has for us, the same text again while nothing is new
+function coop8_link_read()
+    local K, f = coop8_link, coop8_link_handle("r")
+    if f then
+        local ok, n, text = pcall(function()
+            -- (review and race test 2026-12-22) Whole only in this order: the head, the end mark (there = that write is done), the
+            -- text, and the head once more (the same = no newer write has begun). Any other order let two texts through as one.
+            for _ = 1, 3 do                                                   -- (caught halfway through a write: once more)
+                f:seek("set", 0)
+                local first = f:read(48) or ""
+                if first == "" then return nil end
+                local head = first:match("^L %d+ %d+\n")
+                local k, len = first:match("^L (%d+) (%d+)\n")
+                if k and k == K.seen then return K.seen, K.text end
+                len = tonumber(len)
+                if head and len <= 4194304 then
+                    local fin = "\nE " .. k .. "\n"
+                    f:seek("set", #head + len)
+                    if f:read(#fin) == fin then
+                        f:seek("set", 0)
+                        local whole, got = coop8_link_unpack(f:read(#head + len + #fin) or "")
+                        f:seek("set", 0)
+                        if whole and f:read(#head) == head then return k, got end
+                    end
+                end
+            end
+        end)
+        local now = os.clock()
+        if ok and n and (n ~= K.seen or not K.new_t) then
+            K.seen, K.text, K.new_t, K.old = n, text, now, nil
+        elseif ok and K.text and now - K.new_t > 3 and now - (K.old_t or -100) > 3 then
+            -- (review 2026-12-22) nothing new for a while: what if the running CoopNet doesn't use this file (it couldn't open it, or
+            -- an older one was put back)? Then it writes the .txt, which one that does deletes: that is read till this one moves.
+            K.old_t = now
+            local t = fs.read(K.names.old or "coopnet_rx.txt")
+            if t and K.old and t ~= K.old then
+                K.text = nil
+                log("the link's kept-open file isn't used by this CoopNet: the older files")
+            end
+            K.old = t
+        end
+        if ok and K.text then return K.text end
+        if not ok then pcall(f.close, f) K.r = nil end
+    end
+    return fs.read(K.names.old or "coopnet_rx.txt")
+end
+function coop8_link_write(text)
+    local K = coop8_link
+    -- (only to a CoopNet that has written its own, as it does when it starts: an older one doesn't read ours)
+    if not K.text and not coop8_link_files then coop8_link_read() end
+    local f = K.text and coop8_link_handle("w")
+    if f then
+        K.n = (K.n or 0) + 1
+        if pcall(function()
+            assert(f:seek("set", 0))
+            assert(f:write(string.format("L %d %d\n", K.n, #text) .. text .. "\nE " .. K.n .. "\n"))
+        end) then return end
+        pcall(f.close, f) K.w = nil
+    end
+    fs.write("coopnet_tx.txt", text)
 end
 
 local buf = {}          -- friend samples, oldest first: {seq, t, px..qw, flags, recv}
@@ -1806,7 +1910,7 @@ function coop8_ev_restarted(seen, run, ack, top)
 end
 local function read_rx(now)
     pcall(watch_link, now)
-    local text = fs.read("coopnet_rx.txt")
+    local text = coop8_link_read()
     if text == nil or text == last_rx_text then return end
     last_rx_text = text
     local in_s1, in_v, in_e = false, false, false
@@ -1985,6 +2089,7 @@ re.on_frame(function()
             friend_was_here, our_load = false, true       -- loading: hello again once back (see watch_link)
             return
         end
+        if G.root then coop8_ghost_there() end
         local oks, errs = pcall(update_self, player, now)
         if not oks and not SELF.err then SELF.err = true log("our character error: " .. tostring(errs)) end
         -- (2026-11-28, profile) Opening a file costs ~0.7 ms here (fs.read or io.open alike), the most expensive
@@ -1993,7 +2098,8 @@ re.on_frame(function()
         local wrote = send_state(player, now)
         pcall(send_parts, player, now)
         pcall(send_look, now)
-        if now - rx_t >= 1 / RX_HZ and (not wrote or now - rx_t >= 2 / RX_HZ) then
+        -- (2026-12-22: kept open, a look costs nothing: every frame, so what the friend sent is here up to 33 ms sooner)
+        if coop8_link.r or (now - rx_t >= 1 / RX_HZ and (not wrote or now - rx_t >= 2 / RX_HZ)) then
             rx_t = now
             read_rx(now)
         end
@@ -2007,7 +2113,11 @@ re.on_frame(function()
             if active > 0 then
                 play(CLIP.stand)
                 local endf = G.layer and tonumber(safe(G.layer.call, G.layer, "get_EndFrame") or 0) or 0
-                if endf > 0 then G.state = "ready"; log("ghost ready (clip bound)")
+                if endf > 0 then
+                    G.state = "ready"; log("ghost ready (clip bound)")
+                    -- the arms' pose asked for while the clip lists weren't in yet found nothing: asked again (review
+                    -- 2026-12-21: the friend stood with the gun hanging until their next pose)
+                    if G.upper_req then G.upper_clip = nil pcall(coop8_ghost_upper, G.upper_req) end
                 elseif now - (G.clip_t or 0) > 0.5 then
                     -- First person: the clip lists aren't in memory yet (nothing else uses them) and the first
                     -- request finds nothing (2026-11-29: clip 10, EndFrame 0): ask again until one binds.
@@ -2121,6 +2231,9 @@ re.on_frame(function()
                     end
                 end
                 if e.ready and pcall(G.change.call, G.change, G.layer, e.bank, e.clip, 0.0, 4.0, 2, 0) then
+                    -- a list that took a while to load: on from where the friend is in the clip, not from its start
+                    local at = coop8_ghost_ext_start(os.clock() - (G.ext_t or os.clock()), DELAY, safe(G.layer.call, G.layer, "get_EndFrame"))
+                    if at > 0 then safe(G.layer.call, G.layer, "set_Frame", at + 0.0) end
                     G.ext_playing, G.cur_clip, G.stance = key, -1, "outside"
                 end
             end
@@ -2586,7 +2699,44 @@ local function q_unpack(s, p)
     return c[1], c[2], c[3], c[4]
 end
 coop8_ghost_q_pack, coop8_ghost_q_unpack = q_pack, q_unpack     -- (for the bot tests)
-local pose_src = { addr = nil, joints = nil, jack_t = nil }
+local pose_src = { addr = nil, joints = nil, jack_t = nil, fp = nil, fp_t = -10 }
+-- (owner 2026-12-21: "make sure third person animations are always played on the friends body even if they are playing
+-- in first person") A first-person game turns its player's body and arms for its camera, 30-60 degrees at the hips and
+-- hands and changing through a move, so its stream put that on the friend's copy of the body (the "known limit" of
+-- 2026-12-01). The friend's game plays the move's own clip instead (the borrowed list, "wjack"), the one a third-person
+-- game shows. That list can take a moment to load, or not be there at all: the body stood idle, gliding, meanwhile
+-- (review 2026-12-21). So a first-person game still sends its pose, under another name ("posef", which a game before
+-- v0.5.20 ignores), and it is put on only while the friend is in the move and its clip isn't playing here.
+--   coop8_ghost_pose_send(jacked, in_tail, first_person, test)   -> "posec", "posef" or nil (first_person nil: not
+--                                                                   known yet, as third person)
+--   coop8_ghost_pose_take(kind, in_move, clip_on)                -> is this pose put on the body
+function coop8_ghost_pose_send(jacked, in_tail, first_person, test)
+    if test then return "posec" end
+    if first_person == true then return jacked == true and "posef" or nil end
+    return (jacked == true or in_tail == true) and "posec" or nil
+end
+function coop8_ghost_pose_take(kind, in_move, clip_on)
+    if kind == "posef" then return in_move == true and clip_on ~= true end
+    return kind == "posec"
+end
+-- The frame an outside clip starts on, `since` s after the friend's game named it (the body is drawn `delay` s behind
+-- them; 60 frames a second); on its last frame when it would be over. Pure.
+function coop8_ghost_ext_start(since, delay, endf)
+    local f = ((since or 0) - (delay or 0)) * 60
+    if f < 3 then return 0 end
+    if endf and endf > 1 and f > endf - 1 then f = endf - 1 end
+    return f
+end
+local function pose_first_person(now)
+    if now - pose_src.fp_t >= 1.0 then
+        pose_src.fp_t = now
+        local td = sdk.find_type_definition("app.UtilApp")
+        local m = td and td:get_method("isTPSGameMode")
+        local ok, v = pcall(function() return m:call(nil) end)
+        if ok and type(v) == "boolean" then pose_src.fp = (v == false) else pose_src.fp = nil end
+    end
+    return pose_src.fp
+end
 coop8_snapshot_providers = coop8_snapshot_providers or {}
 coop8_snapshot_providers[#coop8_snapshot_providers + 1] = function(now)
     if coop8_ghost_gen ~= GEN then return nil end
@@ -2597,7 +2747,11 @@ coop8_snapshot_providers[#coop8_snapshot_providers + 1] = function(now)
     local L0 = mo and mo:call("getLayer", 0)
     local jacked = L0 and L0:call("get_Jacked") == true
     if jacked then pose_src.jack_t = now end
-    if not jacked and not coop8_pose_test and not (pose_src.jack_t and now - pose_src.jack_t < POSE_TAIL) then return nil end
+    local in_tail = pose_src.jack_t ~= nil and now - pose_src.jack_t < POSE_TAIL
+    if not jacked and not in_tail and not coop8_pose_test then return nil end
+    if coop8_pose_test == "off" then return nil end            -- (test switch: a third-person game without its stream)
+    local kind = coop8_ghost_pose_send(jacked, in_tail, pose_first_person(now), coop8_pose_test and true or false)
+    if not kind then return nil end
     local tr = go:call("get_Transform")
     if pose_src.addr ~= go:get_address() then
         pose_src.addr, pose_src.joints = go:get_address(), {}
@@ -2612,7 +2766,7 @@ coop8_snapshot_providers[#coop8_snapshot_providers + 1] = function(now)
         local q = j and j:call("get_LocalRotation")
         parts[i] = q and q_pack(q.x, q.y, q.z, q.w) or Q_NONE
     end
-    return { "posec " .. hips .. " " .. table.concat(parts) }
+    return { kind .. " " .. hips .. " " .. table.concat(parts) }
 end
 -- Blending (2026-12-01; owner: "the animations for the other person being grabbed appear jittery"): put on as they
 -- came, the poses stepped 15 times a second. Each pose is kept with its snapshot's time on the friend's clock, and the
@@ -2701,8 +2855,9 @@ coop8_snapshot_handlers[#coop8_snapshot_handlers + 1] = function(lines, t, now)
     if coop8_ghost_gen ~= GEN then return end
     for _, l in ipairs(lines) do
         local v = nil
-        if l:sub(1, 6) == "posec " then
-            local hx, hy, hz, q = l:match("^posec (%S+) (%S+) (%S+) (%S+)$")
+        local kind = l:match("^(pose[cf]) ")
+        if kind and coop8_ghost_pose_take(kind, G.fmove ~= nil and G.fmove.on == true, G.ext_playing ~= nil) then
+            local hx, hy, hz, q = l:match("^pose[cf] (%S+) (%S+) (%S+) (%S+)$")
             hx, hy, hz = coop8_ghost_fin(hx), coop8_ghost_fin(hy), coop8_ghost_fin(hz)
             if q and #q == 7 * #POSE_JOINTS and hx and hy and hz then
                 v = { hx, hy, hz }

@@ -1,4 +1,4 @@
-# village-coop v0.5.19 (test build): play Resident Evil Village together
+# village-coop v0.5.20 (test build): play Resident Evil Village together
 
 An online co-op prototype for **Resident Evil Village on Steam**, over Steam (no port forwarding). You and one
 friend each run your own game; the mod keeps the two games one world.
@@ -17,7 +17,7 @@ What is shared:
   have, and your stowed long gun is slung on your back, with its upgrades.
 - **The story**: story steps, cutscenes (shown to both; a skip skips for both), the on-screen goal. Only cutscenes
   (scenes you can skip) pull your friend in: a scene you play in or look at something in (a book, Rose's crib,
-  carrying her) stays yours. The story only ever moves forward: a step your game is already past is left alone. A
+  carrying her) stays yours. In the opening only the host carries Rose; you hear her. The story only ever moves forward: a step your game is already past is left alone. A
   chapter change isn't forced on the other game (that loaded the story without the map): whoever is behind is told
   and plays on to it. The guest checks with the host every 90 s while nothing is going on and takes any story step
   it missed; **Catch up to the host** (F9, or the pause menu's Session page) does it at once.
@@ -76,9 +76,18 @@ What is shared:
 - **Host a session**: **Public** (anyone with the mod finds it), **Friends only** (your Steam friends find it) or
   **Invite only** (nobody finds it; you invite friends). You're the session's host.
 - **Invites**: sessions your friends invited you to.
-- As the host: **Start: Continue**, **Start: Load Game** or **Start: New Game**. Your friend's game starts too, in your
-  world (see below; a new game asks them first if they have a save), each in their own first or third person.
-  Then the usual join puts you together. You can also start alone: whoever joins later drops in.
+- **The lobby**: once you host or join a session, the page becomes the session's lobby. On the left: the session's
+  type, the host's chapter and difficulty, and how many are in it. In the castle's main hall: everyone in the session
+  standing as their character, with their name, **Host** / **Ready** / **Not ready** and an icon for first or third person over
+  their head (click your own icon with the mouse to change it); now and then one of them shivers, looks at their hands or
+  shifts their weight. **Your character** is right
+  there too.
+- As a guest: **Ready** (it reads Ready or Not ready). The host sees it over your head.
+- As the host: **Start the game...** > **Continue**, **Load Game** or **New Game** (the game's own lines do the same).
+  Your friend's game starts too, in your world (see below), in their own first or third person; a new game starts for
+  both at once, on the difficulty and view you pick. Then the usual join puts you together. If someone isn't Ready, the menu says who
+  and asks: **Start anyway** starts now for everyone, ready or not, **Back** waits. You can also
+  start alone: whoever joins later drops in.
 - **Invite a friend**, **Leave session**, **Join a friend** (as before, without a session).
 
 Joining a session from this page (Quick join, Search sessions, Invites) while its host is already playing starts your
@@ -158,11 +167,11 @@ can play together: the connection goes through Steam either way.
 ## Install or update on Windows
 
 1. Close the game.
-2. Download **village-coop-v0.5.19.zip** from the release page, right-click it > **Extract All...** > Extract.
+2. Download **village-coop-v0.5.20.zip** from the release page, right-click it > **Extract All...** > Extract.
    (Install.cmd doesn't work from inside the zip: it says so if you try.)
-3. In the window that opens, open the **village-coop-v0.5.19** folder and double-click **Install.cmd**. It:
+3. In the window that opens, open the **village-coop-v0.5.20** folder and double-click **Install.cmd**. It:
    - finds Resident Evil Village in your Steam libraries;
-   - installs **REFramework** (the tested nightly-01433 build, in the zip's `bundled` folder; each file's SHA-256 is
+   - installs **REFramework** (the tested nightly-01480 build, in the zip's `bundled` folder; each file's SHA-256 is
      checked before use);
    - copies the mod into the game's `reframework` folder, removes files an older version had, and keeps your
      settings;
@@ -176,7 +185,7 @@ can play together: the connection goes through Steam either way.
 4. Start the game from Steam. **The first start takes a few minutes longer** while REFramework sets itself up.
 
 **Updating:** download the new version's zip and do the same (Extract All, then Install.cmd). It shows
-"Updating village-coop v0.5.18 -> v0.5.19", replaces the old files and keeps your settings. You both need the same
+"Updating village-coop v0.5.19 -> v0.5.20", replaces the old files and keeps your settings. You both need the same
 version.
 
 ## Install or update on Linux / SteamOS (Steam Deck)
@@ -184,7 +193,7 @@ version.
 1. Close the game. On a Steam Deck, switch to **Desktop Mode** (Steam button > Power > Switch to Desktop).
 2. Start the game once from Steam and quit at the title screen if you never played it on this machine (this makes
    the game's Proton folder).
-3. Download **village-coop-v0.5.19-linux.tar.gz** from the release page, extract it anywhere (on the Deck:
+3. Download **village-coop-v0.5.20-linux.tar.gz** from the release page, extract it anywhere (on the Deck:
    right-click > Extract > Extract archive here), open a terminal in the extracted folder (Konsole: right-click in
    the folder > Open Terminal Here) and run:
 
@@ -271,5 +280,5 @@ touched, and Microsoft .NET stays installed (other programs may use it).
   THIRD-PARTY.txt. Microsoft's .NET runtime is Microsoft's, downloaded from Microsoft when needed.
 - Made with **coop-anything** (github.com/cranebeaker/coop-anything); research notes are in
   `games/resident-evil-village` there.
-- The code, tests and these notes were written with **Claude Code** (Anthropic's Claude Opus 5.5), directed and
+- The code, tests and these notes were written with **Claude Code** (Anthropic's Claude Opus 5.5 and 5.6), directed and
   playtested by the owner; every change was checked on two copies of the game before release.

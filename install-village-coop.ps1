@@ -3,7 +3,7 @@
 #
 # What it does:
 #   1. Finds Resident Evil Village in your Steam libraries (and stops while the game is running).
-#   2. Takes REFramework (nightly-01433) from the bundled folder (a git checkout without it downloads it from
+#   2. Takes REFramework (nightly-01480) from the bundled folder (a git checkout without it downloads it from
 #      REFramework's official GitHub release) and checks each file's SHA-256. Only dinput8.dll from REFramework.zip
 #      is used, plus the C# add-on (csharp-api.zip).
 #   3. If the .NET 10 runtime is missing, gets Microsoft's .NET 10 installer (bundled, or downloaded from Microsoft)
@@ -45,13 +45,14 @@ trap {
 }
 if ($TestNoDotnet -and $TestDotnetExit -lt 0) { $TestDotnetExit = 0 }
 
-# Pinned REFramework (the build village-coop is tested with; same as Molded Together for RE7).
-$Release = "https://github.com/praydog/REFramework-nightly/releases/download/nightly-01433-d4611aef1d63effd3a736bdf9404ea702428017d"
+# Pinned REFramework (the build village-coop is tested with).
+$Release = "https://github.com/praydog/REFramework-nightly/releases/download/nightly-01480-d8f215acbb7c69edfe959a8c60730f6910b12e52"
 $Files = @(
-    @{ Name = "REFramework.zip"; Sha = "b3ff4f497be6f108ef494c2c02156b61b8d04f3171378ecc0dc28c218ee296b3" },
-    @{ Name = "csharp-api.zip";  Sha = "87a909fedbec028ccd7017cc1dfb671d9f4206f07520bcb114fc6ecd74e8629b" }
+    @{ Name = "REFramework.zip"; Sha = "0256d8a31f9a8fc6b31ee295ce12a3f348288d316084dd3a2e9c32cee3de9155" },
+    @{ Name = "csharp-api.zip";  Sha = "326f5801cf77f33ff59cc46a58514f08748a59f11c497e42634734b678558c48" }
 )
-$OurDinput = "cb1acc11be71184be1eb5c29ccea2db156a55eee861686b71bbc522865d2c98a"   # dinput8.dll inside that REFramework.zip
+$OurDinput = "02fbd5fd044106e3bd95449d753f59682976c5173ee257f5a96314a9f9bf865b"   # dinput8.dll inside that REFramework.zip
+$OldDinputs = @("cb1acc11be71184be1eb5c29ccea2db156a55eee861686b71bbc522865d2c98a")   # and of earlier versions (v0.5.19 and older: nightly-01433): updated without asking
 # Microsoft's .NET 10 runtime installer (Windows x64), started when .NET 10 is missing. SHA-512 from Microsoft's
 # release metadata (dotnet/core release-notes/10.0/releases.json, 10.0.15).
 $Dotnet = @{
@@ -79,7 +80,12 @@ $OurFiles = @(
     "reframework\autorun\coop8_join.lua",
     "reframework\autorun\coop8_gamemenu.lua",
     "reframework\autorun\coop8_lobby.lua",
+    "reframework\autorun\coop8_lobbyui.lua",
+    "reframework\autorun\coop8_lobbyscene.lua",
     "reframework\autorun\coop8_pausemenu.lua",
+    "reframework\autorun\coop8_stage.lua",
+    "reframework\data\coop8\view_fps.png",
+    "reframework\data\coop8\view_tps.png",
     "reframework\autorun\coop8_kit.lua",
     "reframework\autorun\coop8_marker.lua",
     "reframework\autorun\coop8_pace.lua",
@@ -161,7 +167,7 @@ function Remove-OldScripts {   # coop8_*.lua this version doesn't have: left by 
 if ($Uninstall) {
     $d = Join-Path $GameDir "dinput8.dll"
     if (Test-Path -LiteralPath $d) {
-        if ((Get-FileHash -LiteralPath $d -Algorithm SHA256).Hash.ToLower() -eq $OurDinput) { Remove-Item -LiteralPath $d; Say "Removed REFramework's dinput8.dll." }
+        if ((Get-FileHash -LiteralPath $d -Algorithm SHA256).Hash.ToLower() -in (@($OurDinput) + $OldDinputs)) { Remove-Item -LiteralPath $d; Say "Removed REFramework's dinput8.dll." }
         else { Warn "dinput8.dll is not the one this installer puts there (another mod?): left alone." }
     }
     foreach ($f in $OurFiles + $DevFiles + "reframework\data\village-coop-version.txt") {
@@ -246,6 +252,7 @@ try {
     if (Test-Path -LiteralPath $dGame) {
         $cur = (Get-FileHash -LiteralPath $dGame -Algorithm SHA256).Hash.ToLower()
         if ($cur -eq $OurDinput) { $replace = $false; Say "REFramework (the tested version) is already installed." }
+        elseif ($cur -in $OldDinputs) { Say "Updating REFramework (an earlier village-coop's version is installed)." }
         else {
             # (an earlier backup is never overwritten: the next free name, dinput8.dll.backup2, 3...)
             $bak = "$dGame.backup"; $n = 2

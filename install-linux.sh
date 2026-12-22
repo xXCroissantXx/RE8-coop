@@ -7,7 +7,7 @@
 #
 # What it does (the same as Install.cmd on Windows, plus two Proton steps):
 #   1. Finds Resident Evil Village in your Steam libraries (normal, Flatpak and Snap Steam; SD cards too).
-#   2. Takes REFramework (nightly-01433) from the bundled folder (a git checkout without it downloads it from
+#   2. Takes REFramework (nightly-01480) from the bundled folder (a git checkout without it downloads it from
 #      REFramework's official GitHub release) and checks each file's SHA-256. Only dinput8.dll from REFramework.zip
 #      is used, plus the C# add-on (csharp-api.zip).
 #   3. If the game's Proton prefix has no .NET 10 yet, gets the Windows .NET 10 runtime (bundled, or downloaded from
@@ -25,10 +25,11 @@
 
 set -euo pipefail
 
-RELEASE="https://github.com/praydog/REFramework-nightly/releases/download/nightly-01433-d4611aef1d63effd3a736bdf9404ea702428017d"
-REF_ZIP_SHA="b3ff4f497be6f108ef494c2c02156b61b8d04f3171378ecc0dc28c218ee296b3"
-CS_ZIP_SHA="87a909fedbec028ccd7017cc1dfb671d9f4206f07520bcb114fc6ecd74e8629b"
-OUR_DINPUT="cb1acc11be71184be1eb5c29ccea2db156a55eee861686b71bbc522865d2c98a"   # dinput8.dll inside that REFramework.zip
+RELEASE="https://github.com/praydog/REFramework-nightly/releases/download/nightly-01480-d8f215acbb7c69edfe959a8c60730f6910b12e52"
+REF_ZIP_SHA="0256d8a31f9a8fc6b31ee295ce12a3f348288d316084dd3a2e9c32cee3de9155"
+CS_ZIP_SHA="326f5801cf77f33ff59cc46a58514f08748a59f11c497e42634734b678558c48"
+OUR_DINPUT="02fbd5fd044106e3bd95449d753f59682976c5173ee257f5a96314a9f9bf865b"   # dinput8.dll inside that REFramework.zip
+OLD_DINPUTS="cb1acc11be71184be1eb5c29ccea2db156a55eee861686b71bbc522865d2c98a"   # and of earlier versions (v0.5.19 and older: nightly-01433), spaces between: updated without asking
 # .NET runtime 10.0.15 (Windows x64), hash from Microsoft's release metadata (release-metadata/10.0/releases.json)
 DOTNET_VER="10.0.15"
 DOTNET_URL="https://builds.dotnet.microsoft.com/dotnet/Runtime/$DOTNET_VER/dotnet-runtime-$DOTNET_VER-win-x64.zip"
@@ -55,7 +56,12 @@ OUR_FILES=(
     "reframework/autorun/coop8_join.lua"
     "reframework/autorun/coop8_gamemenu.lua"
     "reframework/autorun/coop8_lobby.lua"
+    "reframework/autorun/coop8_lobbyui.lua"
+    "reframework/autorun/coop8_lobbyscene.lua"
     "reframework/autorun/coop8_pausemenu.lua"
+    "reframework/autorun/coop8_stage.lua"
+    "reframework/data/coop8/view_fps.png"
+    "reframework/data/coop8/view_tps.png"
     "reframework/autorun/coop8_kit.lua"
     "reframework/autorun/coop8_marker.lua"
     "reframework/autorun/coop8_pace.lua"
@@ -258,8 +264,10 @@ remove_old_scripts() {   # coop8_*.lua this version doesn't have: left by older 
 if [ "$UNINSTALL" = 1 ]; then
     d="$GAME_DIR/dinput8.dll"
     if [ -f "$d" ]; then
-        if [ "$(helper hash sha256 "$d")" = "$OUR_DINPUT" ]; then rm -f "$d"; say "Removed REFramework's dinput8.dll."
-        else warn "dinput8.dll is not the one this installer puts there (another mod?): left alone."; fi
+        case " $OUR_DINPUT $OLD_DINPUTS " in
+            *" $(helper hash sha256 "$d") "*) rm -f "$d"; say "Removed REFramework's dinput8.dll." ;;
+            *) warn "dinput8.dll is not the one this installer puts there (another mod?): left alone." ;;
+        esac
     fi
     for f in "${OUR_FILES[@]}" "${DEV_FILES[@]}" "$VERSION_REL"; do
         if [ -f "$GAME_DIR/$f" ]; then rm -f "$GAME_DIR/$f"; say "Removed $f"; fi
@@ -326,7 +334,9 @@ else
 D="$GAME_DIR/dinput8.dll"
 REPLACE=1
 if [ -f "$D" ]; then
-    if [ "$(helper hash sha256 "$D")" = "$OUR_DINPUT" ]; then REPLACE=0; say "REFramework (the tested version) is already installed."
+    cur="$(helper hash sha256 "$D")"
+    if [ "$cur" = "$OUR_DINPUT" ]; then REPLACE=0; say "REFramework (the tested version) is already installed."
+    elif [[ " $OLD_DINPUTS " == *" $cur "* ]]; then say "Updating REFramework (an earlier village-coop's version is installed)."
     else
         # (an earlier backup is never overwritten: the next free name, dinput8.dll.backup2, 3...)
         bak="$D.backup" n=2

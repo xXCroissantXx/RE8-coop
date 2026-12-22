@@ -8,6 +8,7 @@ check("our own game", way(false, true, true), "game")
 check("a save on the disk", way(true, false, true), "game")
 check("none, the world is here", way(true, true, true), "bare")
 check("none, no world here", way(true, true, false), "ask")
+check("the host's new game, nothing saved in it", way(false, false, true, true), "ask")
 -- what is kept on the disk about it
 local function kept(t) local b, s = coop8_hostworld_state(t) return tostring(b) .. " " .. tostring(s) end
 check("kept: nothing", kept(nil), "false false")
@@ -16,6 +17,8 @@ check("kept: the host's", kept("in the host's world\n"), "true false")
 check("kept: the host's, no save", kept("in the host's world\nno save under it\n"), "true true")
 -- a load without a save comes with nothing in the game's list; with something in it, it is a save the player loads
 local function at(s) s.world = true return coop8_hostworld_at_load(s, 1000) end
+-- (review 2026-12-22) a Restart in the host's new game, with a save's records still in the list: the host's world all the same
+check("the host's new game, records in the list", at({ bare = true, arm_t = 990, count = 700, fresh = true }), "swap")
 check("a load without a save", at({ bare = true, arm_t = 990, count = 0 }), "swap")
 check("  that took long", at({ bare = true, arm_t = 10, count = 0 }), "swap")
 check("the jump never came, then a save of theirs", at({ bare = true, arm_t = 990, count = 700 }), "own")
@@ -44,6 +47,27 @@ local ok, err = pcall(function()
     press(true, nil, nil) answer(false, "no answer from their game")
     check("  or told", told:find("Quit to the main menu and join again.", 1, true) ~= nil and did == "ask ", true)
     check("our own game", press(false, "w", "m"), "false game ")
+    -- (review 2026-12-22) following the host's new game, before the first save there: the game's own Restart loaded the guest's own old save
+    local C, host = coop8_coopsave, coop8_coopsave_host
+    local c = { C.coop, C.host, C.slot, C.from, C.alone }
+    C.coop, C.host, C.slot, C.from, C.alone = true, "H", nil, nil, false
+    coop8_coopsave_host = function() return "H" end
+    yes = false
+    check("the host's new game: their world asked for", press(false, "old", "old things"), "true ask ")
+    W.text = "w" answer(true)
+    check("  and loaded, with our things of now", did .. tostring(W.mine), "ask load+things nil")
+    press(false, nil, nil) C.coop = false did = "" answer(true) C.coop = true
+    check("  not once we're out of it", did, "")
+    C.slot = 5
+    check("  saved at a typewriter: that save", press(false, "w", "m"), "false game ")
+    C.slot, C.alone = nil, true
+    check("  a save in doubt, on our own", press(false, "w", "m"), "false game ")
+    C.alone = false
+    coop8_coopsave_host = function() return nil end
+    check("  the host gone: the game's own", press(false, "w", "m"), "false game ")
+    coop8_coopsave_host = host
+    C.coop, C.host, C.slot, C.from, C.alone = c[1], c[2], c[3], c[4], c[5]
+    yes = true
     -- given up meanwhile: the answer pulls nobody back
     press(true, nil, "m") W.borrowed = false did = "" answer(true)
     check("quit to the menu before the world came", did, "")

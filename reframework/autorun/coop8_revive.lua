@@ -74,8 +74,16 @@ local function friend_sample(now) return coop8_friend_pos and coop8_friend_pos(n
 -- A friend's "down" with nothing after it ("up" / "gameover") for DOWN_LIMIT + 10 s is a lost message: dropped.
 -- Checked every frame and before our own fatal hit (2026-12-01 suite: it was only checked when we went down, which a
 -- friend "down" stops from happening, so bot B kept a lost one 10 min: the friend's body sitting, our revive off).
+-- Down and waiting: when it is over (nil: wait on). The friend's game gone for GONE_LIMIT s (they quit, the line broke:
+-- a load of theirs is shorter) ends it too: before, 90 s on the ground for nobody (review 2026-12-21). Pure.
+local GONE_LIMIT = 40
+function coop8_revive_give_up(down_for, gone_for)
+    if down_for > DOWN_LIMIT then return "nobody came in " .. DOWN_LIMIT .. " s" end
+    if (gone_for or 0) > GONE_LIMIT then return "the friend's game has been gone for " .. GONE_LIMIT .. " s" end
+end
+local function gone_for(now) return R.no_friend_t and now - R.no_friend_t or 0 end
 local function drop_stale_friend_down(now)
-    if R.friend_down and now - R.friend_down_t > DOWN_LIMIT + 10 then
+    if R.friend_down and (now - R.friend_down_t > DOWN_LIMIT + 10 or gone_for(now) > GONE_LIMIT) then
         R.friend_down = false
         log(string.format("the friend's down is %.0f s old with nothing after it: dropped", now - R.friend_down_t))
     end
@@ -364,7 +372,8 @@ local function frame(now)
             if now - R.near_t >= REVIVE_TIME then get_up("Your friend got you up") return end
         else R.near_t = nil end
     else R.near_t = nil end
-    if now - R.down_t > DOWN_LIMIT then die_for_real("nobody came in " .. DOWN_LIMIT .. " s", now) end
+    local over = coop8_revive_give_up(now - R.down_t, gone_for(now))
+    if over then die_for_real(over, now) end
 end
 
 -- Down pose (2026-11-28; owner: "in re7 ethan was sitting when he went down"). The player's banks have no plain

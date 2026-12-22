@@ -20,6 +20,21 @@ c = coop8_pace_changes({ [AIM] = 0.5 }, false)
 if count(c) ~= 0 then fails[#fails + 1] = "first person: want nothing, got " .. count(c) end
 c = coop8_pace_changes({}, true)
 if count(c) ~= 0 then fails[#fails + 1] = "unreadable: want nothing, got " .. count(c) end
+-- 2026-12-21 (owner: "make sure the player speed is matched no matter what view model they use"), real keys on the
+-- bots: walking and sprinting are the same pace in both views, but third person starts and stops quicker (AccelSec
+-- 0.20 / DeccelSec 0.10 against first person's 0.25 / 0.25: a walk stops in 0.15 s and 0.06 m against 0.24 s and
+-- 0.18 m; with first person's two values third person measured the same as first), and its pace fully under water is
+-- set higher (CompleteUnderWaterSpeedRate 0.5 against 0.35; not measured in water).
+local ACC, DEC, WAT = "playerMovementConfig.AccelSec", "playerMovementConfig.DeccelSec", "playerMovementWaterConfig.CompleteUnderWaterSpeedRate"
+c = coop8_pace_changes({ [AIM] = 0.5, [ACC] = 0.2, [DEC] = 0.1, [WAT] = 0.5 }, true)
+if not (same(c[AIM], 0.9) and same(c[ACC], 0.25) and same(c[DEC], 0.25) and same(c[WAT], 0.35)) or count(c) ~= 4 then
+    fails[#fails + 1] = string.format("third person's own four -> want first person's 0.9 / 0.25 / 0.25 / 0.35, got %s / %s / %s / %s (%d)",
+        tostring(c[AIM]), tostring(c[ACC]), tostring(c[DEC]), tostring(c[WAT]), count(c))
+end
+c = coop8_pace_changes({ [AIM] = 0.9, [ACC] = 0.25, [DEC] = 0.25, [WAT] = 0.35 }, true)
+if count(c) ~= 0 then fails[#fails + 1] = "already first person's four: want nothing, got " .. count(c) end
+c = coop8_pace_changes({ [AIM] = 0.5, [ACC] = 0.2, [DEC] = 0.1, [WAT] = 0.5 }, false)
+if count(c) ~= 0 then fails[#fails + 1] = "first person, four: want nothing, got " .. count(c) end
 if #fails > 0 then return "FAIL " .. table.concat(fails, "; ") end
 
 -- live part
@@ -34,11 +49,14 @@ local function player_cfg()
         if tn:find("^app%.PlayerConfigure") then
             local cfg = safe(comp.get_field, comp, "configuration")
             local mc = cfg and safe(cfg.get_field, cfg, "movementConfiguration")
-            return mc and safe(mc.get_field, mc, "playerMovementConfig"), tn
+            return mc and safe(mc.get_field, mc, "playerMovementConfig"), tn, mc and safe(mc.get_field, mc, "playerMovementWaterConfig")
         end
     end
 end
-local pmc, conf_type = player_cfg()
+local pmc, conf_type, wmc = player_cfg()
+local function others()        -- AccelSec, DeccelSec, the under-water rate, as they are now
+    return safe(pmc.get_field, pmc, "AccelSec"), safe(pmc.get_field, pmc, "DeccelSec"), wmc and safe(wmc.get_field, wmc, "CompleteUnderWaterSpeedRate")
+end
 if not pmc then return "SKIP: no player (pure part passed)" end
 local tps = tps_mode()
 if tps and conf_type ~= "app.PlayerConfigurePl1001" then return "SKIP: third person as " .. tostring(conf_type) .. " (not measured, left alone; pure part passed)" end
@@ -58,13 +76,18 @@ re.on_frame(function()
         return
     end
     if ME.phase == "applied" then
-        if not same(v, 0.9) then
-            if now > 3 then ME.result = "FAIL third person: aim rate " .. tostring(v) .. " after 3 s (want 0.9)" end
+        local a, d, w = others()
+        if not (same(v, 0.9) and same(a, 0.25) and same(d, 0.25) and same(w, 0.35)) then
+            if now > 3 then
+                ME.result = string.format("FAIL third person after 3 s: aim rate %s (want 0.9), AccelSec %s (0.25), DeccelSec %s (0.25), under water %s (0.35)",
+                    tostring(v), tostring(a), tostring(d), tostring(w))
+            end
             return
         end
         ME.applied_at = now
         coop8_pace_restore()
         ME.restored = safe(pmc.get_field, pmc, "AimSpeedRate")
+        ME.restored_others = { others() }
         ME.phase, ME.t1 = "again", now
     elseif ME.phase == "again" then
         if not same(v, 0.9) then
@@ -72,9 +95,13 @@ re.on_frame(function()
             return
         end
         local orig = coop8_pace.orig and coop8_pace.orig[AIM]
+        local a, d, w = others()
+        local ro = ME.restored_others or {}
         local ok = same(ME.restored, orig) and not same(orig, 0.9)
-        ME.result = (ok and "PASS " or "FAIL ") .. string.format("third person: aim rate 0.9 within %.1f s; restore put back %s (the game's %s); set again within %.1f s",
-            ME.applied_at, tostring(ME.restored), tostring(orig), now - ME.t1)
+            and same(ro[1], 0.2) and same(ro[2], 0.1) and same(ro[3], 0.5) and same(a, 0.25) and same(d, 0.25) and same(w, 0.35)
+        ME.result = (ok and "PASS " or "FAIL ") .. string.format("third person: aim rate 0.9 within %.1f s; restore put back %s (the game's %s) and "
+            .. "AccelSec / DeccelSec / under water %s / %s / %s (the game's 0.2 / 0.1 / 0.5); set again within %.1f s: %s / %s / %s (first person's 0.25 / 0.25 / 0.35)",
+            ME.applied_at, tostring(ME.restored), tostring(orig), tostring(ro[1]), tostring(ro[2]), tostring(ro[3]), now - ME.t1, tostring(a), tostring(d), tostring(w))
     end
 end)
 return "running (" .. (ME.tps and "third" or "first") .. " person)"

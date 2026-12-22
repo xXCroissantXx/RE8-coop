@@ -129,6 +129,9 @@ def prepare(only=None):
                     os.path.join(PROJECT, "reframework", "autorun", "coop8_gamemenu.lua"),
                     os.path.join(PROJECT, "reframework", "autorun", "coop8_lobby.lua"),
                     os.path.join(PROJECT, "reframework", "autorun", "coop8_pausemenu.lua"),
+                    os.path.join(PROJECT, "reframework", "autorun", "coop8_stage.lua"),
+                    os.path.join(PROJECT, "reframework", "autorun", "coop8_lobbyui.lua"),
+                    os.path.join(PROJECT, "reframework", "autorun", "coop8_lobbyscene.lua"),
                     os.path.join(PROJECT, "reframework", "autorun", "coop8_kit.lua"),
                     os.path.join(PROJECT, "reframework", "autorun", "coop8_marker.lua"),
                     os.path.join(PROJECT, "reframework", "autorun", "coop8_pace.lua"),
@@ -138,6 +141,9 @@ def prepare(only=None):
             shutil.copy2(src, os.path.join(rf, "autorun"))
         shutil.copy2(os.path.join(PROJECT, "reframework", "plugins", "source", "CoopNet.cs"),
                      os.path.join(rf, "plugins", "source"))
+        os.makedirs(os.path.join(rf, "data", "coop8"), exist_ok=True)
+        for fn in ("view_fps.png", "view_tps.png"):          # the lobby's view icons (coop8_lobbyui.lua)
+            shutil.copy2(os.path.join(PROJECT, "reframework", "data", "coop8", fn), os.path.join(rf, "data", "coop8"))
         if c == "B":
             shutil.copy2(os.path.join(PROJECT, "dev", "coop8_typefind.cs"), os.path.join(rf, "plugins", "source"))
         stale = os.path.join(rf, "autorun", "coop8_probe.lua")

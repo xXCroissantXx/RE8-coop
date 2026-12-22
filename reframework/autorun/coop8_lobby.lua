@@ -8,7 +8,9 @@
 --
 -- For the other scripts:
 --   coop8_net_command(text)          a command for CoopNet; one at a time (the next once CoopNet took the last)
---   coop8_session()                  { state, type, lobby, owner, owner_name, peer, members, error }
+--   coop8_session()                  { state, type, lobby, owner, owner_name, peer, members, error, self, members_list }
+--   coop8_lobby_ready() / coop8_lobby_set_ready(bool)   our own Ready (a guest's, in the lobby)
+--   coop8_lobby_not_ready()          the host's guests who aren't ready (names); {} when not hosting
 --   coop8_sessions_found()           { state, raw, list = { { lobby, kind, host_id, members, mode, chapter, host_name } } }
 --   coop8_invites()                  { { lobby, id, mode, chapter, name } }
 --   coop8_lobby_session_lines(menu)  the session's lines for a page ("main", "pmenu": the pause menu's list, or "pause": F9)
@@ -26,7 +28,8 @@ local MSG_FOR = 10                    -- s a failure / "the host left" stays on 
 local L = coop8_lobby_data or {}
 coop8_lobby_data = L
 L.queue = L.queue or {}
-L.session = L.session or { state = "none", type = "-", lobby = "-", owner = "-", owner_name = "-", peer = "-", members = 0, error = "-" }
+L.session = L.session or { state = "none", type = "-", lobby = "-", owner = "-", owner_name = "-", peer = "-", members = 0, error = "-",
+    members_list = {} }
 L.read_t, L.found_t, L.inv_t, L.friends_t, L.status_t = -100, -100, -100, -100, -100
 
 local function say(text)
@@ -80,15 +83,44 @@ local function tabs(line)
     for f in (line .. "\t"):gmatch("([^\t]*)\t") do out[#out + 1] = f end
     return out
 end
+-- The lobby's members (2026-12-21, the co-op lobby): CoopNet's "member<i>=" lines, "<id>\t<name>\t<host 0|1>\t<look>\t
+-- <view>\t<ready>\t<diff>", in the lobby's order; "self=" is our own id. "-" reads as nil.
+function coop8_lobby_members_parse(t)
+    local out = {}
+    for i = 1, 8 do
+        local line = t["member" .. i]
+        if not line then break end
+        local f = tabs(line)
+        if #f >= 7 then
+            local function v(x) if x == nil or x == "" or x == "-" then return nil end return x end
+            out[#out + 1] = { id = f[1], name = v(f[2]), host = f[3] == "1", look = v(f[4]), view = v(f[5]), ready = f[6] == "1",
+                diff = v(f[7]), me = t.self ~= nil and f[1] == t.self }
+        end
+    end
+    return out
+end
+-- A session file that couldn't be read (another program has it open, half of it there) isn't "no session": what was known
+-- stays, for up to 5 s (review 2026-12-21: one failed read left the lobby, and joined it anew). "new" / "keep". Pure.
+function coop8_lobby_session_text(last, text, missed)
+    if ("\n" .. (text or "")):find("\nstate=%w") then return "new" end
+    return last ~= nil and (missed or 0) < 10 and "keep" or "new"
+end
 function coop8_session()
     if type(coop8_session_fake) == "table" then return coop8_session_fake end
     -- (a file read: twice a second in the menus and with F9 open, every 2 s while playing)
     local playing = coop8_in_play and coop8_in_play() and not (coop8_menu_state and coop8_menu_state.open)
     if fresh("read_t", playing and 2.0 or 0.5) then
-        local t = kv(fs.read("coopnet_session.txt"))
+        local text = safe(fs.read, "coopnet_session.txt")
+        if L.session_read and coop8_lobby_session_text(L.session, text, L.session_missed) == "keep" then
+            L.session_missed = (L.session_missed or 0) + 1
+            return L.session
+        end
+        L.session_read, L.session_missed = true, 0
+        local t = kv(text)
         L.session = { state = t.state or "none", type = t.type or "-", lobby = t.lobby or "-", owner = t.owner or "-",
             owner_name = t.ownerName or "-", peer = t.peer or "-", peer_name = t.peerName or "-",
-            members = tonumber(t.members) or 0, error = t.error or "-" }
+            members = tonumber(t.members) or 0, error = t.error or "-", self = t.self or "-", chapter = t.chapter or "-",
+            members_list = coop8_lobby_members_parse(t) }
     end
     return L.session
 end
@@ -135,6 +167,7 @@ local function net_version()
     if fresh("status_t", 2.0) then L.version = kv(fs.read("coopnet_status.txt")).version end
     return L.version
 end
+coop8_lobby_net_version = net_version          -- (for the bot tests)
 -- online Steam friends: { id, name, flags, ver }
 local function friends()
     if type(coop8_friends_fake) == "table" then return coop8_friends_fake end
@@ -269,11 +302,30 @@ local function host_page(menu)
 end
 local function is_full(f) return f.members:match("^2/") ~= nil end
 local function view_text(f) return f.mode == "tps" and " (third person)" or f.mode == "fps" and " (first person)" or "" end
+-- Rows that may be more than a page holds: lines gets the ones that fit in room, and "More..." for the next ones when they
+-- don't (2026-12-22: the seventh friend couldn't be invited or joined). key: which list (each remembers its place).
+L.page_from = L.page_from or {}
+local function add_paged(menu, lines, rows, key, room)
+    local n = #rows
+    local paged = n > room
+    if paged then room = math.max(1, room - 1) end        -- (More...)
+    local from = L.page_from[key] or 1
+    if not paged or from > n then from = 1 end            -- (fewer now: from the first again)
+    local last = math.min(n, from + room - 1)
+    for i = from, last do lines[#lines + 1] = rows[i] end
+    if not paged then return end
+    lines[#lines + 1] = { label = "More...", value = from .. "-" .. last .. " of " .. n, hint = "The next ones.",
+        run = function()
+            L.page_from[key] = last < n and last + 1 or 1
+            if menu == "main" and coop8_gamemenu_refresh then coop8_gamemenu_refresh("main") end   -- (at once)
+            if menu == "pmenu" and coop8_pausemenu_refresh then coop8_pausemenu_refresh() end
+        end }
+end
 -- Search sessions: every session found (friends' first, then public ones), as many as the page holds, "More..." for
 -- the next ones; pick one to join it.
 local function find_page(menu, max)
     return { title = "Search sessions",
-        on_show = function() start_find() L.find_from = 1 end,
+        on_show = function() start_find() L.page_from.find = 1 end,
         build = function()
             local found = coop8_sessions_found()
             local lines = {}
@@ -286,17 +338,10 @@ local function find_page(menu, max)
             end
             -- friends' sessions are listed while the search still runs: the note counts too (review 2026-11-29: five
             -- of them pushed Back off the main menu's seven rows)
-            local n = #found.list
-            local room = max - 2 - #lines                          -- (Search again, Back, the note)
-            local paged = n > room
-            if paged then room = room - 1 end                      -- (More...)
-            local from = L.find_from or 1
-            if not paged or from > n then from = 1 end            -- (fewer found now: from the first again)
-            local last = math.min(n, from + room - 1)
-            for i = from, last do
-                local f = found.list[i]
+            local rows = {}
+            for i, f in ipairs(found.list) do
                 local full = is_full(f)
-                lines[#lines + 1] = { label = f.host_name .. " - " .. f.chapter,
+                rows[i] = { label = f.host_name .. " - " .. f.chapter,
                     value = f.kind == "friend" and "friend" or (full and "full" or "public"),
                     hint = full and "This session is full." or ("Joins " .. f.host_name .. "'s session" .. view_text(f) .. "."),
                     run = function()
@@ -305,15 +350,8 @@ local function find_page(menu, max)
                         back(menu)
                     end }
             end
-            if paged then
-                lines[#lines + 1] = { label = "More...", value = from .. "-" .. last .. " of " .. n,
-                    hint = "The next sessions found.", run = function()
-                        L.find_from = last < n and last + 1 or 1
-                        if menu == "main" and coop8_gamemenu_refresh then coop8_gamemenu_refresh("main") end   -- (at once)
-                        if menu == "pmenu" and coop8_pausemenu_refresh then coop8_pausemenu_refresh() end
-                    end }
-            end
-            lines[#lines + 1] = { label = "Search again", hint = "", run = function() start_find() L.find_from = 1 end }
+            add_paged(menu, lines, rows, "find", max - 2 - #lines)       -- (Search again, Back, the note)
+            lines[#lines + 1] = { label = "Search again", hint = "", run = function() start_find() L.page_from.find = 1 end }
             lines[#lines + 1] = back_line(menu)
             return lines
         end }
@@ -369,12 +407,12 @@ local function quick_step()
 end
 local function invites_page(menu, max)
     return { title = "Invites", build = function()
-        local lines = {}
+        local lines, rows = {}, {}
         for _, v in ipairs(coop8_invites()) do
-            if #lines >= max - 1 then break end
-            lines[#lines + 1] = { label = v.name .. " - " .. v.chapter, hint = "Joins " .. v.name .. "'s session.",
+            rows[#rows + 1] = { label = v.name .. " - " .. v.chapter, hint = "Joins " .. v.name .. "'s session.",
                 run = function() join(menu, v.lobby, v.name, v.chapter) back(menu) end }
         end
+        add_paged(menu, lines, rows, "invites", max - 1)
         if #lines == 0 then lines[1] = note("No invites", "A friend who hosts a session can invite you.") end
         lines[#lines + 1] = back_line(menu)
         return lines
@@ -382,14 +420,14 @@ local function invites_page(menu, max)
 end
 local function invite_friend_page(menu, max)
     return { title = "Invite a friend", build = function()
-        local lines, ver, s = {}, net_version(), coop8_session()
+        local lines, rows, ver, s = {}, {}, net_version(), coop8_session()
         for _, f in ipairs(friends()) do
-            if #lines >= max - 1 then break end
             if f.flags:find("C") and f.ver == ver and f.id ~= s.peer then
-                lines[#lines + 1] = { label = f.name, hint = "Sends " .. f.name .. " an invite (in Steam and on their co-op page).",
+                rows[#rows + 1] = { label = f.name, hint = "Sends " .. f.name .. " an invite (in Steam and on their co-op page).",
                     run = function() coop8_net_command("session invite " .. f.id) say("Invited " .. f.name) back(menu) end }
             end
         end
+        add_paged(menu, lines, rows, "invite", max - 1)
         if #lines == 0 then lines[1] = note("No friends with the mod online", "They need this version of the mod and the game running.") end
         lines[#lines + 1] = back_line(menu)
         return lines
@@ -399,13 +437,12 @@ end
 -- found through Search sessions, which joins the session itself.
 local function join_friend_page(menu, max)
     return { title = "Join a friend", build = function()
-        local lines = {}
+        local lines, rows = {}, {}
         for _, f in ipairs(friends()) do
-            if #lines >= max - 1 then break end
             if f.flags:find("C") or f.flags:find("I") then
                 local hosting = f.flags:find("L") ~= nil
                 local inv = hosting and invite_from(f.id) or nil
-                lines[#lines + 1] = { label = f.name,
+                rows[#rows + 1] = { label = f.name,
                     value = inv and "invites you" or (hosting and "session" or (f.flags:find("I") and "invites you" or "playing")),
                     hint = inv and ("Joins " .. f.name .. "'s session: they invited you.")
                         or (hosting and ("In a session: shows it in Search sessions.") or ("Joins " .. f.name .. ". You go to their chapter and side.")),
@@ -418,6 +455,7 @@ local function join_friend_page(menu, max)
                     end }
             end
         end
+        add_paged(menu, lines, rows, "join", max - 1)
         if #lines == 0 then lines[1] = note("No friends with the mod online", "Your friend needs the mod installed and the game running.") end
         lines[#lines + 1] = back_line(menu)
         return lines
@@ -426,6 +464,72 @@ end
 
 -- The Start lines (the session's host, main menu): coop8_lobby_start_lines is set below (plan Task 7).
 local function start_lines(menu) return coop8_lobby_start_lines and coop8_lobby_start_lines(menu) or {} end
+-- The lobby (2026-12-21): the main menu's Co-op page in a session. Its details go in the header (coop8_lobby_info);
+-- the host starts through "Start the game..." (the Ready check first), a guest picks Ready.
+local function starts_page()
+    return { title = "Start the game", build = function()
+        local lines = start_lines("main")
+        lines[#lines + 1] = back_line("main")
+        return lines
+    end }
+end
+coop8_lobby_starts_page = starts_page
+local function look_line(menu)
+    return { label = "Your character", value = function()
+            local c = coop8_look_by_key and coop8_look_by_key(coop8_my_look or "ethan")
+            return c and c.name or "Ethan"
+        end, hint = "Who you are: everyone in the session sees you as them.",
+        run = function()
+            if coop8_look_pages then open(menu, coop8_look_pages(function(p) open(menu, p) end, function() back(menu) end)) end
+        end }
+end
+local function host_member(s)
+    for _, m in ipairs(s.members_list or {}) do if m.host then return m end end
+end
+-- the lobby's header: { title, lines = { "<type> - <chapter> - <difficulty>", "Players n/m" } (plain text),
+-- rows = { { label, value, gold } ... } and card = { cap, head, sub, tone } (coop8_lobbyui.lua's screen) }: what isn't
+-- known is left out
+local function known(name) return type(name) == "string" and name ~= "" and name ~= "-" and name or nil end
+function coop8_lobby_info()
+    local s = coop8_session()
+    local type_name = TYPE_NAME[s.type] or (s.type ~= "-" and s.type) or nil
+    local parts, rows = { type_name }, {}
+    if type_name then rows[#rows + 1] = { label = "Session", value = type_name } end
+    local h = host_member(s)
+    local host = h and known(h.name) or known(s.owner_name)
+    if host then rows[#rows + 1] = { label = "Host", value = host, gold = true } end
+    if s.state == "hosting" then
+        local ch = chapter_text()
+        if ch and ch ~= "-" then parts[#parts + 1] = ch rows[#rows + 1] = { label = "Chapter", value = ch } end
+    elseif s.state == "joined" and known(s.chapter) then       -- (where the host plays already)
+        parts[#parts + 1] = s.chapter rows[#rows + 1] = { label = "Chapter", value = s.chapter }
+    end
+    if h and h.diff then parts[#parts + 1] = h.diff rows[#rows + 1] = { label = "Difficulty", value = h.diff } end
+    local players = math.max(1, #(s.members_list or {}), tonumber(s.members) or 0)
+    rows[#rows + 1] = { label = "Players", value = players .. "/2" }
+    local card
+    if s.state == "hosting" then
+        local waiting = coop8_lobby_not_ready()
+        if players < 2 then
+            card = { cap = "Your session", head = "Waiting for players", sub = "Invite a friend, or start alone: they join you later." }
+        elseif #waiting > 0 then
+            card = { cap = "Your session", head = "Waiting for " .. table.concat(waiting, ", "), sub = "Start the game when everyone is ready, or start anyway." }
+        else
+            card = { cap = "Your session", head = "Everyone is ready", sub = "Start the game when you are.", tone = "good" }
+        end
+    elseif s.state == "joined" then
+        local who = host or "the host"
+        if known(s.chapter) then
+            card = coop8_lobby_ready() and { cap = who .. "'s session", head = "Joining " .. who, sub = "Your game starts now.", tone = "good" }
+                or { cap = who .. "'s session", head = who .. " is playing", sub = "Pick Ready to join them now." }
+        elseif coop8_lobby_ready() then
+            card = { cap = who .. "'s session", head = "Ready", sub = "Your game starts when " .. who .. " starts theirs.", tone = "good" }
+        else
+            card = { cap = who .. "'s session", head = "Not ready", sub = "Pick Ready when you're set." }
+        end
+    end
+    return { title = "Co-op lobby", lines = { table.concat(parts, " - "), "Players " .. players .. "/2" }, rows = rows, card = card }
+end
 
 function coop8_lobby_session_lines(menu)
     local s = coop8_session()
@@ -454,6 +558,25 @@ function coop8_lobby_session_lines(menu)
     elseif s.state == "creating" or s.state == "joining" then
         lines[#lines + 1] = note(s.state == "creating" and "Starting the session..." or "Joining the session...", "Steam is on it.")
         lines[#lines + 1] = { label = "Cancel", hint = "", run = function() coop8_net_command("session leave") end }
+    elseif s.state == "hosting" and menu == "main" then
+        lines[#lines + 1] = { label = "Start the game...", hint = "Continue, Load Game or New Game: everyone in the session starts with you.",
+            run = function()
+                local wait = coop8_lobby_wait_page(nil)
+                open(menu, wait or starts_page())
+            end }
+        lines[#lines + 1] = look_line(menu)
+        lines[#lines + 1] = { label = "Invite a friend", hint = "Friends with the mod who are online.",
+            run = function() open(menu, invite_friend_page(menu, max)) end }
+        lines[#lines + 1] = { label = "Leave session", hint = "Ends the session.",
+            run = function() coop8_net_command("session leave") say("You left the session") end }
+    elseif s.state == "joined" and menu == "main" then
+        local host = s.owner_name ~= "-" and s.owner_name or "the host"
+        lines[#lines + 1] = { label = "Ready", value = function() return coop8_lobby_ready() and "Ready" or "Not ready" end,
+            hint = "Ready: your game starts when " .. host .. " starts theirs.",
+            run = function() coop8_lobby_set_ready(not coop8_lobby_ready()) end }
+        lines[#lines + 1] = look_line(menu)
+        lines[#lines + 1] = { label = "Leave session", hint = "Leaves the session.",
+            run = function() coop8_net_command("session leave") say("You left the session") end }
     elseif s.state == "hosting" then
         local who = s.peer ~= "-" and (name_of(s.peer) or (s.peer_name ~= "-" and s.peer_name) or "Someone") or nil
         lines[#lines + 1] = note("Session: " .. (TYPE_NAME[s.type] or s.type) .. " - " .. math.max(1, s.members) .. "/2",
@@ -499,9 +622,11 @@ function coop8_lobby_session_lines(menu)
 end
 
 function coop8_lobby_root_page()
-    return { title = "Co-op", build = function()
+    local page
+    page = { title = "Co-op", build = function()
         local lines = coop8_lobby_session_lines("main")
         local st = coop8_session().state
+        page.title = (st == "hosting" or st == "joined") and "Co-op lobby" or "Co-op"
         if st == "none" or st == "failed" then
             lines[#lines + 1] = { label = "Join a friend", hint = "Steam friends playing with the mod, outside sessions.",
                 run = function() open("main", join_friend_page("main", 7)) end }
@@ -512,6 +637,7 @@ function coop8_lobby_root_page()
         if go then table.insert(lines, 1, go) end
         return lines
     end }
+    return page
 end
 coop8_lobby_pages = { host = host_page, find = find_page, quick = quick_page, invites = invites_page,
     invite_friend = invite_friend_page, join_friend = join_friend_page }
@@ -598,15 +724,137 @@ local function host_new_field()
     local diff = grm and safe(grm.call, grm, "getDifficulty", false)
     return coop8_lobby_new_field(diff, tps_choice() == true)
 end
+-- Our own member data (the co-op lobby, 2026-12-21): character, view, ready, difficulty and the mod's version, as
+-- "session me <key> <value>" lines (CoopNet keeps them and sets them on every lobby entered). Only what changed is sent.
+local ME_KEYS = { "look", "view", "ready", "diff", "ver" }
+local function me_norm(k, v)
+    if k == "ready" then return v == true and "1" or "0" end
+    if v == nil or v == "" then return "-" end
+    return tostring(v)
+end
+function coop8_lobby_me_lines(state, last)
+    local out = {}
+    for _, k in ipairs(ME_KEYS) do
+        local v = me_norm(k, state[k])
+        if last == nil or me_norm(k, last[k]) ~= v then out[#out + 1] = "session me " .. k .. " " .. v end
+    end
+    return out
+end
+-- Ready: a guest's, false on joining, whenever a game starts or we're back at the menu, and on a reload
+L.ready = false
+function coop8_lobby_ready() return L.ready == true end
+local function me_step()
+    local s = coop8_session()
+    -- (a bot test's stand-in session has no Steam lobby: nothing to send)
+    if (s.state ~= "hosting" and s.state ~= "joined") or type(coop8_session_fake) == "table" then L.me_sent, L.me_lobby = nil, nil return end
+    if s.lobby ~= L.me_lobby then L.me_sent, L.me_lobby = nil, s.lobby end
+    local grm = sdk.get_managed_singleton("app.GameRecordManager")
+    local diff = grm and safe(grm.call, grm, "getDifficulty", false)
+    local state = { look = coop8_my_look or "ethan", view = mode_text(), ready = L.ready == true,
+        diff = DIFF_NAMES[math.tointeger(tonumber(diff)) or -1] or "-", ver = coop8_version or "-" }
+    for _, line in ipairs(coop8_lobby_me_lines(state, L.me_sent)) do coop8_net_command(line) end
+    L.me_sent = state
+end
+-- Our view, first or third person (owner 2026-12-21: "when you click your POV icon in the co op lobby it changes which
+-- POV you use"): at the main menu only, in the game's own two places - the record its View Mode screen starts on, and
+-- the flag its Continue goes by - and to the friends' lobby at once. In play the view is the game's: nil.
+function coop8_lobby_view() local v = mode_text() return v ~= "-" and v or nil end
+function coop8_lobby_set_view(tps)
+    if in_play() or L.guest or (coop8_lobby_loading and coop8_lobby_loading()) then return nil end      -- (not under a start already on its way)
+    local grm, stm = sdk.get_managed_singleton("app.GameRecordManager"), sdk.get_managed_singleton("app.SceneTransitionManager")
+    if not (grm and stm) then return nil end
+    tps = tps == true
+    pcall(grm.call, grm, "setTPSMode", tps)
+    pcall(stm.call, stm, "set_isBootTPSModeFlg", tps)
+    if tps_choice() ~= tps then log("our view couldn't be changed") return nil end
+    log("our view: " .. (tps and "third" or "first") .. " person")
+    pcall(me_step)
+    return tps and "tps" or "fps"
+end
+function coop8_lobby_set_ready(on)
+    L.ready = on == true
+    L.dropin_tried = false               -- (each Ready picked may go in once)
+    pcall(me_step)
+end
+function coop8_lobby_not_ready()
+    local s = coop8_session()
+    local out = {}
+    if s.state ~= "hosting" then return out end
+    for _, m in ipairs(s.members_list or {}) do
+        if not m.host and not m.me and m.ready ~= true then out[#out + 1] = m.name or "your friend" end
+    end
+    return out
+end
+-- The Ready check (the co-op lobby, 2026-12-21): a host's start from the main menu - the lobby's or the game's own
+-- Continue / Load Game / New Game - waits while a guest isn't Ready: a page says who, with "Start anyway". The start
+-- then says whether it was "anyway" (a 4th field, 1|0); a guest who isn't ready follows only that. A 3-field start is
+-- an older host's: followed as before.
+function coop8_lobby_start_allowed(ready, anyway) return ready == true or anyway == true end
+function coop8_lobby_parse_start(text)
+    local kind, field, stamp, any = tostring(text):match("^lobbystart (%S+) (%S+) (%S+) ([01])$")
+    if kind then return kind, field, stamp, any == "1" end
+    kind, field, stamp = tostring(text):match("^lobbystart (%S+) (%S+) (%S+)$")
+    if kind then return kind, field, stamp, true end
+    return nil
+end
+-- Picking Ready while the host already plays: in we go, as by the session list's "playing" (review 2026-12-21: a guest who
+-- wasn't ready at the start, or joined between it and the host being in, had no way in but to leave the session: the
+-- start is said once). Pure.
+function coop8_lobby_dropin(st)
+    return st.state == "joined" and st.menu == true and st.ready == true and not st.busy and not st.tried
+        and st.chapter ~= nil and st.chapter ~= "" and st.chapter ~= "-"
+end
+-- The main menu opens on the lobby, once per arrival at the menu; a page that is up already (the session was started or
+-- joined from it) counts, so Back stays back. "open" / "mark" (it counts now) / nil. Pure.
+function coop8_lobby_open_rule(st)
+    if not st.session or not st.menu_since or st.opened == st.menu_since then return nil end
+    if st.page == "page" then return "mark" end
+    if st.busy or st.page ~= "game" or st.now - st.menu_since < 0.5 then return nil end
+    return "open"
+end
+-- A start's lines: today's, and the one v0.5.19 and older know (they ignored the first and stayed at the menu). The same
+-- stamp: a game that knows both takes the first. Pure.
+function coop8_lobby_start_texts(kind, field, stamp, anyway)
+    local old = "lobbystart " .. kind .. " " .. field .. " " .. stamp
+    return { old .. (anyway and " 1" or " 0"), old }
+end
+function coop8_lobby_follow_decision(kind, anyway)
+    return coop8_lobby_start_allowed(coop8_lobby_ready(), anyway) and "follow" or "not ready"
+end
+function coop8_lobby_wait_page(method)
+    L.anyway = false                     -- (each press asks again)
+    if #coop8_lobby_not_ready() == 0 then return nil end
+    return { title = "Not everyone is ready", build = function()
+        local names = coop8_lobby_not_ready()
+        local lines = {}
+        lines[1] = note(#names > 0 and ("Waiting for " .. table.concat(names, ", ")) or "Everyone is ready",
+            "They pick Ready in their Co-op lobby.")
+        lines[#lines + 1] = { label = #names > 0 and "Start anyway" or "Start", hint = #names > 0 and
+            "Starts now for everyone, ready or not." or "Everyone is ready.",
+            run = function()
+                L.anyway = #coop8_lobby_not_ready() > 0
+                if method == nil then open("main", starts_page())             -- (the lobby's Start the game...)
+                elseif coop8_gamemenu_call then coop8_gamemenu_call("main", method) end
+            end }
+        lines[#lines + 1] = back_line("main")
+        return lines
+    end }
+end
+coop8_gamemenu_start_gate = function(method)
+    if coop8_lobby_gen ~= GEN or in_play() then return nil end
+    return coop8_lobby_wait_page(method)
+end
 local function send_start(kind)
     if coop8_lobby_gen ~= GEN or coop8_session().state ~= "hosting" or not coop8_lobby_start_gate() then return end
     local now = os.clock()
     if L.sent_start_t and now - L.sent_start_t < 10 and now >= L.sent_start_t then return end   -- one start, one event
     L.sent_start_t = now
     L.stamp_n = L.stamp_n + 1
-    local text = string.format("lobbystart %s %s %d%03d", kind, kind == "new" and host_new_field() or "-", os.time(), L.stamp_n % 1000)
-    if coop8_send_event then coop8_send_event(text) end
-    log("sent " .. text)
+    local texts = coop8_lobby_start_texts(kind, kind == "new" and host_new_field() or "-",
+        string.format("%d%03d", os.time(), L.stamp_n % 1000), L.anyway == true)
+    L.anyway = false
+    if coop8_send_event then for _, text in ipairs(texts) do coop8_send_event(text) end end
+    log("sent " .. texts[1])
 end
 for _, mt in ipairs(sdk.find_type_definition("app.SceneTransitionManager"):get_methods()) do
     local n = mt:get_name()
@@ -639,6 +887,8 @@ local function to_game_list() for _ = 1, 8 do if coop8_gamemenu_state and coop8_
 -- The host's New Game, followed at once (no question, no difficulty screen): their difficulty and view, the game's own
 -- new-game jump. Its checkpoints don't go to our autosave: a co-op world with no co-op save yet (a typewriter save in an
 -- empty slot makes one), as when joining the host's world.
+-- (whose co-op game it is goes by their Steam id, as everywhere: the name was noted till 2026-12-22, and the save not found again)
+function coop8_lobby_guest_host(name) return coop8_coopsave_host and coop8_coopsave_host() or name end
 local function guest_new_auto(host, params)
     to_game_list()
     local stm = sdk.get_managed_singleton("app.SceneTransitionManager")
@@ -652,7 +902,8 @@ local function guest_new_auto(host, params)
     -- (the jump puts the view of the last game played here in this flag; bot A, 2026-12-16)
     if ok then pcall(stm.call, stm, "set_isBootTPSModeFlg", params.tps) end
     if not ok then say("Couldn't start " .. host .. "'s new game: pick New Game") return end
-    if coop8_coopsave_enter then coop8_coopsave_enter(host, nil, false, true) end
+    if coop8_coopsave_enter then coop8_coopsave_enter(coop8_lobby_guest_host(host), nil, false, true) end
+    if coop8_hostworld then coop8_hostworld.host = host end               -- (for the words of a Restart there)
     L.guest = { phase = "loading", t = os.clock(), host = host }
     local dn = DIFF_NAMES[params.diff]
     say("Starting " .. host .. "'s new game" .. (dn and (" on " .. dn) or "") .. (params.tps and " (third person)" or " (first person)"))
@@ -768,11 +1019,12 @@ local function loading_now()
     local stm = sdk.get_managed_singleton("app.SceneTransitionManager")
     return stm ~= nil and safe(stm.call, stm, "get_isRunningTransition") == true
 end
+coop8_lobby_loading = loading_now
 local DEFER_MAX = 60                   -- s a start waits for the screen over the main menu to close
 local UNREAD_MAX = 10                  -- reads in a row (2 s) the screens can't be read: then taken as none, as before
 local AUTO_MENU_MAX = 120             -- s a guest in play has to get back to the main menu for the host's new game
 local TITLE_SETTLE = 1.5
-local function on_lobbystart(kind, stamp, n, field)
+local function on_lobbystart(kind, stamp, n, field, anyway)
     if L.handled[stamp] then return end
     L.handled[stamp] = true
     local s = coop8_session()
@@ -780,6 +1032,11 @@ local function on_lobbystart(kind, stamp, n, field)
     if s.state ~= "joined" then log("lobbystart " .. kind .. " " .. stamp .. ": not a guest in a session, ignored") return end
     if L.prev_state ~= "joined" then log("lobbystart " .. stamp .. ": arrived as we joined, ignored") return end
     if n and n <= (L.joined_n or 0) then log("lobbystart " .. stamp .. ": from before we joined, ignored") return end
+    if coop8_lobby_follow_decision(kind, anyway ~= false) ~= "follow" then
+        log("lobbystart " .. kind .. " " .. stamp .. ": we weren't ready, not followed")
+        say(host .. " started without you: you weren't ready. Pick Ready to join them.")
+        return
+    end
     local params = kind == "new" and coop8_lobby_new_params(field) or nil
     if in_play() then
         if params then
@@ -821,7 +1078,16 @@ follow_start = function(kind, host, what, doing, params)
         return
     end
     log(what)
+    L.dropin_tried = true                -- (this Ready is used up, however the start goes)
     start_as_guest(kind, host, params)
+end
+local function dropin_step(now)
+    local s = coop8_session()
+    if not coop8_lobby_dropin({ state = s.state, menu = L.menu_since ~= nil and now - L.menu_since >= MENU_SETTLE, ready = L.ready == true,
+            chapter = s.chapter, busy = L.guest ~= nil or L.deferred ~= nil or L.auto_menu ~= nil, tried = L.dropin_tried }) then return end
+    L.dropin_tried = true
+    local host = s.owner_name ~= "-" and s.owner_name or "the host"
+    follow_start("continue", host, "ready while " .. host .. " plays (" .. tostring(s.chapter) .. "): starting our game", "is playing")
 end
 -- A session joined from the main menu while its host plays (the session list's chapter wasn't "-"): our game starts
 -- from our latest save at once, as if we had picked Continue (owner 2026-11-30); a player who surely has no saves goes
@@ -949,8 +1215,8 @@ end
 coop8_event_handlers = coop8_event_handlers or {}
 coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
     if coop8_lobby_gen ~= GEN then return end
-    local kind, field, stamp = text:match("^lobbystart (%S+) (%S+) (%S+)$")
-    if kind then on_lobbystart(kind, stamp, nil, field) end
+    local kind, field, stamp, anyway = coop8_lobby_parse_start(text)
+    if kind then on_lobbystart(kind, stamp, nil, field, anyway) end
 end
 -- the newest event's number; the starts among them; the talk about the host's world (coop8_hostworld.lua, 2026-12-15)
 local function parse_events(text)
@@ -963,8 +1229,8 @@ local function parse_events(text)
             n = tonumber(n)
             if n then
                 if n > newest then newest = n end
-                local kind, field, stamp = ev:match("^lobbystart (%S+) (%S+) (%S+)$")
-                if kind then found[#found + 1] = { n = n, kind = kind, stamp = stamp, field = field }
+                local kind, field, stamp, anyway = coop8_lobby_parse_start(ev)
+                if kind then found[#found + 1] = { n = n, kind = kind, stamp = stamp, field = field, anyway = anyway }
                 elseif ev:sub(1, 5) == "world" then world[#world + 1] = { n = n, text = ev } end
             end
         end
@@ -973,7 +1239,7 @@ local function parse_events(text)
 end
 coop8_lobby_parse_events = parse_events          -- (for the tests)
 local function read_menu_events()
-    local text = fs.read("coopnet_rx.txt")
+    local text = coop8_link_read()
     if not text or text == L.rx_text then return end
     L.rx_text = text
     local newest, found, world = parse_events(text)
@@ -981,7 +1247,7 @@ local function read_menu_events()
     L.rx_newest = newest
     -- (not compared with coop8_ev_ack: stale after a plugin restart; a start handled in play is skipped by its stamp)
     for _, f in ipairs(found) do
-        if f.n > (L.rx_n or 0) then on_lobbystart(f.kind, f.stamp, f.n, f.field) end
+        if f.n > (L.rx_n or 0) then on_lobbystart(f.kind, f.stamp, f.n, f.field, f.anyway) end
     end
     -- (a guest asking while our game loads is told so; our own answer comes here while we wait at the menu)
     for _, f in ipairs(world) do
@@ -1050,7 +1316,21 @@ re.on_frame(function()
             local mm = main_menu()
             local mgo = mm and safe(mm.call, mm, "get_GameObject")
             if mgo and safe(mgo.call, mgo, "get_DrawSelf") == true then L.menu_since = L.menu_since or now else L.menu_since = nil end
+            -- (the lobby, 2026-12-21) in a session, the main menu opens on the lobby: once per arrival at the menu and once
+            -- per session (Back gives the game's list until then)
+            local st0 = coop8_session().state
+            local insess = (st0 == "hosting" or st0 == "joined") and type(coop8_session_fake) ~= "table"   -- (not a test's stand-in)
+            local act = coop8_gamemenu_state and coop8_gamemenu_open and coop8_lobby_open_rule({ session = insess, menu_since = L.menu_since,
+                now = now, opened = L.lobby_opened, page = coop8_gamemenu_state("main"), busy = L.deferred ~= nil or L.auto_menu ~= nil or L.guest ~= nil })
+            if not insess then L.lobby_opened = nil
+            elseif act == "mark" then L.lobby_opened = L.menu_since
+            elseif act == "open" and not screen_over_menu() then          -- (not under the load screen or a question box)
+                L.lobby_opened = L.menu_since
+                coop8_gamemenu_open("main", coop8_lobby_root_page())
+                log("the lobby opened (" .. st0 .. ")")
+            end
             read_menu_events()
+            if insess then dropin_step(now) end
             if L.deferred then pcall(deferred_step) end
             if L.auto_menu then pcall(auto_menu_step, now) end
         elseif in_play() then L.menu_since, L.deferred = nil, nil end
@@ -1061,15 +1341,18 @@ re.on_frame(function()
         local st = coop8_session().state
         if st == "joined" and L.prev_state ~= "joined" then
             -- a start from before we joined is never acted on (RF5): the newest event there is now, not acted on
-            local newest = parse_events(fs.read("coopnet_rx.txt") or "")
+            local newest = parse_events(coop8_link_read() or "")
             L.joined_n = newest
             L.rx_n = math.max(L.rx_n or 0, newest)
+            L.ready, L.dropin_tried = false, false
             local okj, errj = pcall(join_started, now)
             if not okj then log("join start error: " .. tostring(errj)) end
         end
         L.prev_state = st
         apply_roles()
-        if now - (L.data_t or -100) >= 2 or now < (L.data_t or 0) then L.data_t = now pcall(host_data) end
+        local playing = in_play() == true
+        if playing ~= L.was_playing then L.was_playing = playing L.ready = false end    -- a game started, or back at the menu
+        if now - (L.data_t or -100) >= 2 or now < (L.data_t or 0) then L.data_t = now pcall(host_data) pcall(me_step) end
     end)
     if not ok then log("frame error: " .. tostring(err)) end
 end)

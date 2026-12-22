@@ -33,12 +33,12 @@ TESTS = [
     ("t_plank_break", "TPB", 8, (108.5, -2.0, -44.5)), ("t_jack_prop", None, 0, (108.5, -2.0, -44.5)),
     ("t_no_chapter_jump", "TNJ", 26, SPAWN),
     # review fixes 2026-11-29 (instant)
-    ("t_scene_other", None, 0, None), ("t_join_hostchapter", None, 0, None), ("t_goals_follow", None, 0, None),
+    ("t_scene_other", None, 0, None), ("t_enemy_ids", None, 0, None), ("t_check_log", None, 0, None), ("t_door_twins", None, 0, None), ("t_done_copy", None, 0, None), ("t_join_hostchapter", None, 0, None), ("t_goals_follow", None, 0, None),
     ("t_eresync_validate", None, 0, None), ("t_slot_resync_memory", None, 0, None), ("t_menu_not_play", None, 0, None),
     # sessions and menus (v0.4, instant)
-    ("t_forcerole", None, 0, None), ("t_f9_session", None, 0, None), ("t_quick_join", "TQJ", 8, None), ("t_cursor_keep", None, 0, None),
+    ("t_forcerole", None, 0, None), ("t_f9_session", None, 0, None), ("t_lobby_members", None, 0, None), ("t_lobby_paging", None, 0, None), ("t_resync_props", "TRP", 8, None), ("t_link_files", None, 0, None), ("t_props_read", None, 0, None), ("t_lobby_ready_gate", None, 0, None), ("t_lobby_dropin", None, 0, None), ("t_world_forget", None, 0, None), ("t_lobby_page", None, 0, None), ("t_menu_wheel", "TMW", 12, None), ("t_stage_bodies", "TSB", 90, None), ("t_stage_idle", "TSI", 120, None), ("t_stage_tags", "TST", 25, None), ("t_lobby_view_click", "TVC", 30, None), ("t_lobbyui", "TLU", 45, None), ("t_lobbyscene", "TLS", 150, None), ("t_lobby_look", None, 0, None), ("t_stage_lobby_only", None, 0, None), ("t_quick_join", "TQJ", 8, None), ("t_cursor_keep", None, 0, None),
     # review minors 2026-11-29 (M3 M6 M8 M9 M11 M13; M6 / M13 are cases in t_scene_rule / t_fp_guard)
-    ("t_out_in_scene", "TOS", 4, None), ("t_gun_player", "TGP2", 6, None), ("t_door_sp", "TDS", 8, SPAWN),
+    ("t_out_in_scene", "TOS", 4, None), ("t_gun_player", "TGP2", 6, None), ("t_body_lost", "TBL", 22, None), ("t_door_sp", "TDS", 8, SPAWN),
     ("t_hello_retry", "THR", 48, None),
     # hanging item cages (2026-11-30). A cage breaks once per loaded save, so they take turns on a fresh slot 3, with
     # bot A at the house: B's t_cage_pending (cage 002, out of reach at CAGE_FAR, then B comes back to the house) and
@@ -113,7 +113,7 @@ TESTS = [
     ("t_check_rules", None, 0, None),
     ("t_check_menu", None, 0, None),
     # your Lei, weapons and upgrades kept across worlds; Lei and treasures each your own (2026-11-30)
-    ("t_kit_rules", None, 0, None),
+    ("t_kit_rules", None, 0, None), ("t_kit_unread", None, 0, None),
     # Give an item (2026-11-30): what's offered and refused
     ("t_give_rules", None, 0, None), ("t_give_menu", None, 0, None),
     # the friend marker (2026-11-30): when it shows and where
@@ -124,7 +124,7 @@ TESTS = [
     # interaction, never a passage's (playtest 2026-11-30: a closet the owner opened showed open for the friend, who
     # still had to open it again; two bots: t_prop_logic.py). A game whose world restarts tells the friend's, which
     # forgets the old world's enemy marks (bots 2026-12-01: a lycan missing in one game after a load; t_eworld_load.py)
-    ("t_prop_logic_rules", None, 0, None), ("t_eworld_forget", None, 0, None),
+    ("t_prop_logic_rules", None, 0, None), ("t_door_event_rules", None, 0, None), ("t_slot_event_rules", None, 0, None), ("t_tool_clip_rules", None, 0, None), ("t_pose_send_rules", None, 0, None), ("t_eworld_forget", None, 0, None),
     ("t_eworld_kind", None, 0, None), ("t_enemy_recheck_rules", None, 0, None),
     # the friend's snapshots taken newest only: one that lands late isn't applied over newer ones (review 2026-12-02)
     ("t_snap_take", None, 0, None),
@@ -158,11 +158,11 @@ TESTS = [
     ("t_coopsave_rules", None, 0, None), ("t_coopsave_state", None, 0, None), ("t_coopsave_menu", None, 0, None),
     ("t_elements", None, 0, None),
     # a guest with no save at all (2026-12-16); live: t_nosave_join.py
-    ("t_nosave_rules", None, 0, None), ("t_nosave_swap", "TNW", 60, None), ("t_nosave_start", None, 0, None), ("t_nosave_retry", None, 0, None), ("t_nosave_words", "TNWO", 10, None),
+    ("t_nosave_rules", None, 0, None), ("t_nosave_swap", "TNW", 60, None), ("t_nosave_start", None, 0, None), ("t_nosave_retry", None, 0, None), ("t_coopsave_host", None, 0, None), ("t_nosave_words", "TNWO", 10, None),
     ("t_chapter_newgame", None, 0, None), ("t_finished", None, 0, None),
     ("t_coopsave_write", "TCW", 60, None), ("t_coopsave_kit", "TCK", 90, None),
     # audit 2026-12-18 (after v0.5.16): one line per fix, see dev/audit/2026-12-18-ledger.md
-    ("t_ev_seq", None, 0, None), ("t_modver", None, 0, None), ("t_enemy_gates", None, 0, None), ("t_revive_rules", None, 0, None), ("t_goals_rules", None, 0, None), ("t_scene_reset", None, 0, None), ("t_pool_cache", None, 0, None), ("t_joindone_role", None, 0, None), ("t_key_rules", None, 0, None), ("t_gift_back", None, 0, None), ("t_shot_line", None, 0, None), ("t_down_legs", None, 0, None), ("t_posec_finite", None, 0, None), ("t_door_resync", None, 0, None), ("t_door_keep", None, 0, None), ("t_roll_own", None, 0, None), ("t_supply_send", None, 0, None), ("t_jack_miss", None, 0, None), ("t_wep_joint", None, 0, None), ("t_carry_face", None, 0, None), ("t_guard", None, 0, None), ("t_wres_text", None, 0, None), ("t_err_once", None, 0, None), ("t_check_retry", None, 0, None),
+    ("t_ev_seq", None, 0, None), ("t_modver", None, 0, None), ("t_enemy_gates", None, 0, None), ("t_revive_rules", None, 0, None), ("t_goals_rules", None, 0, None), ("t_scene_reset", None, 0, None), ("t_pool_cache", None, 0, None), ("t_joindone_role", None, 0, None), ("t_key_rules", None, 0, None), ("t_gift_back", None, 0, None), ("t_shot_line", None, 0, None), ("t_down_legs", None, 0, None), ("t_posec_finite", None, 0, None), ("t_door_resync", None, 0, None), ("t_door_keep", None, 0, None), ("t_roll_own", None, 0, None), ("t_supply_send", None, 0, None), ("t_jack_miss", None, 0, None), ("t_wep_joint", None, 0, None), ("t_carry_face", None, 0, None), ("t_carry_host_only", None, 0, None), ("t_fp_slots", None, 0, None), ("t_guard", None, 0, None), ("t_wres_text", None, 0, None), ("t_err_once", None, 0, None), ("t_check_retry", None, 0, None),
     # playtest 2026-12-19: story characters left to each game's story; the friend's body built only in play and
     # built again after 5 s unbound; our own Ethan meshes off again after a scene (third person, a character picked)
     ("t_story_chars", None, 0, None), ("t_window_shortcut", None, 0, None), ("t_stairs_shared", "TSS", 12, None), ("t_ghost_build_wait", None, 0, None), ("t_self_after_scene", "TSA", 8, None),

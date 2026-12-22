@@ -18,6 +18,11 @@ function coop8_elements(arr)
     for i = 0, n - 1 do out[i + 1] = arr:call("GetValue(System.Int32)", i) end
     return setmetatable(out, { __len = function() return n end })
 end
+-- Is an object kept from an earlier frame still there? (A load destroys them all; a call on a destroyed one is an
+-- exception inside the game, get_Valid is a plain answer.)
+function coop8_alive(o)
+    return o ~= nil and safe(o.call, o, "get_Valid") == true
+end
 local ref_log = log
 local function log(msg) if ref_log then pcall(ref_log.info, "[coop8_story] " .. tostring(msg)) end end
 
@@ -26,7 +31,7 @@ local function log(msg) if ref_log then pcall(ref_log.info, "[coop8_story] " .. 
 --   * never a scene this game has played already (any origin; `played_here`, filled by the requestPlayEventImpl hook);
 --   * (2026-11-29) wherever the players are: a scene not loaded here pulls our player to the friend first, and the
 --     friend's story steps still to come are applied before it plays (coop8_story_scene_action);
---   * a replayed scene still running after REPLAY_WATCHDOG s is skipped (and the friend's skip ends it anyway).
+--   * a replayed scene standing on one cut for REPLAY_WATCHDOG s is skipped (and the friend's skip ends it anyway).
 local REPLAY_FRIEND_SCENES = true
 local REPLAY_WATCHDOG = 120
 -- The friend's cutscenes (2026-11-29, owner: "pulled and instant for everyone"; the playtest's missing girl and two
@@ -49,6 +54,27 @@ function coop8_story_scene_action(age, loaded, steps_waiting, pulled, other_chap
     end
     if steps_waiting > 0 and (hop_age or age) < SCENE_STORY_WAIT and age < SCENE_STORY_MAX then return "wait" end
     return "play"
+end
+-- Our own story first (2026-12-22, Shadows of Rose's prologue started together: the friend's opening scene was played here
+-- 1 s after our new game was asked for, our own story then waited for good for the scene it hadn't started itself, and the
+-- guest stayed in the prologue). A scene that comes while we load or while a scene of ours runs is held, and then
+-- SCENE_OWN_FIRST s more: if our story starts it meanwhile the friend's copy is dropped as played. p.t starts again after the
+-- wait (the ages count from there), p.got = when it came. ready: in play, settled, no scene here. Pure but for p.
+local SCENE_OWN_FIRST = 1.5
+function coop8_story_scene_hold(p, now, ready)
+    if not ready then p.held, p.got = now, p.got or p.t return true end
+    if p.held then
+        if now - p.held < SCENE_OWN_FIRST then return true end
+        p.held, p.t = nil, now
+    end
+    return false
+end
+-- Is a replayed scene stuck? Not by its length (a scene of 130 s was skipped after 120 s, for BOTH players: the skip is
+-- shared), but when it stays on one cut for REPLAY_WATCHDOG s. cut: the scene's name and cut number, nil = can't be read
+-- (then from its start). Pure but for w.
+function coop8_story_scene_stuck(w, now, cut)
+    if cut ~= nil and cut ~= w.cut then w.cut, w.cut_t = cut, now end
+    return now - (w.cut_t or w.t) > REPLAY_WATCHDOG
 end
 -- Is the friend's scene from another chapter than the one we stand in? Scene names carry the chapter as c<A><B>e...
 -- (c22e201_00 = Chapter2_2; B = 0 for a chapter without parts: Chapter 1's scenes are c10e...), our chapter is
@@ -271,18 +297,20 @@ coop8_last_chapter_ask = coop8_last_chapter_ask or nil     -- { to = name, t = o
 -- In play = a placed player, no save load, no scene transition running (the "F to continue" screen after a load
 -- is a transition at MainLoopNo 12 with GUISceneLoading drawn: a player exists there already, so that alone let
 -- a bot follow before it was in the game, 2026-11-27 17:31).
+-- (the loading checks come first: the last world's player, asked for its place while a load took it away, is a call on a
+-- destroyed object; review 2026-12-21)
 local function in_play()
+    local H = sdk.find_type_definition("app.SaveLoadHelper")
+    local m = H and H:get_method("IsNowLoad")
+    if m and safe(m.call, m, nil) == true then return false end
+    local stm = sdk.get_managed_singleton("app.SceneTransitionManager")
+    if stm and safe(stm.call, stm, "get_isRunningTransition") == true then return false end
     local pm = sdk.get_managed_singleton("app.PropsManager")
     local go = pm and safe(pm.get_field, pm, "<Player>k__BackingField")
     if not go then return false end
     if coop8_menu_player and coop8_menu_player(go) then return false end     -- the main menu's own Ethan (2026-11-29)
     local v = safe(function() return go:call("get_Transform"):call("get_Position") end)
     if not v or math.abs(v.x) + math.abs(v.y) + math.abs(v.z) < 0.01 then return false end
-    local H = sdk.find_type_definition("app.SaveLoadHelper")
-    local m = H and H:get_method("IsNowLoad")
-    if m and safe(m.call, m, nil) == true then return false end
-    local stm = sdk.get_managed_singleton("app.SceneTransitionManager")
-    if stm and safe(stm.call, stm, "get_isRunningTransition") == true then return false end
     local scene = sdk.call_native_func(sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene")
     local arr = safe(function() return scene:call("findComponents(System.Type)", sdk.typeof("app.GUISceneLoading")) end)
     for _, c in ipairs(arr and safe(coop8_elements, arr) or {}) do
@@ -305,15 +333,28 @@ end
 -- 3 s into a chapter change, while the new chapter was still loading (drop-in test 2026-11-28 19:56).
 local SETTLE_IN_PLAY, SETTLE_AFTER_CHAPTER = 6, 10
 local settle_since, settle_t = nil, -100
+-- since when we are in play without a break; a gap nobody looked in (over SETTLE_GAP s: a load can have come and gone,
+-- and once did: "settled" was true with the load still on, review 2026-12-21) starts it again. Pure.
+local SETTLE_GAP = 2.0
+function coop8_settle_since(since, last, now, playing)
+    if not playing then return nil end
+    if since == nil or now - last > SETTLE_GAP or now < last then return now end
+    return since
+end
 function coop8_settled(now)
     now = now or os.clock()
     if now - settle_t > 0.5 then
+        settle_since = coop8_settle_since(settle_since, settle_t, now, in_play())
         settle_t = now
-        if in_play() then settle_since = settle_since or now else settle_since = nil end
     end
     local last = coop8_last_chapter_ask
     if last and now - last.t < SETTLE_AFTER_CHAPTER then return false end
     return settle_since ~= nil and now - settle_since >= SETTLE_IN_PLAY
+end
+-- s in play without a break (0: not in play): for what mustn't wait for "settled", only for the load to be over
+function coop8_play_for(now)
+    coop8_settled(now)
+    return settle_since and now - settle_since or 0
 end
 local function chapter_settled(now)
     local last = coop8_last_chapter_ask
@@ -486,7 +527,7 @@ local function read_flows()
         local go = safe(c.call, c, "get_GameObject")
         local name = go and safe(go.call, go, "get_Name")
         local bt = safe(c.get_field, c, "FSM")
-        local node = bt and safe(bt.call, bt, "getCurrentNodeName", 0)
+        local node = bt and (safe(bt.call, bt, "getTreeCount") or 0) > 0 and safe(bt.call, bt, "getCurrentNodeName", 0)
         if name and node and node ~= "" then t[name] = { node = tostring(node), c = c, bt = bt } end
     end
     return t
@@ -912,7 +953,7 @@ re.on_frame(function()
     local p = pending[1]
     local now = os.clock()
     if now - p.t < SCENE_MIN_WAIT then return end
-    if played_here[p.name] and played_here[p.name] > p.t - 2 then
+    if played_here[p.name] and played_here[p.name] > (p.got or p.t) - 2 then
         log(p.name .. ": this game played it itself meanwhile, not replayed") table.remove(pending, 1) return
     end
     if recent[p.name] and now - recent[p.name] < RESEND_GUARD then
@@ -920,7 +961,8 @@ re.on_frame(function()
     end
     local gem = event_manager()
     if not gem then return end
-    if coop8_event_running(now) then return end   -- wait for our current scene
+    -- wait for our load or our current scene, and let our own story start this one itself
+    if coop8_story_scene_hold(p, now, in_play() and coop8_settled(now) and not coop8_event_running(now)) then return end
     local a, b = tostring(p.name):match("^c(%d)(%d)e")           -- c22e201_00 = a Chapter2_2 scene
     local scene_ch = a and ("Chapter" .. a .. "_" .. b) or nil
     local mine = coop8_current_chapter and coop8_current_chapter()
@@ -937,6 +979,8 @@ re.on_frame(function()
         return
     end
     table.remove(pending, 1)
+    -- (2026-12-21) a guest doesn't carry Rose: she is lent to its arms for the host's scene, which expects her there
+    if coop8_carry_scene_start then pcall(coop8_carry_scene_start, p.name) end
     applying = p.name
     local ok, err = pcall(gem.call, gem, "requestPlayEventImpl", p.name, nil, false, nil)
     applying = nil
@@ -944,6 +988,22 @@ re.on_frame(function()
     log(p.name .. ": played here for the friend, ok=" .. tostring(ok) .. (ok and "" or (" " .. tostring(err))))
     if ok then coop8_replay_watch = { name = p.name, t = now } end
 end)
+-- the running scenes and the cut each is at ("c100e010_00 8"), or nil
+function coop8_story_cut_now()
+    local out = {}
+    for _, g in ipairs(event_managers()) do
+        if not is_pool_manager(g) then
+            local list = safe(g.get_field, g, "_RunningEventHandleList")
+            for i = 0, (list and safe(list.call, list, "get_Count") or 0) - 1 do
+                local h = safe(list.call, list, "get_Item", i)
+                local wk = h and safe(h.get_field, h, "_EventPlayerWork")
+                local n = wk and coop8_alive(wk) and safe(wk.get_field, wk, "CutNo")
+                if n then out[#out + 1] = handle_name(h) .. " " .. tostring(n) end
+            end
+        end
+    end
+    return out[1] and table.concat(out, ", ") or nil
+end
 -- watchdog for replayed scenes
 re.on_frame(function()
     if coop8_story_gen ~= GEN then return end
@@ -951,10 +1011,12 @@ re.on_frame(function()
     if not w then return end
     local now = os.clock()
     if not coop8_event_running(now) and now - w.t > 5 then coop8_replay_watch = nil return end
-    if now - w.t > REPLAY_WATCHDOG then
+    if now - (w.look or -100) < 1 then return end
+    w.look = now
+    if coop8_story_scene_stuck(w, now, coop8_story_cut_now()) then
         coop8_replay_watch = nil
-        local ok = coop8_skip_scene and coop8_skip_scene("a replayed scene ran " .. REPLAY_WATCHDOG .. " s")
-        log(w.name .. ": replayed scene still running after " .. REPLAY_WATCHDOG .. " s, skip asked: " .. tostring(ok))
+        local ok = coop8_skip_scene and coop8_skip_scene("a replayed scene stood still for " .. REPLAY_WATCHDOG .. " s")
+        log(w.name .. ": replayed scene on the same cut for " .. REPLAY_WATCHDOG .. " s, skip asked: " .. tostring(ok))
     end
 end)
 -- Window shortcuts (playtest 2026-12-19). The first lycan house (Chapter2_1, the radio house): during the fight a

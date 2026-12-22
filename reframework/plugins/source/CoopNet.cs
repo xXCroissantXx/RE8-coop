@@ -2,8 +2,7 @@
 //
 // Moves player state, events and enemy snapshots between two game instances. It
 // touches no game API: the Lua scripts write what to send into reframework/data
-// files and read what arrived from others (coopnet_out/in, coopnet_ev_out/in,
-// coopnet_es_out/in), plus coopnet_command.txt for UI commands, coopnet_status.txt
+// files and read what arrived from others (coopnet_tx.txt, coopnet_rx.txt), plus coopnet_command.txt for UI commands, coopnet_status.txt
 // and coopnet_friends.txt for the window. It also makes the save backups.
 //
 // Modes (reframework/data/coopnet_config.json):
@@ -17,10 +16,9 @@
 //
 // Up to 4 players (v0.29): friend 1 is peerSteamId, friends 2 and 3 are extraPeers. Every
 // player sends to every other ("mesh"); a "R8P1" party packet with our friend list goes out
-// every 3 s, so connecting to two friends links them to each other too. Friend 1 keeps the
-// original file names (coopnet_in.txt, coopnet_es_in.txt); friends 2 and 3 get
-// coopnet_in_2.txt / coopnet_in_3.txt and coopnet_es_in_2/3.txt, and their events arrive in
-// coopnet_ev_in.txt as "@2 <text>" / "@3 <text>".
+// every 3 s, so connecting to two friends links them to each other too. What came in is in one
+// file, coopnet_rx.txt: "@S<k>" / "@E<k>" for friend k's samples and enemy snapshot, "@V" for
+// events, those of friends 2 and 3 as "@2 <text>" / "@3 <text>".
 //
 // Packets:
 //   "R8C2" player state, 64 bytes, little endian, ~30 a second, unreliable:
@@ -463,6 +461,8 @@ public class CoopNet
         [DllImport(Dll)] static extern void SteamAPI_ISteamMatchmaking_AddRequestLobbyListResultCountFilter(IntPtr self, int max);
         [DllImport(Dll)] static extern ulong SteamAPI_ISteamMatchmaking_GetLobbyByIndex(IntPtr self, int index);
         [DllImport(Dll)] static extern IntPtr SteamAPI_ISteamMatchmaking_GetLobbyData(IntPtr self, ulong lobby, byte[] key);
+        [DllImport(Dll)] static extern IntPtr SteamAPI_ISteamMatchmaking_GetLobbyMemberData(IntPtr self, ulong lobby, ulong member, byte[] key);
+        [DllImport(Dll)] static extern void SteamAPI_ISteamMatchmaking_SetLobbyMemberData(IntPtr self, ulong lobby, byte[] key, byte[] value);
         [DllImport(Dll)] [return: MarshalAs(UnmanagedType.I1)]
         static extern bool SteamAPI_ISteamMatchmaking_SetLobbyData(IntPtr self, ulong lobby, byte[] key, byte[] value);
         [DllImport(Dll)] static extern ulong SteamAPI_ISteamMatchmaking_GetLobbyOwner(IntPtr self, ulong lobby);
@@ -507,6 +507,10 @@ public class CoopNet
             Marshal.PtrToStringUTF8(SteamAPI_ISteamMatchmaking_GetLobbyData(s_mm, lobby, Utf8z(key))) ?? "";
         public static bool SetLobbyData(ulong lobby, string key, string value) =>
             SteamAPI_ISteamMatchmaking_SetLobbyData(s_mm, lobby, Utf8z(key), Utf8z(value));
+        public static string GetLobbyMemberData(ulong lobby, ulong member, string key) =>
+            Marshal.PtrToStringUTF8(SteamAPI_ISteamMatchmaking_GetLobbyMemberData(s_mm, lobby, member, Utf8z(key))) ?? "";
+        public static void SetLobbyMemberData(ulong lobby, string key, string value) =>
+            SteamAPI_ISteamMatchmaking_SetLobbyMemberData(s_mm, lobby, Utf8z(key), Utf8z(value));
         public static ulong GetLobbyOwner(ulong lobby) => SteamAPI_ISteamMatchmaking_GetLobbyOwner(s_mm, lobby);
         public static int GetNumLobbyMembers(ulong lobby) => SteamAPI_ISteamMatchmaking_GetNumLobbyMembers(s_mm, lobby);
         public static ulong GetLobbyMemberByIndex(ulong lobby, int i) => SteamAPI_ISteamMatchmaking_GetLobbyMemberByIndex(s_mm, lobby, i);
@@ -1277,8 +1281,8 @@ public class CoopNet
     }
     static void WriteWhole(string path, string text)
     {
-        File.WriteAllText(path + ".tmp", text);
-        File.Move(path + ".tmp", path, true);
+        for (int i = 0; i < 10; i++) { if (TryWriteFile(path, text)) return; Thread.Sleep(20); }      // (open elsewhere just then)
+        throw new IOException("can't write " + Path.GetFileName(path) + ": another program has it open");
     }
     internal static string LoadConfigText(string path)
     {
@@ -1858,7 +1862,93 @@ public class CoopNet
     static long s_evAck;
     static long s_rxBusy;
     internal static long RxBusy => System.Threading.Interlocked.Read(ref s_rxBusy);
-    internal static void WriteRxIfDirty(string path)
+    // A file for Lua, written whole. false: Lua (or an antivirus) has it open just then - replacing it is refused, Access
+    // denied or a sharing violation. That's no error (playtest 2026-12-19: ~28000 of them in the owner's game, each one
+    // ending the quick loop's pass): the caller writes it again at its next turn. Anything else throws.
+    internal static bool TryWriteFile(string path, string text)
+    {
+        try
+        {
+            File.WriteAllText(path + ".tmp", text);
+            File.Move(path + ".tmp", path, true);
+            return true;
+        }
+        catch (Exception e) when (e is UnauthorizedAccessException
+            || (e is IOException && !(e is DirectoryNotFoundException) && !(e is FileNotFoundException))) { return false; }
+    }
+    // 2026-12-22: opening a file costs the game about 0.6 ms, and Lua did it 60 times a second (coopnet_tx.txt written,
+    // coopnet_rx.txt read). coopnet_tx.dat and coopnet_rx.dat hold the same texts, but both sides keep them open and write in
+    // place, which costs next to nothing: "L <n> <bytes>\n", the text, "\nE <n>\n" (what a longer one left behind it stays).
+    // A new n is a new text; one whose end doesn't carry its n was caught halfway: read again. Neither side can delete or
+    // replace them while the other has them open, so each start of ours empties them.
+    internal sealed class LinkFile : IDisposable
+    {
+        const int MaxText = 4 << 20;
+        readonly FileStream _f;
+        byte[] _buf = new byte[16384];
+        long _n, _seen = -1, _size;
+        public long Torn;
+        // first: where the count starts (another number each start, so that Lua never takes a new text for one it had)
+        public LinkFile(string path, long first = 0)
+        {
+            _n = first;
+            _f = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete, 1);
+            _f.SetLength(0);
+        }
+        public void Write(string text)
+        {
+            var body = Encoding.UTF8.GetByteCount(text);
+            var all = Encoding.UTF8.GetBytes("L " + (++_n).ToString(Inv) + " " + body.ToString(Inv) + "\n" + text + "\nE " + _n.ToString(Inv) + "\n");
+            RandomAccess.Write(_f.SafeFileHandle, all, 0);
+            if (_size > 65536 && all.Length < _size / 2) { _f.SetLength(all.Length); _size = 0; }    // (a burst's length isn't kept)
+            _size = Math.Max(_size, all.Length);
+        }
+        // the other side's newest text, once; null: nothing new, or not whole yet
+        public string Take()
+        {
+            int got = RandomAccess.Read(_f.SafeFileHandle, _buf.AsSpan(0, 64), 0);
+            int nl = _buf.AsSpan(0, got).IndexOf((byte)'\n');
+            if (nl < 5 || _buf[0] != (byte)'L' || _buf[1] != (byte)' ') return null;
+            var head = Encoding.ASCII.GetString(_buf, 2, nl - 2);
+            int sp = head.IndexOf(' ');
+            if (sp < 1 || !long.TryParse(head.AsSpan(0, sp), NumberStyles.None, Inv, out var n)
+                || !int.TryParse(head.AsSpan(sp + 1), NumberStyles.None, Inv, out var len) || len > MaxText) return null;
+            if (n == _seen) return null;
+            var end = "\nE " + n.ToString(Inv) + "\n";
+            int total = nl + 1 + len + end.Length;
+            if (_buf.Length < total) _buf = new byte[total * 2];
+            // the end mark first: it is there = that write is done (a write still going on as we read would else give its front,
+            // the text before it in the middle, and its end just in time: cstest link_file_written_while_read)
+            Span<byte> again = stackalloc byte[64];
+            if (RandomAccess.Read(_f.SafeFileHandle, again[..end.Length], nl + 1 + len) < end.Length || Encoding.ASCII.GetString(again[..end.Length]) != end) { Torn++; return null; }
+            got = 0;
+            while (got < total)
+            {
+                int r = RandomAccess.Read(_f.SafeFileHandle, _buf.AsSpan(got, total - got), got);
+                if (r <= 0) break;
+                got += r;
+            }
+            if (got < total || !_buf.AsSpan(0, nl).SequenceEqual(Encoding.ASCII.GetBytes("L " + head))
+                || Encoding.ASCII.GetString(_buf, nl + 1 + len, end.Length) != end) { Torn++; return null; }
+            // (still this text: one written over it while we read leaves its old end standing)
+            if (RandomAccess.Read(_f.SafeFileHandle, again, 0) < nl || !again[..nl].SequenceEqual(_buf.AsSpan(0, nl))) { Torn++; return null; }
+            _seen = n;
+            return Encoding.UTF8.GetString(_buf, nl + 1, len);
+        }
+        public void Dispose() => _f.Dispose();
+    }
+    static LinkFile s_txLink, s_rxLink;
+    static bool s_luaLink;                                   // Lua writes the kept-open file (and so reads ours): no coopnet_rx.txt then
+    static readonly Stopwatch s_oldTxLook = Stopwatch.StartNew();
+    static void OpenLink()
+    {
+        s_luaLink = false;
+        try { s_txLink = new LinkFile(Path.Combine(s_dataDir, "coopnet_tx.dat")); s_rxLink = new LinkFile(Path.Combine(s_dataDir, "coopnet_rx.dat"), s_rxRun); lock (s_lock) s_evInDirty = true; }
+        catch (Exception e) { CloseLink(); API.LogWarning("[CoopNet] the link's files can't be kept open, the older way is used: " + e.Message); }
+    }
+    static void CloseLink() { s_txLink?.Dispose(); s_rxLink?.Dispose(); s_txLink = s_rxLink = null; s_luaLink = false; }
+
+    internal static void WriteRxIfDirty(string path, LinkFile link = null, bool files = true)
     {
         string text;
         lock (s_lock)
@@ -1890,20 +1980,14 @@ public class CoopNet
             }
             text = sb.ToString();
         }
-        var tmp = path + ".tmp";
         try
         {
-            File.WriteAllText(tmp, text);
-            File.Move(tmp, path, true);
-        }
-        // Lua has the file open (it reads it 30 times a second): replacing it is refused, Access denied or a sharing
-        // violation. No error (playtest 2026-12-19: ~28000 of them in the owner's game, each one ending the quick
-        // loop's pass): what was new waits for the next quick step, and this step goes on.
-        catch (Exception e) when (e is UnauthorizedAccessException
-            || (e is IOException && !(e is DirectoryNotFoundException) && !(e is FileNotFoundException)))
-        {
-            lock (s_lock) s_evInDirty = true;
-            System.Threading.Interlocked.Increment(ref s_rxBusy);
+            link?.Write(text);
+            if ((files || link == null) && !TryWriteFile(path, text))       // (Lua reads it 30 times a second) what was new waits for the next quick step
+            {
+                lock (s_lock) s_evInDirty = true;
+                System.Threading.Interlocked.Increment(ref s_rxBusy);
+            }
         }
         catch (Exception) { lock (s_lock) s_evInDirty = true; throw; }   // (what was new is still to write: the next pass)
     }
@@ -1915,7 +1999,16 @@ public class CoopNet
     static string s_lastBackup = "-";
     static int s_backupCount;
 
+    static readonly object s_backupLock = new object();
+
+    // On a thread of its own (it stood on the network thread: nothing went to the friend while the saves were copied).
     static void BackupSaves(string reason)
+    {
+        s_lastBackup = "copying";
+        var t = new Thread(() => { lock (s_backupLock) BackupSavesNow(reason); }) { IsBackground = true, Name = "CoopNet save backup" };
+        t.Start();
+    }
+    static void BackupSavesNow(string reason)
     {
         try
         {
@@ -1924,24 +2017,42 @@ public class CoopNet
             var remote = Path.Combine(Path.GetDirectoryName(local.TrimEnd('\\', '/')), "remote");
             if (!Directory.Exists(remote)) { s_lastBackup = "no save folder yet"; return; }
             var root = Path.Combine(s_dataDir, "save_backups");
-            var dest = Path.Combine(root, $"{DateTime.Now:yyyyMMdd_HHmmss}_{reason}");
-            int files = 0;
-            foreach (var src in Directory.GetFiles(remote, "*", SearchOption.AllDirectories))
+            var name = $"{DateTime.Now:yyyyMMdd_HHmmss}_{reason}";
+            int keep = Math.Max(1, s_cfg.saveBackupsKeep);
+            int files = CopySaves(remote, root, name, keep);
+            s_backupCount = Math.Min(Directory.GetDirectories(root).Length, keep);
+            s_lastBackup = $"{DateTime.Now:HH:mm:ss} {reason} ({files} files)";
+            API.LogInfo("[CoopNet] save backup: " + Path.Combine(root, name) + " (" + files + " files)");
+        }
+        catch (Exception e) { s_lastBackup = "FAILED: " + e.Message; API.LogWarning("[CoopNet] save backup failed: " + e); }
+    }
+    // Everything in "from" copied to root/name, then the oldest removed down to "keep". Whole or not at all: copied beside
+    // the backups and moved in when complete (a copy that failed halfway stayed, and pushed a whole one out).
+    internal static int CopySaves(string from, string root, string name, int keep)
+    {
+        var part = root + ".part";
+        if (Directory.Exists(part)) Directory.Delete(part, true);
+        int files = 0;
+        try
+        {
+            Directory.CreateDirectory(part);
+            foreach (var src in Directory.GetFiles(from, "*", SearchOption.AllDirectories))
             {
-                var rel = Path.GetRelativePath(remote, src);
-                var to = Path.Combine(dest, rel);
+                var to = Path.Combine(part, Path.GetRelativePath(from, src));
                 Directory.CreateDirectory(Path.GetDirectoryName(to));
                 File.Copy(src, to, true);
                 files++;
             }
-            var all = Directory.GetDirectories(root);
-            Array.Sort(all, StringComparer.Ordinal);
-            for (int i = 0; i < all.Length - Math.Max(1, s_cfg.saveBackupsKeep); i++) Directory.Delete(all[i], true);
-            s_backupCount = Math.Min(all.Length, Math.Max(1, s_cfg.saveBackupsKeep));
-            s_lastBackup = $"{DateTime.Now:HH:mm:ss} {reason} ({files} files)";
-            API.LogInfo("[CoopNet] save backup: " + dest + " (" + files + " files)");
+            Directory.CreateDirectory(root);
+            var dest = Path.Combine(root, name);
+            if (Directory.Exists(dest)) dest += "_2";         // (two in one second)
+            Directory.Move(part, dest);
         }
-        catch (Exception e) { s_lastBackup = "FAILED: " + e.Message; API.LogWarning("[CoopNet] save backup failed: " + e); }
+        catch (Exception) { try { Directory.Delete(part, true); } catch (Exception) { } throw; }
+        var all = Directory.GetDirectories(root);
+        Array.Sort(all, StringComparer.Ordinal);
+        for (int i = 0; i < all.Length - keep; i++) Directory.Delete(all[i], true);
+        return files;
     }
 
     // Bug report: the co-op logs and settings plus REFramework's log, copied to a folder on
@@ -2278,6 +2389,21 @@ public class CoopNet
     static readonly Watch s_wTx = new Watch();
     static void PumpTx(string path)
     {
+        var inPlace = s_txLink?.Take();
+        if (inPlace != null)
+        {
+            if (!s_luaLink) { s_luaLink = true; try { File.Delete(path); File.Delete(Path.Combine(s_dataDir, "coopnet_rx.txt")); } catch (Exception) { } }
+            HandleTx(inPlace);
+            return;
+        }
+        if (s_luaLink)                                       // (Lua back to the older file: so are we)
+        {
+            if (s_oldTxLook.ElapsedMilliseconds < 250) return;
+            s_oldTxLook.Restart();
+            if (!File.Exists(path)) return;
+            s_luaLink = false;
+            lock (s_lock) s_evInDirty = true;
+        }
         if (!Touched(path, s_wTx)) return;
         string text;
         try
@@ -2289,6 +2415,10 @@ public class CoopNet
         catch (FileNotFoundException) { return; }
         catch (IOException) { s_wTx.Retry = true; return; }
         catch (UnauthorizedAccessException) { s_wTx.Retry = true; return; }
+        HandleTx(text);
+    }
+    static void HandleTx(string text)
+    {
         text = text.Replace("\r\n", "\n");
         var rest = text;
         if (text.StartsWith("S "))
@@ -2356,6 +2486,11 @@ public class CoopNet
         var rxPath = Path.Combine(s_dataDir, "coopnet_rx.txt");   // v0.65: everything received for Lua (WriteRxIfDirty)
         try { File.Delete(txPath); } catch (Exception) { }
         try { File.Delete(rxPath); } catch (Exception) { }
+        OpenLink();
+        try { IoPasses(txPath, rxPath, evOutPath); } finally { CloseLink(); }
+    }
+    static void IoPasses(string txPath, string rxPath, string evOutPath)
+    {
         foreach (var f in new[] { "coopnet_world_out.txt", "coopnet_world_in.txt", "coopnet_world_state.txt" })
             try { File.Delete(Path.Combine(s_dataDir, f)); } catch (Exception) { }
         var period = TimeSpan.FromMilliseconds(1000.0 / Math.Max(1, s_cfg.sendHz));
@@ -2398,7 +2533,7 @@ public class CoopNet
                 PumpEventsOut(evOutPath);
                 EvFlush();                     // new events, and those due again (even when Lua wrote none)
                 PumpWorld();                   // the host's world for a guest that asked (2026-12-15)
-                WriteRxIfDirty(rxPath);
+                WriteRxIfDirty(rxPath, s_rxLink, !s_luaLink);
                 // v0.66: the received events go to Lua in coopnet_rx.txt ("@V", WriteRxIfDirty)
                 if (lastParty.ElapsedMilliseconds > 3000) { lastParty.Restart(); SendParty(); }
                 if (lastCaps.ElapsedMilliseconds > 2000) { lastCaps.Restart(); SendCaps(); }
@@ -2428,7 +2563,7 @@ public class CoopNet
                     if (IsSteam) Steam.Poll(onSteam);
                     PumpEventsOut(evOutPath);
                     EvFlush();
-                    WriteRxIfDirty(rxPath);
+                    WriteRxIfDirty(rxPath, s_rxLink, !s_luaLink);
                     // (events: in coopnet_rx.txt since v0.66)
                 }
                 catch (ObjectDisposedException) { return; }
@@ -2517,7 +2652,7 @@ public class CoopNet
             text += $"snapParts={s_snapParts}\nsnapJoined={s_snapJoined}\nsnapLost={s_snapLost}\nsnapPartsOn={partsOn}\n";
             if (s_cfg.udpSim) text += $"simKilled={s_simKilled}\n";
             text += EvStatus();     // events in quick packets (playtest 2026-12-05)
-            text += $"evInLost={s_evInLost}\nioErrors={s_ioErrors}\nioError={s_ioError}\nrxBusy={RxBusy}\n";
+            text += $"evInLost={s_evInLost}\nioErrors={s_ioErrors}\nioError={s_ioError}\nrxBusy={RxBusy}\nlinkInPlace={(s_luaLink ? 1 : 0)}\nlinkTorn={s_txLink?.Torn ?? 0}\n";
             text += $"fullModels={FullModels()}\n";
             text += $"modelsMoved={s_modelsMoved}\n";
         }
@@ -2600,7 +2735,7 @@ public class CoopNet
         var sb = new StringBuilder();
         var friends = Steam.Friends();
         s_friendsCache = friends;            // v0.80: the session's friends (SteamLobby.Friends), on this same thread
-        if (s_session != null) WriteFileAtomic("coopnet_invites.txt", s_session.InvitesText());
+        if (s_session != null) TryWriteFile(Path.Combine(s_dataDir, "coopnet_invites.txt"), s_session.InvitesText());   // (every 2 s: a refused one comes again)
         foreach (var f in friends)
         {
             var flags = (f.InRe7 ? "R" : "") + (f.CoopVersion != "" ? "C" : "") + (f.InvitesMe ? "I" : "") + (f.HostsLobby ? "L" : "");
@@ -2608,9 +2743,7 @@ public class CoopNet
             sb.Append(f.Id.ToString(Inv)).Append('\t').Append(flags == "" ? "-" : flags).Append('\t')
               .Append(f.CoopVersion == "" ? "-" : f.CoopVersion).Append('\t').Append(name).Append('\n');
         }
-        var path = Path.Combine(s_dataDir, "coopnet_friends.txt");
-        File.WriteAllText(path + ".tmp", sb.ToString());
-        File.Move(path + ".tmp", path, true);
+        TryWriteFile(Path.Combine(s_dataDir, "coopnet_friends.txt"), sb.ToString());
     }
 
     // Sessions (v0.80) ------------------------------------------------------------------------------------------------
@@ -2654,25 +2787,21 @@ public class CoopNet
         {
             if (s_session.Changes != s_sessionWritten)
             {
-                s_sessionWritten = s_session.Changes;
+                int n = s_session.Changes;
                 var text = s_session.StateText();
-                WriteFileAtomic("coopnet_session.txt", text);
-                API.LogInfo("[CoopNet] session: " + text.Replace("\n", " ").Trim());
+                if (TryWriteFile(Path.Combine(s_dataDir, "coopnet_session.txt"), text))
+                {
+                    s_sessionWritten = n;
+                    API.LogInfo("[CoopNet] session: " + text.Replace("\n", " ").Trim());
+                }
             }
             if (s_session.FindChanges != s_findWritten)
             {
-                s_findWritten = s_session.FindChanges;
-                WriteFileAtomic("coopnet_sessions.txt", s_session.SessionsText());
+                int n = s_session.FindChanges;
+                if (TryWriteFile(Path.Combine(s_dataDir, "coopnet_sessions.txt"), s_session.SessionsText())) s_findWritten = n;
             }
         }
         catch (IOException) { s_sessionWritten = s_findWritten = -1; }      // tried again next pass
-    }
-
-    static void WriteFileAtomic(string name, string text)
-    {
-        var path = Path.Combine(s_dataDir, name);
-        File.WriteAllText(path + ".tmp", text);
-        File.Move(path + ".tmp", path, true);
     }
 
     // ILobbySteam over the game's steam_api64.dll.
@@ -2688,6 +2817,8 @@ public class CoopNet
         public ulong GetLobbyByIndex(int index) => Steam.GetLobbyByIndex(index);
         public string GetLobbyData(ulong lobby, string key) => Steam.GetLobbyData(lobby, key);
         public bool SetLobbyData(ulong lobby, string key, string value) => Steam.SetLobbyData(lobby, key, value);
+        public string GetLobbyMemberData(ulong lobby, ulong member, string key) => Steam.GetLobbyMemberData(lobby, member, key);
+        public void SetLobbyMemberData(ulong lobby, string key, string value) => Steam.SetLobbyMemberData(lobby, key, value);
         public ulong GetLobbyOwner(ulong lobby) => Steam.GetLobbyOwner(lobby);
         public int GetNumLobbyMembers(ulong lobby) => Steam.GetNumLobbyMembers(lobby);
         public ulong GetLobbyMemberByIndex(ulong lobby, int index) => Steam.GetLobbyMemberByIndex(lobby, index);
@@ -2706,7 +2837,8 @@ public class CoopNet
 
     static void WriteStatusSafe(string text)
     {
-        try { if (s_dataDir != null) File.WriteAllText(Path.Combine(s_dataDir, "coopnet_status.txt"), text); } catch { }
+        // (whole: written in place, Lua could read half of it, and find no friend in it; a refused one comes again in 1 s)
+        try { if (s_dataDir != null) TryWriteFile(Path.Combine(s_dataDir, "coopnet_status.txt"), text); } catch { }
     }
     // An error in the IO loop's pass: counted, in the log (at most every 10 s) and in the status file's ioError line.
     // (It replaced the whole status file with one line: Lua read no friend, no version and no save count from it.)
@@ -3296,6 +3428,8 @@ internal interface ILobbySteam
     ulong GetLobbyByIndex(int index);
     string GetLobbyData(ulong lobby, string key);
     bool SetLobbyData(ulong lobby, string key, string value);
+    string GetLobbyMemberData(ulong lobby, ulong member, string key);   // "" when not set
+    void SetLobbyMemberData(ulong lobby, string key, string value);    // our own, in a lobby we're in
     ulong GetLobbyOwner(ulong lobby);
     int GetNumLobbyMembers(ulong lobby);
     ulong GetLobbyMemberByIndex(ulong lobby, int index);
@@ -3335,6 +3469,12 @@ internal sealed class CoopSession
     long _findTime;
     int _findRaw;
     readonly List<(ulong lobby, string row)> _found = new List<(ulong, string)>();
+    // The co-op lobby (2026-12-21): each game's own character, view, ready and difficulty as Steam lobby member data
+    // ("session me <key> <value>"), kept here and set again on entering a lobby; every member's read each MembersEvery.
+    static readonly string[] MeKeys = { "look", "view", "ready", "diff", "ver" };
+    readonly Dictionary<string, string> _me = new Dictionary<string, string>();
+    string _hostChapter = "-";        // the lobby's "chapter": where its host plays ("-": at the menu)
+    readonly List<string> _memberRows = new List<string>();
 
     public int Changes { get; private set; }        // grows whenever StateText() changes
     public int FindChanges { get; private set; }    // grows whenever the found list changes
@@ -3388,9 +3528,23 @@ internal sealed class CoopSession
             case "join": return Join(rest);
             case "invite": return Invite(rest);
             case "data": return Data(rest);
+            case "me": return Me(rest);
             default: return "session: unknown command '" + a + "'";
         }
     }
+
+    // "me look rose": our own member data, at once when in a lobby, and again on every lobby entered
+    string Me(string rest)
+    {
+        int sp = rest.IndexOf(' ');
+        string key = sp < 0 ? rest : rest.Substring(0, sp), val = sp < 0 ? "" : rest.Substring(sp + 1).Trim();
+        if (Array.IndexOf(MeKeys, key) < 0 || val == "") return "session: me look|view|ready|diff|ver <value>";
+        val = Short(val, 24);
+        _me[key] = val;
+        if ((_state == "hosting" || _state == "joined") && _lobby != 0) _s.SetLobbyMemberData(_lobby, key, val);
+        return "session: me " + key + " " + val;
+    }
+    void ApplyMe() { foreach (var kv in _me) _s.SetLobbyMemberData(_lobby, kv.Key, kv.Value); }
 
     string Host(string type)
     {
@@ -3469,6 +3623,9 @@ internal sealed class CoopSession
         _invited.Clear();
         _lobby = _owner = _peer = 0;
         _members = 0;
+        _memberRows.Clear();
+        _me.Remove("ready");          // (it belongs to that session: put on again at the next one's entry, its host saw us ready)
+        _hostChapter = "-";
         _goneSince = -1;
         _state = state; _type = "-"; _error = error ?? "-";
         Changes++;
@@ -3535,6 +3692,7 @@ internal sealed class CoopSession
         _s.SetLobbyData(lobby, "chapter", _chapter);
         _s.SetLobbyData(lobby, "mode", _mode);
         _state = "hosting";
+        ApplyMe();
         _s.SetPresence("coop_re8_to", "");
         _membersAt = _now();
         ReadMembers();
@@ -3565,6 +3723,7 @@ internal sealed class CoopSession
         var t = _s.GetLobbyData(_lobby, "type");
         _type = Array.IndexOf(TypeNames, t) >= 0 ? t : "-";
         _state = "joined";
+        ApplyMe();
         _membersAt = _now();
         ReadMembers();
         Changes++;
@@ -3593,10 +3752,31 @@ internal sealed class CoopSession
         }
         ulong peer = 0;
         foreach (var m in list) if (m != _s.SelfId) { peer = m; break; }
-        if (n == _members && peer == _peer) return;
+        bool rowsChanged = ReadMemberRows(list);
+        string ch = Short(_s.GetLobbyData(_lobby, "chapter"), 24);        // where the host plays ("-": at the menu)
+        if (ch != _hostChapter) { _hostChapter = ch; rowsChanged = true; }
+        if (n == _members && peer == _peer) { if (rowsChanged) Changes++; return; }
         _members = n; _peer = peer;
         if (_state == "hosting") Presence();
         Changes++;
+    }
+
+    // "<id>\t<name>\t<host 0|1>\t<look>\t<view>\t<ready>\t<diff>" per member, in lobby order; true when any changed
+    bool ReadMemberRows(List<ulong> list)
+    {
+        ulong owner = _state == "hosting" ? _s.SelfId : _owner;
+        var rows = new List<string>();
+        foreach (var m in list)
+        {
+            string name = m == _s.SelfId ? _s.SelfName : _s.PersonaName(m);
+            string Val(string k) => Short(_s.GetLobbyMemberData(_lobby, m, k), 24);
+            rows.Add($"{m.ToString(Inv)}\t{Short(name, 32)}\t{(m == owner ? 1 : 0)}\t{Val("look")}\t{Val("view")}\t{Val("ready")}\t{Val("diff")}");
+        }
+        bool same = rows.Count == _memberRows.Count;
+        for (int i = 0; same && i < rows.Count; i++) same = rows[i] == _memberRows[i];
+        if (same) return false;
+        _memberRows.Clear(); _memberRows.AddRange(rows);
+        return true;
     }
 
     void Found(int count)
@@ -3637,7 +3817,14 @@ internal sealed class CoopSession
         string peerName = peer == 0 ? "-" : _s.PersonaName(peer);
         return $"state={_state}\ntype={_type}\nlobby={(_lobby == 0 ? "-" : _lobby.ToString(Inv))}\n" +
                $"owner={(_owner == 0 ? "-" : _owner.ToString(Inv))}\nownerName={Short(ownerName, 32)}\n" +
-               $"peer={(peer == 0 ? "-" : peer.ToString(Inv))}\npeerName={Short(peerName, 32)}\nmembers={_members.ToString(Inv)}\nerror={Clean(_error)}\n";
+               $"peer={(peer == 0 ? "-" : peer.ToString(Inv))}\npeerName={Short(peerName, 32)}\nmembers={_members.ToString(Inv)}\nerror={Clean(_error)}\n" +
+               $"chapter={_hostChapter}\nself={_s.SelfId.ToString(Inv)}\n" + MemberLines();
+    }
+    string MemberLines()
+    {
+        var sb = new StringBuilder();
+        for (int i = 0; i < _memberRows.Count; i++) sb.Append("member").Append((i + 1).ToString(Inv)).Append('=').Append(_memberRows[i]).Append('\n');
+        return sb.ToString();
     }
 
     // Friends' sessions first (from their presence; Invite only ones only through "Invites"), then public ones.

@@ -18,11 +18,11 @@ NAME = "village-coop-v" + VERSION
 DIST = os.path.join(ROOT, "dist")
 CACHE = os.path.join(DIST, "cache")
 
-REF = "https://github.com/praydog/REFramework-nightly/releases/download/nightly-01433-d4611aef1d63effd3a736bdf9404ea702428017d/"
+REF = "https://github.com/praydog/REFramework-nightly/releases/download/nightly-01480-d8f215acbb7c69edfe959a8c60730f6910b12e52/"
 NET = "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.15/"
 BUNDLE = {   # bundled/<name>: (official download, hash algorithm, hash)
-    "REFramework.zip": (REF + "REFramework.zip", "sha256", "b3ff4f497be6f108ef494c2c02156b61b8d04f3171378ecc0dc28c218ee296b3"),
-    "csharp-api.zip": (REF + "csharp-api.zip", "sha256", "87a909fedbec028ccd7017cc1dfb671d9f4206f07520bcb114fc6ecd74e8629b"),
+    "REFramework.zip": (REF + "REFramework.zip", "sha256", "0256d8a31f9a8fc6b31ee295ce12a3f348288d316084dd3a2e9c32cee3de9155"),
+    "csharp-api.zip": (REF + "csharp-api.zip", "sha256", "326f5801cf77f33ff59cc46a58514f08748a59f11c497e42634734b678558c48"),
     # .NET: hashes from Microsoft's release metadata (dotnet/core release-notes/10.0/releases.json, 10.0.15)
     "dotnet-runtime-10.0.15-win-x64.exe": (NET + "dotnet-runtime-10.0.15-win-x64.exe", "sha512",
         "c202a6721d66f49086e087a58e31c448062b0718fdd66b31807d7b2b31673adae5d3ccb36fc7451e113172ce59913d6c8034a35d5cc1cf6b079d5b544f1f425b"),
@@ -32,6 +32,7 @@ BUNDLE = {   # bundled/<name>: (official download, hash algorithm, hash)
 MOD = ["README.md", "LICENSE", "LICENSE.molded-together", "reframework/data/coopnet_config.json",
        "reframework/plugins/source/CoopNet.cs"]
 MOD += ["reframework/autorun/" + f for f in sorted(os.listdir(os.path.join(ROOT, "reframework", "autorun"))) if f.endswith(".lua")]
+MOD += ["reframework/data/coop8/" + f for f in sorted(os.listdir(os.path.join(ROOT, "reframework", "data", "coop8"))) if f.endswith(".png")]
 # Microsoft's .NET runtime is under Microsoft's .NET Library licence, which lets others redistribute it only on
 # conditions for the publisher (pass Microsoft's terms on to users, show a copyright notice, indemnify Microsoft).
 # False: not in the packages; the installers download it from Microsoft when it's missing (hash-checked). True: in
@@ -58,7 +59,7 @@ def bundled(needs):
 assert f"v{VERSION} " in text("README.md").splitlines()[0], "README title has another version"
 # The installers copy (and remove) the mod by their own lists: those must be exactly the shipped scripts and the
 # plugin (final review 2026-11-29: v0.4's two new scripts were packaged but not installed).
-SHIPPED = sorted(f for f in MOD if f.startswith("reframework/autorun/") or f.endswith("CoopNet.cs"))
+SHIPPED = sorted(f for f in MOD if f.startswith(("reframework/autorun/", "reframework/data/coop8/")) or f.endswith("CoopNet.cs"))
 for inst, rx in (("install-village-coop.ps1", r'\$OurFiles = @\((.*?)\)'), ("install-linux.sh", r'OUR_FILES=\((.*?)\)')):
     listed = sorted(x.replace("\\", "/") for x in re.findall(r'"([^"]+)"', re.search(rx, text(inst), re.S).group(1)))
     assert listed == SHIPPED, f"{inst} installs {sorted(set(listed) ^ set(SHIPPED))} differently from the package"

@@ -198,12 +198,12 @@ end
 function jack_go_for(player_go)
     if not jack_key_for(player_go) then return nil end
     local j = jack_cache.j
-    return j and j:call("get_GameObject")
+    return coop8_alive(j) and j:call("get_GameObject") or nil
 end
 -- The path of the list our jack (jack_key_for's) plays bank `bank` from (remembered per jack and bank).
 local function jack_list_path(bank)
     local j = jack_cache.j
-    if not j then return nil end
+    if not coop8_alive(j) then return nil end
     local pc = jack_cache.path
     if pc and pc.j == j and pc.bank == bank then return pc.path end
     local path = nil
@@ -253,8 +253,18 @@ local FP_LEGS = { [490] = 492, [495] = 492, [606] = 605, [608] = 607, [611] = 61
     [780] = 781, [2301] = 2303, [2790] = 2791, [9030] = false }
 -- (playtest 2026-12-19) Sprint is 2035 ReadySprintStart, which a third-person game holds for the whole sprint; sent as
 -- 2030 (the walking upper body) the friend's arms and chest swung at walking pace over sprinting legs.
+-- (owner 2026-12-21: "make sure third person animations are always played on the friends body even if they are playing
+-- in first person": every weapon clip of first person's lists put through this table against third person's lists,
+-- bank 0, both catalogues. Three kinds had no third-person clip to show: a shell-by-shell reload - revolvers and pump
+-- shotguns, Reload_Start / _Loop / _End or ReloadStart..., sent as the magazine reload 2170, which lists 104 and 160
+-- don't have: third person's are 2171 / 2172 / 2173 in all five lists; a thrown explosive - no slot, or 2153, which
+-- list 200 doesn't have: 2190 ThrowBomb; the knife's grip change and the launcher's ammunition change: 2115 ChangeMode.
+-- A mine being set has no third-person clip: nothing sent. dev/bottest/snip/t_fp_slots.lua)
 local FP_SLOTS = {   -- first match on the clip name wins (knife: Pose_* is its aim, PoseWalk aiming on the move)
-    { "Grapple", nil }, { "AimShoot", 2153 }, { "GuardShoot", 2250 }, { "Shoot", 2153 }, { "Attack", 2153 }, { "1shot", 2153 },
+    { "Grapple", nil }, { "Throwbomb_100_Throw", 2190 }, { "Throwbomb_111_Attack", 2190 },
+    { "AimShoot", 2153 }, { "GuardShoot", 2250 }, { "Shoot", 2153 }, { "Attack", 2153 }, { "1shot", 2153 },
+    { "Reload_Start", 2171 }, { "ReloadStart", 2171 }, { "Reload_Loop", 2172 }, { "ReloadLoop", 2172 },
+    { "Reload_End", 2173 }, { "ReloadEnd", 2173 }, { "ChangeMode", 2115 }, { "Change_Bullet", 2115 },
     { "Aim_Start", 2100 }, { "Aim_In", 2100 }, { "Aim_End", 2102 }, { "Aim_Out", 2102 }, { "Aim", 2101 },
     { "Pose_Start", 2100 }, { "Pose_End", 2102 }, { "PoseWalk", 2130 }, { "Pose", 2101 },
     { "Guard_Walk", 2230 }, { "Guard_Damage", 757 }, { "Guard", 2200 }, { "Reload", 2170 }, { "GetWep", 2006 },
@@ -549,7 +559,7 @@ local cont_cache, cont_t = {}, -100
 local function container(name)
     local now = os.clock()
     local c = cont_cache[name]
-    if c then
+    if c and coop8_alive(c) then
         -- validate: still in the scene list? (refresh the list at most every 3 s)
         if now - cont_t < 3 then return c end
     end
@@ -602,15 +612,18 @@ local function want_file(path)
     local mr = safe(sdk.create_resource, "via.render.MeshMaterialResource", path .. ".mdf2")
     if r then pcall(r.add_ref, r) end
     if mr then pcall(mr.add_ref, mr) end
-    W.files[path] = { r = r, mr = mr, ready = false, t = -100, t0 = os.clock() }
+    W.files[path] = { r = r, mr = mr, ready = false, t = -100, looks = 0 }
 end
+function coop8_weapons_file_giveup(looks) return (looks or 0) >= 60 end
 local function file_ready(path)
     want_file(path)
     local f = W.files[path]
     if f.ready then return true end
     if f.failed then return false end
     local now = os.clock()
-    if now - (f.t0 or now) > 15 then f.failed = true log("couldn't load " .. path) return false end
+    -- (looks counted, not seconds: 15 s that passed in a load, with nothing looked at, gave the gun up for good; review
+    -- 2026-12-21)
+    if coop8_weapons_file_giveup(f.looks) then f.failed = true log("couldn't load " .. path) return false end
     if now - f.t < 0.25 and now >= f.t then return false end
     f.t = now
     local me = player()
@@ -618,6 +631,7 @@ local function file_ready(path)
     local create = sdk.find_type_definition("via.GameObject"):get_method("create(System.String, via.Folder)")
     local go = folder and create:call(nil, "coop8_friend_gunprobe", folder)
     if not go then return false end
+    f.looks = (f.looks or 0) + 1
     go = go:add_ref()
     pcall(function()
         go:call("set_DrawSelf", false)
@@ -679,7 +693,7 @@ local function build_gun(info)
     park_gun()
     local key = info.name .. " " .. info.path
     local e = F.cache[key]
-    if e and e.go and safe(e.go.call, e.go, "get_Transform") then
+    if e and coop8_alive(e.go) then
         F.go, F.fx, F.snd, F.motion, F.posed, F.clip, F.entry = e.go, e.fx, e.snd, e.motion, e.posed, e.clip, e
         F.try, F.no_pose_said, F.asked = 0, nil, nil
         set_parts(F.go, (W.parts or {})[info.name])
@@ -892,7 +906,15 @@ local function friend_gun_pose()
     local ox, oy, oz = qrot(jr, i.lx, i.ly, i.lz)
     return Vector3f.new(jp.x + ox, jp.y + oy, jp.z + oz), qmul(jr, Quaternion.new(i.qw, i.qx, i.qy, i.qz)), shown
 end
+-- not while a load or scene change runs: the models we made go with it, and every call on one that has gone is an engine
+-- exception line (35 a load from hiding the back model each frame, t_load_quiet.py 2026-11-30)
+local function steady()
+    if coop8_in_play and not coop8_in_play() then return false end
+    local stm = sdk.get_managed_singleton("app.SceneTransitionManager")
+    return not (stm and safe(stm.call, stm, "get_isRunningTransition") == true)
+end
 local function move_gun()
+    if not steady() then return end
     -- our player object changed (a load made a new one): the models we kept went with the old one, in hand or not.
     -- Before, only the model in hand noticed (below), and a cached one was found dead by get_Transform throwing
     -- (review M8, 2026-11-29). No player for a moment is no change (review 2026-11-30); any model still there at a
@@ -902,11 +924,12 @@ local function move_gun()
     if pk ~= nil and pk ~= F.player_key then
         if F.player_key ~= nil and (F.go or next(F.cache)) then
             for _, e in pairs(F.cache) do
-                if e.go and safe(e.go.call, e.go, "get_Transform") then pcall(e.go.call, e.go, "set_DrawSelf", false) end
+                if coop8_alive(e.go) then pcall(e.go.call, e.go, "set_DrawSelf", false) end
             end
-            if F.go and safe(F.go.call, F.go, "get_Transform") then pcall(F.go.call, F.go, "set_DrawSelf", false) end
+            if coop8_alive(F.go) then pcall(F.go.call, F.go, "set_DrawSelf", false) end
             F.go, F.fx, F.snd, F.motion, F.posed, F.entry = nil, nil, nil, nil, false, nil
             F.cache = {}
+            for _, f in pairs(W.files) do f.failed, f.looks = nil, 0 end          -- (another try at a file given up)
             if F.info then F.lost_t = os.clock() end
             log("friend's weapon: our player changed (a load): models kept are gone, built again once in play")
         end
@@ -921,7 +944,7 @@ local function move_gun()
         end
         return
     end
-    local tr = safe(F.go.call, F.go, "get_Transform")
+    local tr = coop8_alive(F.go) and safe(F.go.call, F.go, "get_Transform")
     if not tr then
         -- A load (title screen -> save) destroys every object it didn't make: ours too. Calling it each frame then
         -- threw twice per frame (bot B, 2026-11-28 19:06: 3300 "InvalidOperationException ... set_DrawSelf").
@@ -980,13 +1003,6 @@ end
 -- 2026-11-30), and Chris in his coat or gear and Heisenberg have none. Hidden while they hold it and while their body is
 -- hidden.
 local BACK_OFS = { -0.18, -0.22, -0.14, w = 0.6230, x = -0.3345, y = 0.6230, z = 0.3345 }   -- (14 cm behind: 19 stood off Chris's coat, owner)
--- not while a load or scene change runs: the models we made go with it, and every call on one that has gone is an engine
--- exception line (35 a load from hiding the back model each frame, t_load_quiet.py 2026-11-30)
-local function steady()
-    if coop8_in_play and not coop8_in_play() then return false end
-    local stm = sdk.get_managed_singleton("app.SceneTransitionManager")
-    return not (stm and safe(stm.call, stm, "get_isRunningTransition") == true)
-end
 local OLD_BACK = W.BACK
 local BACK = { path = nil, go = nil, built = nil, cache = {} }
 -- where the stowed gun hangs on the friend's body (root): its Spine_2 joint, the body's turn
@@ -1006,6 +1022,10 @@ local function move_back(now)
     -- our player object changed (a load): the models went with the old one; forgotten without calling them (each call
     -- on a gone object is an engine exception line: t_load_quiet.py)
     if BACK.pk ~= F.player_key then BACK.pk, BACK.go, BACK.built, BACK.cache, BACK.parts_on = F.player_key, nil, nil, {}, nil end
+    if BACK.go and not coop8_alive(BACK.go) then          -- (its folder went away under the same player: built again)
+        if BACK.built then BACK.cache[BACK.built] = nil end
+        BACK.go, BACK.built, BACK.parts_on = nil, nil, nil
+    end
     local want = BACK.path
     local in_hand = F.info ~= nil and BACK.path ~= nil and F.info.path == BACK.path
     if not root or not shown or not want or in_hand then
@@ -1050,13 +1070,13 @@ end
 local MINE = { cache = {}, off = {}, parts_on = {} }
 W.MINE_OLD, W.MINE = W.MINE, MINE
 local function mine_restore()
-    for m in pairs(MINE.off) do pcall(m.call, m, "set_Enabled", true) end
+    for m in pairs(MINE.off) do if coop8_alive(m) then pcall(m.call, m, "set_Enabled", true) end end
     MINE.off = {}
-    for _, go in pairs(MINE.cache) do pcall(go.call, go, "set_DrawSelf", false) end
+    for _, go in pairs(MINE.cache) do if coop8_alive(go) then pcall(go.call, go, "set_DrawSelf", false) end end
 end
 local function mine_model(path, folder)
     local go = MINE.cache[path]
-    if go and not safe(go.call, go, "get_Transform") then go, MINE.cache[path] = nil, nil end
+    if go and not coop8_alive(go) then go, MINE.cache[path] = nil, nil end
     if not go then
         if not file_ready(path) then return nil end
         go = rest_model("coop8_self_weapon", path, folder)
@@ -1090,7 +1110,7 @@ local function move_mine(now)
     local mtr = me and safe(me.call, me, "get_Transform")
     if not (folder and mtr) then return end
     local used, drawn = {}, {}
-    local bgo = my.back_go and my.back_go ~= my.go and safe(my.back_go.call, my.back_go, "get_Transform") and my.back_go or nil
+    local bgo = my.back_go and my.back_go ~= my.go and coop8_alive(my.back_go) and my.back_go or nil
     -- (drawn into a hand since poll_back last looked: not ours to hide or copy, review 2026-11-30: it was invisible
     -- in hand for up to a second, our copy still on the back)
     -- (Transform.get_ParentJoint gives the joint's name, a string: bots A and B 2026-11-30; review 2026-11-30, this
@@ -1113,10 +1133,10 @@ local function move_mine(now)
             drawn[model] = true
         end
     end
-    for m in pairs(MINE.off) do if not used[m] then pcall(m.call, m, "set_Enabled", true) MINE.off[m] = nil end end
+    for m in pairs(MINE.off) do if not used[m] then if coop8_alive(m) then pcall(m.call, m, "set_Enabled", true) end MINE.off[m] = nil end end
     for _, go in pairs(MINE.cache) do
         local want = drawn[go] == true
-        if safe(go.call, go, "get_DrawSelf") ~= want then pcall(go.call, go, "set_DrawSelf", want) end
+        if coop8_alive(go) and safe(go.call, go, "get_DrawSelf") ~= want then pcall(go.call, go, "set_DrawSelf", want) end
     end
 end
 
@@ -1146,7 +1166,7 @@ function coop8_weapons_parse_shot(text)
 end
 function coop8_weapons_effect_playable(c, e) return c ~= nil and e ~= nil and c >= 0 and e >= 0 end
 local function play_friend_shot(name, fc, fe, sc, se)
-    if not req_effect or not F.go then return end
+    if not req_effect or not steady() or not coop8_alive(F.go) then return end
     local mgr = F.fx or effect_manager(name)
     if not mgr then return end
     local tr = safe(F.go.call, F.go, "get_Transform")
@@ -1334,12 +1354,12 @@ local function place_on_body()
     if not root or not shown then return end
     local me = player()
     if not me or F.player_key == nil or safe(me.get_address, me) ~= F.player_key then return end
-    if F.go and safe(F.go.call, F.go, "get_DrawSelf") == true then
+    if coop8_alive(F.go) and safe(F.go.call, F.go, "get_DrawSelf") == true then
         local pos, rot = friend_gun_pose()
         local tr = pos and safe(F.go.call, F.go, "get_Transform")
         if tr then pcall(tr.call, tr, "set_Position", pos) pcall(tr.call, tr, "set_Rotation", rot) end
     end
-    if BACK.go and BACK.pk == F.player_key and safe(BACK.go.call, BACK.go, "get_DrawSelf") == true then
+    if BACK.pk == F.player_key and coop8_alive(BACK.go) and safe(BACK.go.call, BACK.go, "get_DrawSelf") == true then
         local pos, rot = back_pose(root)
         local tr = pos and safe(BACK.go.call, BACK.go, "get_Transform")
         if tr then pcall(tr.call, tr, "set_Position", pos) pcall(tr.call, tr, "set_Rotation", rot) end

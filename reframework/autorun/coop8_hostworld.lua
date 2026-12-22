@@ -391,7 +391,8 @@ function coop8_hostworld_at_load(s, now)
     if not s.world then return "own" end
     local restart = s.borrowed and s.retry_t and now >= s.retry_t and now - s.retry_t < RETRY_FOR
     -- (a load without a save that never came, then a Restart in the host's world: the host's again - audit 2026-12-18)
-    if s.bare then return (s.count == 0 or restart) and "swap" or "own" end
+    -- (fresh: a Restart in the host's new game - whatever the list still holds, it isn't a save the player picked)
+    if s.bare then return (s.count == 0 or restart or s.fresh) and "swap" or "own" end
     if s.arm_t and now >= s.arm_t and now - s.arm_t < ARM_FOR then return "swap" end
     if restart then return "swap" end
     return "own"
@@ -476,8 +477,10 @@ local function set_borrowed(on, why)
     W.borrowed = on
     if not on then W.nosave = false end
     write_state()
-    if on and coop8_coopsave_enter then coop8_coopsave_enter(W.text_host, nil, false) end
+    if on and coop8_coopsave_enter then coop8_coopsave_enter(W.text_host, nil, false,
+        coop8_coopsave_fresh_with ~= nil and coop8_coopsave_fresh_with(W.text_host)) end
 end
+function coop8_hostworld_borrowed_now(why) set_borrowed(true, why) end      -- (for the tests)
 function coop8_hostworld_has_save()                     -- (coop8_coopsave.lua: there is a save now)
     if W.nosave then W.nosave = false write_state() log("we have a save now") end
 end
@@ -717,9 +720,9 @@ local function on_load()
     local count = W.bare and sdk.get_managed_singleton("app.SaveLoadManager"):get_field("SaveDataGameSlot"):get_field("SaveList"):call("get_Count")
     local bare = W.bare and count == 0
     local act = coop8_hostworld_at_load({ arm_t = W.arm_t, borrowed = W.borrowed, retry_t = W.retry_t, world = W.text ~= nil,
-        bare = W.bare, count = count }, now)
-    if W.bare and not bare then W.mine = nil log("a save was loaded, not the host's world we asked for") end
-    W.arm_t, W.retry_t, W.landing, W.bare = nil, nil, nil, nil
+        bare = W.bare, count = count, fresh = W.fresh }, now)
+    if W.bare and not bare and not W.fresh then W.mine = nil log("a save was loaded, not the host's world we asked for") end
+    W.arm_t, W.retry_t, W.landing, W.bare, W.fresh = nil, nil, nil, nil, nil
     if act == "own" and not bare then set_borrowed(false, "a save of our own") own_loaded() return end
     local ok, e = pcall(swap)
     if not ok and bare then                              -- (no save of our own to fall back on)
@@ -761,7 +764,7 @@ function coop8_hostworld_arm(keep_bag)
 end
 
 function coop8_hostworld_disarm(why)                    -- the load we asked for didn't come
-    W.bare, W.bare_start = nil, nil
+    W.bare, W.bare_start, W.fresh = nil, nil, nil
     if W.arm_t then W.arm_t = nil log("the next load is an ordinary one again: " .. why) end
 end
 -- coop8_kit.lua: the load that comes brings our things as they are now (the kit's record isn't put over them)
@@ -950,10 +953,19 @@ function coop8_hostworld_on_load()
     if not ok then log("load error: " .. tostring(e)) end
 end
 -- A Restart. none: we have no save at all (the game's own Restart then hangs behind its "couldn't load" box; bot A, 2026-12-16);
--- world: the host's is here. Pure: "game" (its own), "bare" (the host's world without a save under it), "ask" (for it first)
-function coop8_hostworld_retry_way(borrowed, none, world)
+-- world: the host's is here. fresh: in the host's new game with nothing of it saved yet (2026-12-22: the game's own Restart took
+-- the guest to their own old save, out of the co-op game; one with no saves at all was stuck): the host's world as it is now.
+-- Pure: "game" (its own), "bare" (the host's world without a save under it), "ask" (for it first)
+function coop8_hostworld_retry_way(borrowed, none, world, fresh)
+    if fresh then return "ask" end
     if not borrowed or not none then return "game" end
     return world and "bare" or "ask"
+end
+-- in the host's new game, followed from the menu, with no co-op save yet and the host still there?
+function coop8_hostworld_fresh_game()
+    local C = coop8_coopsave
+    if W.borrowed or not C or not C.coop or C.alone or C.slot or C.from or not C.host then return false end
+    return coop8_coopsave_host ~= nil and safe(coop8_coopsave_host) == C.host
 end
 -- -> true: the game's own Restart is skipped. (The jump comes with the next update, after coop8_kit.lua's hook has noted the Restart.)
 function coop8_hostworld_on_retry()
@@ -962,7 +974,8 @@ function coop8_hostworld_on_retry()
     W.retry_t = t
     -- (asked first: a save made since takes the mark away. The mark alone is enough: one look that fails must not hang the game.)
     local none = W.borrowed and coop8_coopsave_none ~= nil and safe(coop8_coopsave_none) == true
-    local way = coop8_hostworld_retry_way(W.borrowed, none or W.nosave == true, W.text ~= nil)
+    local fresh = coop8_hostworld_fresh_game()
+    local way = coop8_hostworld_retry_way(W.borrowed, none or W.nosave == true, W.text ~= nil, fresh)
     if way == "game" then
         if coop8_coopsave_restart then coop8_coopsave_restart() end
         return false
@@ -970,6 +983,8 @@ function coop8_hostworld_on_retry()
     if (W.bare or W.bare_start) and t - (W.arm_t or t) < 20 then return true end        -- (pressed twice: it is on its way)
     local function failed() say("Couldn't load " .. host_name() .. "'s world. Quit to the main menu and join again.") end
     local function go()
+        W.fresh = fresh or nil
+        if fresh then W.mine = nil end                   -- (noted in another world, if at all)
         if not W.mine then W.capture = true end          -- (after "Reset scripts": noted now, before the load starts)
         if not coop8_hostworld_load_bare(nil, true, function(ok) if not ok then failed() end end) then failed() end
     end
@@ -977,7 +992,7 @@ function coop8_hostworld_on_retry()
     say("Getting " .. host_name() .. "'s world...")
     if not coop8_hostworld_ask("a Restart with no save of our own", nil, function(ok)
         -- (the world can take minutes: not for a player who has quit to the menu or started something else meanwhile)
-        if not W.borrowed or W.retry_t ~= t or coop8_hostworld_loading() then log("the Restart was given up meanwhile") return end
+        if not (W.borrowed or fresh and coop8_coopsave.coop) or W.retry_t ~= t or coop8_hostworld_loading() then log("the Restart was given up meanwhile") return end
         if ok then go() else failed() end
     end) then failed() end
     return true
@@ -988,7 +1003,7 @@ function coop8_hostworld_on_other_start(what)
         if W.borrowed or (coop8_coopsave and coop8_coopsave.coop) then log("the story goes on to another chapter (" .. what .. "): nothing changes for our saves") end
         return
     end
-    W.arm_t, W.retry_t, W.landing, W.bare, W.bare_start = nil, nil, nil, nil, nil
+    W.arm_t, W.retry_t, W.landing, W.bare, W.bare_start, W.fresh = nil, nil, nil, nil, nil, nil
     set_borrowed(false, what)
     if coop8_coopsave_leave then coop8_coopsave_load_next(nil) coop8_coopsave_leave(what) end
 end
@@ -1048,7 +1063,7 @@ end
 
 function coop8_hostworld_lap(ret)                       -- GameRecordManager.canLapNewGame(slot)'s answer
     if coop8_hostworld_gen ~= GEN or sdk.to_int64(ret) & 1 == 0 then return ret end
-    if not coop8_hostworld_no_lap({ arm_t = W.arm_t, borrowed = W.borrowed, retry_t = W.retry_t, world = W.text ~= nil, bare = W.bare, landing = W.landing ~= nil }, os.clock()) then return ret end
+    if not coop8_hostworld_no_lap({ arm_t = W.arm_t, borrowed = W.borrowed, retry_t = W.retry_t, world = W.text ~= nil, bare = W.bare, fresh = W.fresh, landing = W.landing ~= nil }, os.clock()) then return ret end
     log("our save is a finished game: the host's world is loaded all the same, no New Game+")
     return sdk.to_ptr(0)
 end

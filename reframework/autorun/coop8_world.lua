@@ -33,6 +33,15 @@ local APPLY_GUARD = 1.5      -- s: a change we made on the friend's word isn't s
 -- door_sp: each door's request sub-parameter object by door id, kept for the session (and over a script reload)
 coop8_world = { doors = {}, pending = {}, sent = 0, applied = 0, door_sp = (coop8_world and coop8_world.door_sp) or {} }
 local W = coop8_world
+-- the load is over: LOAD_OVER s in play (coop8_story.lua). Until then the save's states are still going back onto the doors
+-- (a lock among them was sent to the friend as ours, review 2026-12-21).
+local LOAD_OVER = 2.0
+local function load_over(now) return coop8_play_for == nil or coop8_play_for(now) >= LOAD_OVER end
+coop8_world_forget = coop8_world_forget or {}
+coop8_world_forget.world = function(whose)
+    if coop8_world_gen ~= GEN or whose ~= "theirs" then return end
+    for _, k in ipairs({ "pending", "pending_unlock" }) do for id in pairs(W[k] or {}) do W[k][id] = nil end end
+end
 
 local function find_all(tn)
     local scene = sdk.call_native_func(sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene")
@@ -160,6 +169,13 @@ local function apply(d, m)
 end
 
 -- The doors loaded right now, each confirmed against the scene (by address). False when the scene can't be read.
+-- Two doors of one name in one place (2026-12-22, Shadows of Rose's lab: two versions of a door, one switched off; the last in the
+-- list was followed, and the other one's unlock was never sent): the one the game runs. Pure: take the new one instead?
+function coop8_world_door_pick(old_on, new_on) return old_on == nil or (new_on == true and old_on ~= true) end
+local function runs(c)
+    local go = safe(c.call, c, "get_GameObject")
+    return go ~= nil and safe(go.call, go, "get_Update") == true
+end
 local door_ids, ids_t, valid_t, valid_ok = {}, -100, -1, false
 local function validate(now)
     if now - valid_t < 0.002 then return valid_ok end
@@ -180,18 +196,22 @@ local function validate(now)
                     door_ids[a] = id
                 end
             end
-            if id then live[id] = { c = c, a = a } end
+            local twin = id and live[id]
+            if id and (not twin or coop8_world_door_pick(runs(twin.c), runs(c))) then live[id] = { c = c, a = a } end
         end
     end
     for id, d in pairs(W.doors) do
         if not live[id] or live[id].a ~= d.a then W.doors[id] = nil end
     end
+    local steady = load_over(now)
     for id, l in pairs(live) do
         local d = W.doors[id]
         if d then d.c = l.c
         else
             d = { id = id, c = l.c, a = l.a, last = read(l.c), sent_t = 0 }
             W.doors[id] = d
+        end
+        if steady and (W.pending[id] or (W.pending_unlock and W.pending_unlock[id])) then
             local m = W.pending[id]       -- the friend moved this door before it was loaded here
             if m then W.pending[id] = nil apply(d, m) end
             if W.pending_unlock and W.pending_unlock[id] then
@@ -278,7 +298,7 @@ local function poll(now)
     if now - poll_t < POLL_EVERY then return end
     poll_t = now
     if not validate(now) then return end
-    local me = my_pos()
+    local me, steady = my_pos(), load_over(now)
     local pw = pull_wait
     if pw then
         lockin_check(pw[1], me, now)
@@ -307,7 +327,9 @@ local function poll(now)
             -- our player walked into it, or something other than a door's own swing (a scene): ours from here
             if cur.state == PUSHED or (cur.state and not MOTION[cur.state]) then d.friend_open, fo = nil, nil end
         end
-        if d.applying then
+        if not steady then
+            d.last = cur                    -- (the load still puts the saved states back: a lock isn't anyone's doing)
+        elseif d.applying then
             if now - d.applying > APPLY_GUARD then d.applying = nil end
             d.last = cur                    -- what the friend's change did here is the new baseline
         else

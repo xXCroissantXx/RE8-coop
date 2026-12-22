@@ -52,6 +52,16 @@ class FakeSteam : ILobbySteam
     public void SetPresence(string key, string value) => Presence[key] = value;
     public IReadOnlyList<LobbyFriend> Friends() => FriendList;
     public string PersonaName(ulong id) => Names.TryGetValue(id, out var n) ? n : "";
+    public readonly Dictionary<(ulong lobby, ulong member), Dictionary<string, string>> MemberData =
+        new Dictionary<(ulong, ulong), Dictionary<string, string>>();
+    public void SetLobbyMemberData(ulong lobby, string key, string value)
+    {
+        if (!MemberData.ContainsKey((lobby, SelfId))) MemberData[(lobby, SelfId)] = new Dictionary<string, string>();
+        MemberData[(lobby, SelfId)][key] = value;
+        Calls.Add($"memberdata {key} {value}");
+    }
+    public string GetLobbyMemberData(ulong lobby, ulong member, string key) =>
+        MemberData.TryGetValue((lobby, member), out var d) && d.TryGetValue(key, out var v) ? v : "";
 
     // Steam's answers
     public void AnswerCreated(int result, ulong lobby)
@@ -428,6 +438,73 @@ static class Tests
             f.Members[L1].Add(Stranger);
             s_now += 1.1; s.Tick();
             Expect(bad, Get(Kv(s.StateText()), "peerName") == "Stranger", "peerName '" + Get(Kv(s.StateText()), "peerName") + "'");
+            return bad;
+        });
+        // Lobby member data (2026-12-21, the co-op lobby): each game's character, view, ready and difficulty.
+        Run("member_data_set_on_enter", () =>
+        {
+            var (f, s) = Make(); var bad = new List<string>();
+            s.Command("me look chris_coat");
+            Hosting(f, s, "public", L1);
+            Expect(bad, f.GetLobbyMemberData(L1, f.SelfId, "look") == "chris_coat", "look on enter '" + f.GetLobbyMemberData(L1, f.SelfId, "look") + "'");
+            s.Command("me ready 1");
+            Expect(bad, f.GetLobbyMemberData(L1, f.SelfId, "ready") == "1", "ready while hosting");
+            return bad;
+        });
+        Run("member_data_two_members", () =>
+        {
+            var (f, s) = Make(); var bad = new List<string>();
+            Hosting(f, s, "public", L1);
+            f.Members[L1].Add(Stranger);
+            f.MemberData[(L1, Stranger)] = new Dictionary<string, string> { ["look"] = "rose", ["view"] = "fps", ["ready"] = "1" };
+            s_now += 1.1; s.Tick();
+            var st = Kv(s.StateText());
+            Expect(bad, Get(st, "member2") == $"{Stranger}\tStranger\t0\trose\tfps\t1\t-", "member2 '" + Get(st, "member2") + "'");
+            Expect(bad, Get(st, "member1").StartsWith($"{f.SelfId}\tMe\t1\t"), "member1 '" + Get(st, "member1") + "'");
+            Expect(bad, Get(st, "self") == f.SelfId.ToString(), "self '" + Get(st, "self") + "'");
+            Expect(bad, Get(st, "member3") == "(none)", "no member3");
+            return bad;
+        });
+        Run("member_data_change_counted", () =>
+        {
+            var (f, s) = Make(); var bad = new List<string>();
+            Hosting(f, s, "public", L1);
+            f.Members[L1].Add(Stranger);
+            f.MemberData[(L1, Stranger)] = new Dictionary<string, string> { ["ready"] = "0" };
+            s_now += 1.1; s.Tick();
+            int c0 = s.Changes;
+            f.MemberData[(L1, Stranger)]["ready"] = "1";
+            s_now += 1.1; s.Tick();
+            Expect(bad, s.Changes == c0 + 1, $"changes after ready {s.Changes - c0}");
+            int c1 = s.Changes;
+            s_now += 1.1; s.Tick();
+            Expect(bad, s.Changes == c1, $"changes with nothing new {s.Changes - c1}");
+            return bad;
+        });
+        Run("member_data_cleaned", () =>
+        {
+            var (f, s) = Make(); var bad = new List<string>();
+            Hosting(f, s, "public", L1);
+            f.Members[L1].Add(Stranger);
+            f.Names[Stranger] = "<b>Bad\tName</b>" + new string('x', 200);
+            f.MemberData[(L1, Stranger)] = new Dictionary<string, string> { ["look"] = "a\tb" };
+            s_now += 1.1; s.Tick();
+            var row = Get(Kv(s.StateText()), "member2").Split('\t');
+            Expect(bad, row.Length == 7, "fields " + row.Length);
+            if (row.Length == 7)
+            {
+                Expect(bad, !row[1].Contains('<') && !row[1].Contains('>') && row[1].Length <= 32, "name '" + row[1] + "'");
+                Expect(bad, row[3] == "ab", "look '" + row[3] + "'");
+            }
+            return bad;
+        });
+        Run("me_unknown_key", () =>
+        {
+            var (f, s) = Make(); var bad = new List<string>();
+            Hosting(f, s, "public", L1);
+            var r = s.Command("me colour red");
+            Expect(bad, r == "session: me look|view|ready|diff|ver <value>", "reply '" + r + "'");
+            Expect(bad, f.GetLobbyMemberData(L1, f.SelfId, "colour") == "", "colour set");
             return bad;
         });
         // Big snapshots in quick packets (2026-12-02). Village's Steam (legacy P2P) sends a packet over 1200 bytes
@@ -1248,6 +1325,101 @@ static class Tests
             finally { try { System.IO.Directory.Delete(dir, true); } catch (Exception) { } }
             return bad;
         });
+        Run("link_files_written_in_place", () =>
+        {
+            // 2026-12-22: opening a file costs the game 0.6 ms, 60 times a second. The two files between Lua and CoopNet are kept
+            // open by both and written in place: "L <n> <bytes>", the text, "E <n>"; the reader takes a new n, whole ones only.
+            var bad = new List<string>();
+            var dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "cstest_link_" + Guid.NewGuid().ToString("N"));
+            System.IO.Directory.CreateDirectory(dir);
+            try
+            {
+                var path = System.IO.Path.Combine(dir, "tx.dat");
+                System.IO.File.WriteAllText(path, "L 5 3\nold\nE 5\n");
+                using var link = new CoopNet.LinkFile(path);
+                Expect(bad, link.Take() == null && new System.IO.FileInfo(path).Length == 0, "what a session before left was taken");
+                using var lua = new System.IO.FileStream(path, System.IO.FileMode.Open, System.IO.FileAccess.ReadWrite, System.IO.FileShare.ReadWrite, 1);
+                void Raw(string s) { lua.Position = 0; var b = System.Text.Encoding.UTF8.GetBytes(s); lua.Write(b, 0, b.Length); lua.Flush(); }
+                Raw("L 1 7\nS 1 é\n\nE 1\n");
+                Expect(bad, link.Take() == "S 1 é\n", "the first one wasn't taken whole");
+                Expect(bad, link.Take() == null, "taken twice");
+                Raw("L 2 3\nabc\nE 2\n");                             // shorter: the rest of the longer one is still behind it
+                Expect(bad, link.Take() == "abc", "a shorter one after a longer one");
+                Raw("L 3 3\nab");                                       // caught halfway: its end is the old one's
+                Expect(bad, link.Take() == null, "a torn one was taken");
+                Raw("L 3 3\nabd\nE 3\n");
+                Expect(bad, link.Take() == "abd", "the whole one after a torn one");
+                Raw("L 1 2\nhi\nE 1\n");                               // Lua's count started again
+                Expect(bad, link.Take() == "hi", "a count that started again");
+                Raw("L 9 999999999\nx"); Expect(bad, link.Take() == null, "a nonsense length");
+                Raw("L 9 -4\nx"); Expect(bad, link.Take() == null, "a negative length");
+                Raw("garbage"); Expect(bad, link.Take() == null, "garbage");
+                var big = new string('b', 50000);
+                Raw("L 10 50000\n" + big + "\nE 10\n"); Expect(bad, link.Take() == big, "a long one");
+                // our side
+                var rx = System.IO.Path.Combine(dir, "rx.dat");
+                using var ours = new CoopNet.LinkFile(rx);
+                string Read() { using var r = new System.IO.StreamReader(new System.IO.FileStream(rx, System.IO.FileMode.Open, System.IO.FileAccess.Read, System.IO.FileShare.ReadWrite | System.IO.FileShare.Delete)); return r.ReadToEnd(); }
+                ours.Write("héllo\n");
+                Expect(bad, Read() == "L 1 7\nhéllo\n\nE 1\n", "written as " + Read().Replace("\n", "|"));
+                ours.Write("x");
+                Expect(bad, Read().StartsWith("L 2 1\nx\nE 2\n"), "written in place as " + Read().Replace("\n", "|"));
+                ours.Write(new string('c', 200000)); ours.Write("y");
+                Expect(bad, new System.IO.FileInfo(rx).Length < 1000, "a burst's length kept for good");
+                // received things go there; the old file only while Lua reads that
+                var old = System.IO.Path.Combine(dir, "rx.txt");
+                CoopNet.OnPacket(U("R8E1door 99 1"), "t", 1);
+                CoopNet.WriteRxIfDirty(old, ours, true);
+                Expect(bad, Read().Contains("door 99 1") && System.IO.File.ReadAllText(old).Contains("door 99 1"), "both");
+                System.IO.File.Delete(old);
+                CoopNet.OnPacket(U("R8E1door 98 1"), "t", 1);
+                CoopNet.WriteRxIfDirty(old, ours, false);
+                Expect(bad, Read().Contains("door 98 1") && !System.IO.File.Exists(old), "the link alone");
+            }
+            finally { try { System.IO.Directory.Delete(dir, true); } catch (Exception) { } }
+            return bad;
+        });
+        Run("link_file_written_while_read", () =>
+        {
+            // 2026-12-22 (review): a text written over the one being read must never come out as half of each. One side writes
+            // texts of one letter each, of every length, as fast as it can; all the other side takes must be of one letter.
+            var bad = new List<string>();
+            var dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "cstest_race_" + Guid.NewGuid().ToString("N"));
+            System.IO.Directory.CreateDirectory(dir);
+            try
+            {
+                var path = System.IO.Path.Combine(dir, "tx.dat");
+                using var link = new CoopNet.LinkFile(path);
+                using var lua = new System.IO.FileStream(path, System.IO.FileMode.Open, System.IO.FileAccess.ReadWrite, System.IO.FileShare.ReadWrite, 1);
+                bool stop = false;
+                var writer = new System.Threading.Thread(() =>
+                {
+                    var rnd = new Random(7);
+                    for (long n = 1; !System.Threading.Volatile.Read(ref stop); n++)
+                    {
+                        int len = rnd.Next(1, 30000);
+                        var b = System.Text.Encoding.ASCII.GetBytes("L " + n + " " + len + "\n" + new string((char)('a' + n % 26), len) + "\nE " + n + "\n");
+                        lua.Position = 0;
+                        for (int at = 0; at < b.Length; at += 4096) { lua.Write(b, at, Math.Min(4096, b.Length - at)); lua.Flush(); }   // (as Lua's buffer goes out)
+                    }
+                });
+                writer.Start();
+                int taken = 0, mixed = 0;
+                var t = System.Diagnostics.Stopwatch.StartNew();
+                while (t.ElapsedMilliseconds < 3000)
+                {
+                    var s = link.Take();
+                    if (s == null) continue;
+                    taken++;
+                    if (s.Length > 0 && s.Trim(s[0]).Length > 0) mixed++;
+                }
+                System.Threading.Volatile.Write(ref stop, true); writer.Join();
+                Expect(bad, taken > 20, "only " + taken + " texts came through");
+                Expect(bad, mixed == 0, mixed + " of " + taken + " texts were half one, half another");
+            }
+            finally { try { System.IO.Directory.Delete(dir, true); } catch (Exception) { } }
+            return bad;
+        });
         Run("rx_write_retried_and_oversized_dropped", () =>
         {
             var bad = new List<string>();
@@ -1273,6 +1445,81 @@ static class Tests
                 CoopNet.OnPacket(U("R8S1" + new string('s', 20000)), "t", 1);
                 CoopNet.WriteRxIfDirty(good);
                 Expect(bad, System.IO.File.ReadAllText(good).Contains(new string('s', 20000)), "a 20000-byte snapshot (an older version's) dropped");
+            }
+            finally { try { System.IO.Directory.Delete(dir, true); } catch (Exception) { } }
+            return bad;
+        });
+        Run("ready_not_carried_into_the_next_session", () =>
+        {
+            // (review 2026-12-21) Ready, leave, join another: "ready 1" was put on again on entry, until Lua's "ready 0" came
+            // seconds later; a host who started in that time was told everyone was ready, and the guest didn't follow
+            var (f, s) = Make(); var bad = new List<string>();
+            s.Command("me look rose");
+            Hosting(f, s, "public", L1);
+            s.Command("me ready 1");
+            s.Command("leave");
+            Hosting(f, s, "public", L2);
+            Expect(bad, f.GetLobbyMemberData(L2, f.SelfId, "ready") != "1", "ready in the next session '" + f.GetLobbyMemberData(L2, f.SelfId, "ready") + "'");
+            Expect(bad, f.GetLobbyMemberData(L2, f.SelfId, "look") == "rose", "look in the next session '" + f.GetLobbyMemberData(L2, f.SelfId, "look") + "'");
+            return bad;
+        });
+        Run("host_chapter_in_state", () =>
+        {
+            // (review 2026-12-21) a guest in the lobby must know that the host plays already: the lobby's "chapter" ("-" at
+            // the menu) in the state text, and a change of it counted
+            var (f, s) = Make(); var bad = new List<string>();
+            Hosting(f, s, "public", L1);
+            Expect(bad, Get(Kv(s.StateText()), "chapter") == "-", "chapter at the menu '" + Get(Kv(s.StateText()), "chapter") + "'");
+            int c0 = s.Changes;
+            f.SetLobbyData(L1, "chapter", "Chapter 2-1");
+            s_now += 1.1; s.Tick();
+            Expect(bad, Get(Kv(s.StateText()), "chapter") == "Chapter 2-1", "chapter '" + Get(Kv(s.StateText()), "chapter") + "'");
+            Expect(bad, s.Changes == c0 + 1, "changes " + (s.Changes - c0));
+            s.Command("leave");
+            Expect(bad, Get(Kv(s.StateText()), "chapter") == "-", "chapter after leaving '" + Get(Kv(s.StateText()), "chapter") + "'");
+            return bad;
+        });
+        Run("busy_file_is_no_error_and_no_loss", () =>
+        {
+            // (review 2026-12-21) the session's state was marked written before the write, and a file Lua had open just then
+            // ("Access to the path is denied") lost it until the next change
+            var bad = new List<string>();
+            var dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "cstest_busy_" + Guid.NewGuid().ToString("N"));
+            System.IO.Directory.CreateDirectory(dir);
+            try
+            {
+                var path = System.IO.Path.Combine(dir, "session.txt");
+                System.IO.File.WriteAllText(path, "old");
+                using (var held = new System.IO.FileStream(path, System.IO.FileMode.Open, System.IO.FileAccess.Read, System.IO.FileShare.ReadWrite))
+                    Expect(bad, !CoopNet.TryWriteFile(path, "new"), "said written while the file was held");
+                Expect(bad, System.IO.File.ReadAllText(path) == "old", "the held file changed");
+                Expect(bad, CoopNet.TryWriteFile(path, "new") && System.IO.File.ReadAllText(path) == "new", "not written once free");
+                try { CoopNet.TryWriteFile(System.IO.Path.Combine(dir, "nodir", "x.txt"), "x"); bad.Add("no error for a folder that isn't there"); } catch (Exception) { }
+            }
+            finally { try { System.IO.Directory.Delete(dir, true); } catch (Exception) { } }
+            return bad;
+        });
+        Run("backup_whole_or_not_at_all", () =>
+        {
+            // (review 2026-12-21) a copy of the saves that failed halfway stayed, and counted toward the ones kept
+            var bad = new List<string>();
+            var dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "cstest_bak_" + Guid.NewGuid().ToString("N"));
+            var from = System.IO.Path.Combine(dir, "remote"); var root = System.IO.Path.Combine(dir, "save_backups");
+            System.IO.Directory.CreateDirectory(System.IO.Path.Combine(from, "win64_save"));
+            try
+            {
+                System.IO.File.WriteAllText(System.IO.Path.Combine(from, "a.bin"), "a");
+                System.IO.File.WriteAllText(System.IO.Path.Combine(from, "win64_save", "b.bin"), "b");
+                Expect(bad, CoopNet.CopySaves(from, root, "20260101_000001_x", 2) == 2, "files copied");
+                CoopNet.CopySaves(from, root, "20260101_000002_x", 2);
+                using (var held = new System.IO.FileStream(System.IO.Path.Combine(from, "win64_save", "b.bin"), System.IO.FileMode.Open, System.IO.FileAccess.ReadWrite, System.IO.FileShare.None))
+                    try { CoopNet.CopySaves(from, root, "20260101_000003_x", 2); bad.Add("no error for a save that can't be read"); } catch (Exception) { }
+                var names = System.IO.Directory.GetDirectories(root).Select(System.IO.Path.GetFileName).OrderBy(x => x).ToArray();
+                Expect(bad, string.Join(",", names) == "20260101_000001_x,20260101_000002_x", "after a failed copy: " + string.Join(",", names));
+                CoopNet.CopySaves(from, root, "20260101_000004_x", 2);
+                names = System.IO.Directory.GetDirectories(root).Select(System.IO.Path.GetFileName).OrderBy(x => x).ToArray();
+                Expect(bad, string.Join(",", names) == "20260101_000002_x,20260101_000004_x", "the newest two kept: " + string.Join(",", names));
+                Expect(bad, System.IO.File.ReadAllText(System.IO.Path.Combine(root, "20260101_000004_x", "win64_save", "b.bin")) == "b", "the copy's content");
             }
             finally { try { System.IO.Directory.Delete(dir, true); } catch (Exception) { } }
             return bad;

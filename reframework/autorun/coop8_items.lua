@@ -218,11 +218,24 @@ end
 function coop8_items_send_pick(supply, share)
     return not supply or share == true
 end
+-- a re-sync's line for a placement taken here: the same rule (review 2026-12-21: with "Each your own" here and "One shared
+-- world" at the friend's, every rejoin took the supplies we had picked up out of theirs). nil: kept to ourselves. Pure.
+function coop8_items_resync_line(id, item, count, supply, share)
+    if not coop8_items_send_pick(supply, share) then return nil end
+    return string.format("ipick %s %d %d", id, item, count)
+end
+-- (review 2026-12-21) a load brings other placements: picked up here before it, taken again after, one was never told
+coop8_world_forget = coop8_world_forget or {}
+coop8_world_forget.items = function(whose)
+    if coop8_items_gen ~= GEN then return end
+    for _, k in ipairs(whose == "mine" and { "done", "seen" } or { "pending" }) do for id in pairs(I[k]) do I[k][id] = nil end end
+end
 local last_poll = -100
 re.on_frame(function()
     if coop8_items_gen ~= GEN then return end
     local now = os.clock()
     if now - last_poll < POLL_EVERY then return end
+    if coop8_in_play and not coop8_in_play() then return end
     last_poll = now
     pcall(hands_off, now)                    -- (keeps the examine record fresh: its grace counts from the examine's end)
     pcall(function()
@@ -281,7 +294,8 @@ coop8_resync_providers[#coop8_resync_providers + 1] = function()
     local out = {}
     for id, c in pairs(placements()) do
         if safe(c.call, c, "get_isCompleted") == true then
-            out[#out + 1] = string.format("ipick %s %d %d", id, safe(c.call, c, "get_spawnItemId") or 0, safe(c.call, c, "get_spawnStackNum") or 1)
+            out[#out + 1] = coop8_items_resync_line(id, safe(c.call, c, "get_spawnItemId") or 0, safe(c.call, c, "get_spawnStackNum") or 1,
+                is_supply(id), coop8_share_supplies)
         end
     end
     return out
@@ -700,17 +714,22 @@ end)
 -- (Chapter2_1, the knife tutorial's chapter), once the knife is ours, a hold that has lasted INV_HELD_FOR s of plain
 -- play is let go, once per hold (a tutorial that ends later only finds the count at 0 already).
 local INV_HELD_FOR, KNIFE_ID = 20, 2292458104
-local function player_core()
+-- (shared: coop8_carry.lua asks too. Not set up yet, right after a load, get_characterCore throws inside the game:
+-- get_hasReferences says so first)
+function coop8_player_core()
     local pm = sdk.get_managed_singleton("app.PropsManager")
     local p = pm and safe(pm.get_field, pm, "<Player>k__BackingField")
     local cs = p and safe(p.call, p, "get_Components")
-    for i = 0, (cs and safe(cs.call, cs, "get_Count") or 0) - 1 do
-        local c = safe(cs.call, cs, "get_Item", i)
-        local td = c and safe(c.get_type_definition, c)
-        if td and td:get_method("get_characterCore") then return safe(c.call, c, "get_characterCore") end
+    for _, c in ipairs(cs and safe(coop8_elements, cs) or {}) do
+        local td = safe(c.get_type_definition, c)
+        if td and td:get_method("get_characterCore") then
+            if td:get_method("get_hasReferences") and safe(c.call, c, "get_hasReferences") ~= true then return nil end
+            return safe(c.call, c, "get_characterCore")
+        end
     end
     return nil
 end
+local player_core = coop8_player_core
 -- the player's hold on the inventory: the restraint count and the lock (nil, nil with no player)
 function coop8_items_inv_hold_state()
     local core = player_core()

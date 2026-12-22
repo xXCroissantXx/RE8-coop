@@ -142,14 +142,13 @@ end
 
 local function holder() return safe(function() return sdk.find_type_definition("app.GlobalService"):get_method("get_sSaveMarkerHolder"):call(nil) end) end
 
-local function entry_of(rec, comp, stored)
+local function entry_of(rec, stored)
     local key = coop8_check_key(safe(rec.get_field, rec, "SaveGuid"))
     if not key then return nil end
     local td = safe(rec.get_type_definition, rec)
     local state = coop8_check_state(rec)
     -- (the object's name and place are looked up only for a record that differs: coop8_check_where)
-    return key, { kind = td and td:get_full_name() or "?", state = state, hash = coop8_check_hash(state), comp = comp,
-        stored = stored }
+    return key, { kind = td and td:get_full_name() or "?", state = state, hash = coop8_check_hash(state), stored = stored }
 end
 
 -- the save markers' components (several per marker, several markers per object)
@@ -179,7 +178,7 @@ local function add_comp(into, c, mi)
     if not c then return end
     local rec = safe(c.call, c, "GetSaveSection")
     if not rec then return end
-    local key, e = entry_of(rec, c, false)
+    local key, e = entry_of(rec, false)
     if key then
         into[key] = e
         e.mi = mi
@@ -195,7 +194,7 @@ local function add_comp(into, c, mi)
 end
 
 local function add_stored(into, rec, si)
-    local key, e = entry_of(rec, nil, true)
+    local key, e = entry_of(rec, true)
     if key and not into[key] then into[key], e.si = e, si end   -- a loaded record wins over a stored copy of it
 end
 
@@ -492,24 +491,43 @@ end
 
 local try_fix, apply_record           -- (below, with the fixes)
 local clear                           -- (below, with the exchange)
+-- the log's lines for new differences, items = { key, the difference, where it is here (or nil) }: one per field; records only
+-- the friend's game holds (another area loaded there: hundreds at once, ten fields each) one per kind. Pure.
+function coop8_check_log_lines(items, how)
+    local out, only, kinds = {}, {}, {}
+    for _, it in ipairs(items) do
+        local key, d, w = it[1], it[2], it[3]
+        if d.ours_missing and not w then
+            if not only[d.kind] then only[d.kind] = 0 kinds[#kinds + 1] = d.kind end
+            only[d.kind] = only[d.kind] + 1
+        else
+            local at = w and w.pos and string.format("%.1f,%.1f,%.1f", w.pos[1], w.pos[2], w.pos[3]) or "?,?,?"
+            local names = {}
+            for f in pairs(d.fields) do names[#names + 1] = f end
+            table.sort(names)
+            for _, f in ipairs(names) do
+                local v = d.fields[f]
+                out[#out + 1] = string.format("differs %s %s@%s %s ours=%s friend=%s -> %s", d.kind, d.name, at, f,
+                    tostring(v[1]):sub(1, 60), tostring(v[2]):sub(1, 60), how(key, d, f))
+            end
+        end
+    end
+    table.sort(kinds)
+    for _, k in ipairs(kinds) do out[#out + 1] = string.format("differs %s: %d records only in the friend's game", k, only[k]) end
+    return out
+end
 local function log_new(now)
+    local new = {}
     for key, d in pairs(CK.diff) do
         local w = CK.where[key]
         if not d.logged and (w or d.stored or d.ours_missing or now - d.seen_t > 12) then
             d.logged = true
             d.name = w and w.name or (d.stored and "stored" or "?")
             d.pos = w and w.pos or nil
-            local at = d.pos and string.format("%.1f,%.1f,%.1f", d.pos[1], d.pos[2], d.pos[3]) or "?,?,?"
-            local names = {}
-            for f in pairs(d.fields) do names[#names + 1] = f end
-            table.sort(names)
-            for _, f in ipairs(names) do
-                local v = d.fields[f]
-                log(string.format("differs %s %s@%s %s ours=%s friend=%s -> %s", d.kind, d.name, at, f,
-                    tostring(v[1]):sub(1, 60), tostring(v[2]):sub(1, 60), decide(key, d, f)))
-            end
+            new[#new + 1] = { key, d, w }
         end
     end
+    if #new > 0 then for _, l in ipairs(coop8_check_log_lines(new, decide)) do log(l) end end
 end
 
 -- after a drop-in (this game joined the friend's as a guest): its records from before the join don't count (coop8_join's
@@ -1167,6 +1185,8 @@ end
 
 -- one step of the census spread over frames: markers, then stored records; CK.census swaps in when a walk ends
 local function census_step(now)
+    -- (a load takes the world being walked away: that walk is dropped, review 2026-12-21)
+    if coop8_in_play and not coop8_in_play() then CK.walk = nil return end
     local w = CK.walk
     if not w then
         if now - CK.census_t < CENSUS_EVERY then return end
@@ -1210,7 +1230,6 @@ local function census_step(now)
                 break
             end
             if w.i > #LIVE_TYPES then
-                for _, e in pairs(w.out) do e.comp = nil end   -- components aren't kept past their frame
                 local old = CK.census
                 CK.census, CK.census_t, CK.walk = w.out, w.started, nil
                 CK.story, CK.chapter = w.story, w.chapter

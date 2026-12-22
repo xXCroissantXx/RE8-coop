@@ -39,6 +39,8 @@ local LINE = "Co-op"
 local HINT = "Play together: host or find a session, invite a friend, start together."
 local MAX_LINES = 7                    -- rows a page uses (the list's own seven; it isn't scrolled past them)
 local HANDLERS = { "onNewGame", "onLoadGame", "onContinue", "onOption", "onBonusMenu", "onStore", "onCampaignStore" }
+-- the starts: coop8_gamemenu_start_gate(name) (set by coop8_lobby.lua) may return a page to show instead
+local START_HANDLERS = { onNewGame = true, onLoadGame = true, onContinue = true }
 local OPTION_TYPE = 1066986038          -- GUIMainMenu.getMenuType of the Options entry (read in bot B, 2026-11-29)
 local CONTINUE_TYPE = 3262971958        -- ... and of Continue
 local MOUSE_L, MOUSE_R = 1, 2           -- via.hid.MouseButton
@@ -100,6 +102,17 @@ end
 local function all_in_view(sl)
     local n, rows = safe(sl.call, sl, "get_ItemCount") or 0, rows_count(sl)
     return rows > 0 and n <= rows
+end
+-- The list's two counts, both the lines shown. ItemCount is its rows in use; ItemMax is how many entries its own
+-- next() / prev() (the mouse wheel) count round. Left at the game's 7 under a page of 5, the wheel on the page's last
+-- line went on to "entry 5": the rows slid up one (the first line gone, a row with the game's "Online Store" in view)
+-- and stayed there, ScrollIndex put back or not (owner 2026-12-21: "If I scroll down I see online store option pop up
+-- and I cant scroll back up to start the game"; bot B: next() on the last row, every row 50 higher, for good; with
+-- ItemMax the page's own count next() lands on the first line and prev() on the last, no row moved).
+local function set_counts(sl, n)
+    if (safe(sl.call, sl, "get_ItemMax") or 0) < n then sl:call("set_ItemMax", n) end       -- (never fewer than in use)
+    sl:call("set_ItemCount", n)
+    if safe(sl.call, sl, "get_ItemMax") ~= n then sl:call("set_ItemMax", n) end
 end
 local function put_cursor(sl, i)
     if not all_in_view(sl) then pcall(sl.call, sl, "setSelectedIndex(System.Int32, System.Boolean)", i, false) return end
@@ -320,6 +333,7 @@ local function write_texts(m)
     local _, items = rows_of(m)
     for i, want in ipairs(p.texts) do
         local t = items[i] and row_text(items[i])
+        if S.look then want = string.upper(want) end          -- (the lobby's column: capitals, as its header)
         if t and safe(t.call, t, "get_Message") ~= want then pcall(t.call, t, "set_Message", want) end
     end
 end
@@ -342,8 +356,7 @@ local function render(m, keep_cursor, start)
     if not grow_list(m, #lines) then error("no list") end
     local sl = safe(m.call, m, "get_scrollList")
     if not sl then error("no scroll list") end
-    if (safe(sl.call, sl, "get_ItemMax") or 0) < #lines then sl:call("set_ItemMax", #lines) end
-    sl:call("set_ItemCount", #lines)
+    set_counts(sl, #lines)
     local at = 0
     if #lines > 0 then at = keep_cursor and same_line(lines, key) or cursor_for(#lines, start) end
     put_cursor(sl, at)
@@ -357,7 +370,7 @@ local function game_list(m, place)
     shrink_list(m)
     local l = list_of(m)
     local sl = safe(m.call, m, "get_scrollList")
-    if sl and l then sl:call("set_ItemCount", count_of(l)) end
+    if sl and l then set_counts(sl, count_of(l)) end
     pcall(m.call, m, "setupScrollList")                 -- the game's own texts; our pre-hook keeps the Co-op line
     local n = sl and safe(sl.call, sl, "get_ItemCount") or 0
     if place and S.coop_index and n > 0 then
@@ -532,6 +545,13 @@ for _, name in ipairs(HANDLERS) do
             elseif S.coop_index and sel == S.coop_index then
                 skip, S.pending = true, { open = true, row = sel, mouse = mouse }
                 log("Co-op chosen (" .. name .. (mouse and ", click)" or ")"))
+            elseif START_HANDLERS[name] and type(coop8_gamemenu_start_gate) == "function" then
+                -- (the co-op lobby, 2026-12-21) a start from the game's own list while hosting: the lobby's Ready check
+                local okg, page = pcall(coop8_gamemenu_start_gate, name)
+                if okg and page then
+                    skip, S.pending = true, { page = page, row = sel, mouse = mouse }
+                    log("start held for the Ready check (" .. name .. ")")
+                end
             end
         end)
         if skip then return sdk.PreHookResult.SKIP_ORIGINAL end
@@ -539,7 +559,9 @@ for _, name in ipairs(HANDLERS) do
 end
 -- Leaving the main menu (a game starts, back to the title): the game's list as it was.
 hook("onHide", function(args)
-    if coop8_gamemenu_gen ~= GEN or (#S.pages == 0 and S.extra == 0) then return end
+    if coop8_gamemenu_gen ~= GEN then return end
+    if coop8_gamemenu_hidden then pcall(coop8_gamemenu_hidden) end      -- (the lobby's look: the game's own again)
+    if #S.pages == 0 and S.extra == 0 then return end
     pcall(function()
         S.pages = {}
         game_list(sdk.to_managed_object(args[2]))
@@ -617,6 +639,10 @@ re.on_frame(function()
             local page = S.root and eval(S.root)
             if page then coop8_gamemenu_open("main", page) else log("Co-op chosen, no page registered") end
             S.act = nil
+        elseif P and P.page then
+            S.act = { mouse = P.mouse, row = P.row }
+            coop8_gamemenu_open("main", P.page)
+            S.act = nil
         elseif P and P.back then
             coop8_gamemenu_back("main")
         elseif P and P.run then
@@ -647,4 +673,162 @@ re.on_frame(function()
     end)
     if not ok then log("frame error: " .. tostring(err)) end
 end)
+-- The co-op lobby's look (2026-12-21): while the lobby page is the root of the pages shown, the game's list is the
+-- lobby's column on the left (its "main/c_layout/sl_list" panel moved there: its rows' click zones follow, bot B; its
+-- rows' texts written from the left and in capitals, the selected row's line under their start), and the game's logo
+-- hides ("main/c_intro": "resident evil" and "VILLAGE"). The rest of the lobby's screen is coop8_lobbyui.lua's (the
+-- game's own GUI elements); where that can't be made, the lobby's header is drawn here in REFramework's font
+-- (coop8_lobby_info()). All put back when the lobby leaves, the menu hides (onHide) or this script is loaded again.
+--   coop8_gamemenu_lobby_look(on)   applies at once; coop8_gamemenu_look_state() -> { list_x, list_x_game, list_y,
+--   list_y_game, logo_visible, header_shown, rows_left }; coop8_gamemenu_lobby_root(pages) -> is the lobby the root
+local LOOK_X, LOOK_Y = 286, 462         -- the list's place in the lobby (rows 380 wide around it: their texts from 96)
+local LOOK_LINE_X = -60                 -- the selected row's line (260 wide), under the start of the text
+local function look_parts()
+    local m = main_menu()
+    local go = m and safe(m.call, m, "get_GameObject")
+    local gui = go and safe(go.call, go, "getComponent(System.Type)", sdk.typeof("via.gui.GUI"))
+    local function child(x, name)
+        local k = x and safe(x.call, x, "get_Child")
+        local n = 0
+        while k and n < 50 and safe(k.call, k, "get_Name") ~= name do k = safe(k.call, k, "get_Next") n = n + 1 end
+        return k
+    end
+    local main = child(gui and safe(gui.call, gui, "get_View"), "main")
+    return child(child(main, "c_layout"), "sl_list"), child(main, "c_intro"), child
+end
+-- the rows' texts from the left (4 = LeftCenter) or as the game has them (5 = CenterCenter), their line with them
+local function look_rows(sl, child, left)
+    local row = sl and safe(sl.call, sl, "get_Child")
+    local n = 0
+    while row and n < 20 do
+        local t, line = child(row, "m_name"), child(row, "tex_line")
+        local want = left and 4 or 5
+        if t and safe(t.call, t, "get_PageAlignment") ~= want then
+            pcall(t.call, t, "set_PageAlignment", want)
+            pcall(t.call, t, "set_LetterAlignment", want)
+        end
+        local lp = line and safe(line.call, line, "get_Position")
+        local lx = left and LOOK_LINE_X or 0
+        if lp and math.abs(lp.x - lx) > 0.5 then pcall(line.call, line, "set_Position", Vector3f.new(lx + 0.0, lp.y, lp.z)) end
+        row = safe(row.call, row, "get_Next")
+        n = n + 1
+    end
+end
+-- The lobby shows: the Co-op page of a session is the root, and the session is still on (owner 2026-12-21: every menu
+-- as it was, the new look only for a co-op lobby that is really up; a session that ends under one of the lobby's
+-- pages takes the look with it at once)
+function coop8_gamemenu_lobby_root(pages)
+    local p = pages and pages[1]
+    if p == nil or p.title ~= "Co-op lobby" then return false end
+    local s = coop8_session and safe(coop8_session)
+    return type(s) == "table" and (s.state == "hosting" or s.state == "joined")
+end
+function coop8_gamemenu_lobby_look(on)
+    if coop8_gamemenu_gen ~= GEN then return false end
+    local sl, intro, child = look_parts()
+    local p = sl and safe(sl.call, sl, "get_Position")
+    if on then
+        if (not S.look or not S.look_x0) and p then S.look_x0, S.look_y0 = p.x, p.y end
+        if not S.look and intro then S.look_logo = safe(intro.call, intro, "get_Visible") end
+        if p and S.look_x0 and (math.abs(p.x - LOOK_X) > 0.5 or math.abs(p.y - LOOK_Y) > 0.5) then
+            pcall(sl.call, sl, "set_Position", Vector3f.new(LOOK_X + 0.0, LOOK_Y + 0.0, p.z))
+        end
+        look_rows(sl, child, true)
+        if intro then pcall(intro.call, intro, "set_Visible", false) end
+        local was = S.look
+        S.look = true
+        if not was then local m = main_menu() if m then pcall(write_texts, m) end end
+    else
+        if p and S.look_x0 and S.look then pcall(sl.call, sl, "set_Position", Vector3f.new(S.look_x0 + 0.0, (S.look_y0 or p.y) + 0.0, p.z)) end
+        if S.look then look_rows(sl, child, false) end
+        if intro and S.look then pcall(intro.call, intro, "set_Visible", S.look_logo ~= false) end
+        local was = S.look
+        S.look, S.look_x0, S.look_y0, S.look_logo = false, nil, nil, nil
+        if was then local m = main_menu() if m then pcall(write_texts, m) end end
+    end
+    return true
+end
+-- REFramework's "Reset scripts": the game's own list back where it was (the next copy would take ours for the game's)
+pcall(re.on_script_reset, function() if coop8_gamemenu_gen == GEN and S.look then pcall(coop8_gamemenu_lobby_look, false) end end)
+local function header_lines()
+    local info = S.look and coop8_lobby_info and safe(coop8_lobby_info)
+    return type(info) == "table" and info or nil
+end
+-- the header is coop8_lobbyui.lua's when it has its screen up
+local function native_header() return coop8_lobbyui_ready ~= nil and coop8_lobbyui_ready() == true end
+function coop8_gamemenu_look_state()
+    local sl, intro, child = look_parts()
+    local p = sl and safe(sl.call, sl, "get_Position")
+    local row = sl and safe(sl.call, sl, "get_Child")
+    local t = row and child(row, "m_name")
+    return { list_x = p and p.x, list_x_game = S.look and S.look_x0 or (p and p.x), list_y = p and p.y, list_y_game = S.look and S.look_y0 or (p and p.y),
+        logo_visible = intro and safe(intro.call, intro, "get_Visible") == true,
+        header_shown = S.look == true and (native_header() or header_lines() ~= nil), rows_left = t ~= nil and safe(t.call, t, "get_PageAlignment") == 4 }
+end
+-- the lobby's look is on (coop8_stage.lua: the field and its camera only then)
+function coop8_gamemenu_lobby_shown() return S.look == true end
+-- what the onHide hook runs for the look (and the tests)
+function coop8_gamemenu_hidden()
+    if S.look then pcall(coop8_gamemenu_lobby_look, false) end
+    S.look_auto = false
+end
+local LF = { fonts = nil }
+local function look_fonts(H)
+    if LF.fonts ~= nil and LF.h == H then return LF.fonts end
+    LF.fonts, LF.h = false, H
+    if not (imgui and imgui.load_font and imgui.push_font) then return false end
+    local k = math.max(0.75, math.min(2.2, H / 1080))
+    local ok1, big = pcall(imgui.load_font, nil, math.max(14, math.floor(26 * k)))
+    local ok2, small = pcall(imgui.load_font, nil, math.max(11, math.floor(16 * k)))
+    if ok1 and ok2 and big and small then LF.fonts = { big = big, small = small, t = os.clock() } end
+    return LF.fonts
+end
+local function look_text(s, cx, y, col, size)
+    local f = LF.fonts and os.clock() - LF.fonts.t > 1.0 and LF.fonts[size] or nil
+    if f then pcall(imgui.push_font, f) end
+    local v = imgui.calc_text_size and safe(imgui.calc_text_size, s)
+    local w = v and v.x or #s * (size == "big" and 12 or 8)
+    pcall(draw.text, s, cx - w / 2 + 1, y + 1, 0xC0000000)
+    pcall(draw.text, s, cx - w / 2, y, col)
+    if f then pcall(imgui.pop_font) end
+end
+local function look_frame(now)
+    if S.look_gen ~= GEN then                 -- (loaded again: the last copy's look put back first)
+        S.look_gen = GEN
+        if S.look then coop8_gamemenu_lobby_look(false) log("the lobby's look from before the reload put back") end
+        S.look_auto = false
+    end
+    local want = coop8_gamemenu_lobby_root(S.pages) and main_menu() ~= nil
+    if want ~= (S.look_auto == true) then
+        S.look_auto = want
+        coop8_gamemenu_lobby_look(want)
+    elseif S.look then
+        coop8_gamemenu_lobby_look(true)       -- (kept where it is: the game may lay its list out again)
+    end
+    if not S.look then return end
+    if coop8_menu_game_screen and coop8_menu_game_screen(now) ~= "main" then return end
+    if native_header() then return end
+    local info = header_lines()
+    if not info then return end
+    local size = safe(imgui.get_display_size)
+    local W, H = size and size.x or 1920, size and size.y or 1080
+    look_fonts(H)
+    local vw = math.min(W, H * 16 / 9)
+    local vh = vw * 9 / 16
+    local ox, oy, k = (W - vw) / 2, (H - vh) / 2, vh / 1080
+    local cx = ox + LOOK_X * k
+    local y = oy + 300 * k
+    look_text(tostring(info.title or "Co-op lobby"), cx, y, 0xFFDCE7EC, "big")
+    y = y + 44 * k
+    for _, line in ipairs(info.lines or {}) do
+        look_text(tostring(line), cx, y, 0xFFB8C0C4, "small")
+        y = y + 26 * k
+    end
+end
+re.on_frame(function()
+    if coop8_gamemenu_gen ~= GEN then return end
+    local ok, err = pcall(look_frame, os.clock())
+    if not ok and os.clock() - (S.look_err_t or -100) > 10 then S.look_err_t = os.clock() log("lobby look error: " .. tostring(err)) end
+end)
+
 log("loaded (generation " .. GEN .. ")")

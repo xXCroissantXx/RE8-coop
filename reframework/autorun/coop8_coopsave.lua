@@ -27,7 +27,7 @@ function coop8_coopsave_parse(text)
     text = text:gsub("^\239\187\191", ""):gsub("\r", "")          -- (a byte-order mark: the file opened and saved in an editor)
     if not (text .. "\n"):find("^coopsaves 1\n") then return list end
     for l in text:gmatch("[^\n]+") do
-        local n, stamp, step, chapter, host = l:match("^slot (%d+) stamp (%-?%d+) step (%d+) chapter (%S+) host (%S+)$")
+        local n, stamp, step, chapter, host = l:match("^slot (%d+) stamp (%-?%d+) step (%d+) chapter (%S+) host (%S.*)$")
         n, stamp, step = math.tointeger(tonumber(n)), math.tointeger(tonumber(stamp)), math.tointeger(tonumber(step))
         if n and stamp and step and n >= FIRST and n <= LAST then list[n] = { host = host, stamp = stamp, chapter = chapter, step = step } end
     end
@@ -52,6 +52,13 @@ function coop8_coopsave_read_list(main, backup)
     if is_list(main) then return coop8_coopsave_parse(main), "main" end
     if is_list(backup) then return coop8_coopsave_parse(backup), "backup" end
     return {}, "none"
+end
+-- v0.5.19 noted a followed New Game's saves under the host's name: theirs once we see them (id: their Steam id). -> how many. Pure.
+function coop8_coopsave_adopt(list, id, name)
+    if not id or not id:find("^%d+$") or not name or name == "-" or name == "" or name:find("^%d+$") then return 0 end
+    local n = 0
+    for _, e in pairs(list) do if e.host == name then e.host, n = id, n + 1 end end
+    return n
 end
 -- the slot's entry, while it still holds what we saw written there
 function coop8_coopsave_listed(list, slot, stamp)
@@ -197,7 +204,10 @@ end
 -- Whose world: the session's host, or without a session the friend CoopNet talks to (status: for the tests). nil: not known.
 function coop8_coopsave_host(status)
     local s = not status and coop8_session and coop8_session() or nil
-    if s and s.state == "joined" and s.owner and s.owner ~= "-" then return s.owner end
+    if s and s.state == "joined" and s.owner and s.owner ~= "-" then
+        if C.adopted ~= s.owner and coop8_coopsave_adopt_now then coop8_coopsave_adopt_now(s.owner, s.owner_name) end
+        return s.owner
+    end
     local peer = ("\n" .. (status or safe(fs.read, "coopnet_status.txt") or "")):match("\npeer=(%S+)")
     peer = peer and peer:gsub("^steam:", "")
     if not peer or peer == "-" or peer == "0" then return nil end
@@ -210,8 +220,14 @@ end
 function coop8_coopsave_enter(host, slot, alone, fresh)
     if slot == nil and host ~= nil and not fresh then slot = coop8_coopsave_pick(C.list, coop8_coopsave_stamps(), host) end
     C.coop, C.host, C.slot, C.alone, C.said_behind, C.from, C.tell = true, host, slot, alone == true, nil, nil, nil
+    C.fresh = fresh == true or nil       -- (till its first save: coop8_coopsave_fresh_with)
     write_now()
     log((alone and "in a co-op save" or "in the host's world") .. (slot and ": saves go to slot " .. slot or ": no co-op save yet"))
+end
+-- In a new game with that host, nothing of it saved yet? (review 2026-12-22: the host's world loaded again in it - a Restart - took up
+-- an older co-op save with the same host: the new game's checkpoints and things would have gone over that one)
+function coop8_coopsave_fresh_with(host)
+    return C.coop == true and C.fresh == true and C.slot == nil and not C.alone and host ~= nil and C.host == host
 end
 function coop8_coopsave_leave(why)
     if C.coop then log("our own game again: " .. why) end
@@ -219,7 +235,7 @@ function coop8_coopsave_leave(why)
     write_now()
 end
 function coop8_coopsave_restore()
-    local slot, alone, host = (safe(fs.read, NOW_FILE) or ""):match("^coop (%S+) (%d) (%S+)")
+    local slot, alone, host = (safe(fs.read, NOW_FILE) or ""):match("^coop (%S+) (%d) (%S[^\r\n]*)")
     C.coop, C.alone = slot ~= nil, alone == "1"
     C.slot, C.host = math.tointeger(tonumber(slot)), host ~= "-" and host or nil
 end
@@ -469,7 +485,7 @@ local function note(p)
 end
 function coop8_coopsave_restore_pending()
     local kind, slot, before, t, auto, step, chapter, host = (safe(fs.read, PENDING_FILE) or ""):match(
-        "^(%a+) slot (%d+) before (%S+) time (%d+) auto (%d) step (%d+) chapter (%S+) host (%S+)")
+        "^(%a+) slot (%d+) before (%S+) time (%d+) auto (%d) step (%d+) chapter (%S+) host (%S[^\r\n]*)")
     slot, step = math.tointeger(tonumber(slot)), math.tointeger(tonumber(step))
     if not slot or not step then return end
     C.pending = { own = kind == "own" or nil, slot = slot, before = math.tointeger(tonumber(before)), time = math.tointeger(tonumber(t)), auto = auto == "1",
@@ -484,6 +500,7 @@ local function made_at(stamp, t)
 end
 -- The last step before the disk (SaveViaStart): may this slot be written?
 function coop8_coopsave_may_write(slot)
+    coop8_coopsave_settle()              -- (a write before this one still on its way: listed first, or its slot reads as the player's own)
     local ok, why, s, stamps, ch, step = judge(slot, C.auto == true)
     local coop = s.coop
     C.last = { slot = slot, ok = ok, why = why }
@@ -495,7 +512,6 @@ function coop8_coopsave_may_write(slot)
         return true
     end
     if ok then
-        coop8_coopsave_settle()
         local p = { slot = slot, before = stamps[slot], t = os.clock(), auto = s.auto, host = C.host, chapter = ch, step = step }
         if note(p) then C.pending = p else ok, why = false, "unknown" C.last.ok, C.last.why = ok, why end
     end
@@ -527,6 +543,13 @@ local function save_list()           -- -> is it there?
     if safe(fs.read, LIST_FILE) == text then safe(fs.write, LIST_COPY, text) return true end
     log("the list couldn't be written")
     return false
+end
+function coop8_coopsave_adopt_now(id, host_name)
+    if not host_name or host_name == "-" or host_name == "" then return end             -- (not known yet: at the next look)
+    C.adopted = id
+    local n = coop8_coopsave_adopt(C.list, id, host_name)
+    if C.coop and C.host == host_name then C.host = id write_now() end
+    if n > 0 then log(n .. " co-op saves noted under the host's name: under their id now") save_list() end
 end
 -- A slot we let through, once its time stamp has moved: on the list, and where the checkpoints go from now on.
 function coop8_coopsave_wrote(p, after)

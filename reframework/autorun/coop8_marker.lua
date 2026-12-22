@@ -326,7 +326,7 @@ local function bars_look(now)
     local list = coop8_enemies and coop8_enemies.tracked or {}
     for id, st in pairs(K.bars) do if list[id] == nil or list[id] ~= st.e then K.bars[id] = nil end end
     for id, e in pairs(list) do
-        if e.dc and e.go then
+        if coop8_alive(e.dc) and e.go then
             local hp = safe(e.dc.call, e.dc, "get_health")
             local st = K.bars[id] or { e = e }
             K.bars[id] = st
@@ -340,6 +340,7 @@ local function bars_look(now)
 end
 -- the enemy's head (a joint by name, looked up once), else its feet + 2 m
 local function bar_top(st)
+    if not coop8_alive(st.e.go) then return nil end
     local tr = st.tr or safe(function() return st.e.go:call("get_Transform") end)
     st.tr = tr
     if not tr then return nil end

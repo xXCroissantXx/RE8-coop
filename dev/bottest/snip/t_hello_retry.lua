@@ -24,13 +24,15 @@ end
 re.on_frame(function()
     if THR ~= ME or ME.result then return end
     local t = os.clock() - ME.t0
-    if ME.fake and coop8_ev_ack == 0 then          -- the restart was seen: the ack back as it was
+    -- the restart was seen: the ack back as it was. (By the start stamp read again, not by an ack of 0: events that came
+    -- in the same read had moved the ack on already, and the restart went uncounted; 2026-12-21, 2 runs in 4)
+    if ME.fake and coop8_ev_run ~= "0" then
         ME.fake = false
         coop8_ev_ack = ME.ack0
         ME.seen = (ME.seen or 0) + 1
     end
-    local quiet = os.clock() - (ME.last_hello or (ME.t0 - 100))
-    if ME.step == 0 and t > 2 and quiet > 11 then  -- no hello in the last 11 s: none is held back from before
+    local quiet = os.clock() - (ME.last_hello or ME.t0)
+    if ME.step == 0 and t > 2 and quiet > 11 then  -- no hello in the last 11 s (nor one unseen, sent before we listened: 2026-12-22): none is held back from before
         ME.base, ME.t1 = ME.n, os.clock()
         ME.step = 1
         fake_restart()

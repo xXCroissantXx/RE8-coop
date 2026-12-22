@@ -195,6 +195,15 @@ local prev_E = coop8_enemies
 coop8_enemies = { tracked = {}, puppets = {}, pending_kill = {}, aggro = {}, sent = 0, applied = 0,
     move = { sent = 0, recv = 0, taken = 0, released = 0 } }
 local E = coop8_enemies
+-- What the other scripts keep of a world, dropped with it (review 2026-12-21): coop8_world_forget[name] = function(whose),
+-- "mine" for what they remember of our own world, "theirs" for the friend's changes waiting here. Called below.
+coop8_world_forget = coop8_world_forget or {}
+local function forget_world(whose)
+    for name, f in pairs(coop8_world_forget) do
+        local ok, err = pcall(f, whose)
+        if not ok and log then pcall(log.info, "[coop8_enemies] forget " .. tostring(name) .. ": " .. tostring(err)) end
+    end
+end
 -- (the friend's tie-break rank kept over a reload of this script: the friend sends it once - review 2026-12-01: after a
 -- reload both games could think themselves the host, and turn down each other's claims)
 E.friend_rank = prev_E and prev_E.friend_rank
@@ -256,6 +265,23 @@ end
 
 -- Validation --------------------------------------------------------------------------------------------------
 local info_ids = {}         -- spawn point address -> id (ids are read once per spawn point, re-read every 5 s)
+local info_base = {}        -- spawn point address -> its name, before numbering
+-- Several spawn points of one name in one folder, in the level's order, which is the same in both games (bots 2026-12-22): "X" the
+-- first, "X#2" the LAST, "X#3", "X#4"... those between. (Up to v0.5.19 all but the first became "X#2" and only the last of them was
+-- known to the mod: a friend on that version means that one by it.) keys: their addresses in order; base: [address] = name. Pure.
+function coop8_enemies_names(keys, base)
+    local count, at, ids = {}, {}, {}
+    for _, a in ipairs(keys) do local b = base[a] if b then count[b] = (count[b] or 0) + 1 end end
+    for _, a in ipairs(keys) do
+        local b = base[a]
+        if b then
+            local k = (at[b] or 0) + 1
+            at[b] = k
+            ids[a] = k == 1 and b or b .. "#" .. (k == count[b] and 2 or k + 1)
+        end
+    end
+    return ids
+end
 local ids_t = -100
 local valid_t = -1          -- os.clock() of the last validation; E.ok is false when the scene couldn't be read
 -- The pre-draw scan (see PrepareRendering below) holds for the rest of that frame (P_REUSE s at most): the end-of-frame
@@ -307,24 +333,26 @@ local function validate(now)
     local list = find_all("app.Spawn.EnemySpawnInfo")
     if not list then return false end                  -- unreadable this frame: touch nothing
     local refresh = now - ids_t > 5
-    if refresh then ids_t = now info_ids = {} not_ready = {} end
-    local seen_ids, live = {}, {}
+    if refresh then ids_t = now info_base = {} not_ready = {} end
+    local live, keys, points, news = {}, {}, {}, false
     for _, info in ipairs(list) do
         local a = addr(info)
         if a then
-            local id = info_ids[a]
-            if not id then
-                id = id_of(info)
-                if id then
-                    if seen_ids[id] then id = id .. "#" .. seen_ids[id] end
-                    info_ids[a] = id
-                end
+            keys[#keys + 1], points[#points + 1] = a, info
+            if not info_base[a] then
+                local b = id_of(info)
+                if b then info_base[a], news = b, true end
             end
-            if id then
-                seen_ids[id] = (seen_ids[id] or 1) + 1
-                local inst = safe(info.call, info, "get_spawnInstance")
-                live[id] = { info = info, inst = inst, inst_addr = addr(inst) }
-            end
+        end
+    end
+    -- (a point of a loaded area: all numbered again from those that are here now, review 2026-12-22: an area that went and came
+    -- back within 5 s kept its old numbers taken, and its first enemy was "#2" till the next refresh)
+    if news then info_ids = coop8_enemies_names(keys, info_base) end
+    for i, a in ipairs(keys) do
+        local id = info_ids[a]
+        if id then
+            local inst = safe(points[i].call, points[i], "get_spawnInstance")
+            live[id] = { info = points[i], inst = inst, inst_addr = addr(inst) }
         end
     end
     for id, e in pairs(E.tracked) do
@@ -427,7 +455,7 @@ E.appear = E.appear or {}
 E.no_force = E.no_force or {}
 local function appear_of(info)
     local ol = safe(function() return info:get_field("Options"):get_field("OptionList") end)
-    local o = ol and safe(ol.call, ol, "get_Item", 0)
+    local o = ol and (safe(ol.call, ol, "get_Count") or 0) > 0 and safe(ol.call, ol, "get_Item", 0) or nil
     local s = o and safe(o.get_field, o, "AppearSet")
     local n = s and safe(s.get_field, s, "Name")
     return n and tostring(n) or ""
@@ -474,6 +502,7 @@ end
 --   edone <id>
 E.done = E.done or {}
 E.pending_done = E.pending_done or {}
+E.done_copy = E.done_copy or {}          -- [id]: finished by the friend while it was our copy of theirs, still to be finished here
 -- the spawn points we told the friend were killed or finished here ("ekill" / "edone"): looked at again after our
 -- Restart (E.recheck, see recheck_ours)
 E.mine = E.mine or {}
@@ -506,6 +535,14 @@ function coop8_enemies_pending_done_action(settled, scene_now, out_in_scene)
     return "apply"
 end
 coop8_enemies_done_now = coop8_enemies_pending_done_action      -- (the same rule when the enemy is already out here)
+-- An awake one is left alone, but for the friend's own (2026-12-22, bots in Shadows of Rose's doll house: a doll finished in
+-- the game that ran it, and the other game's copy of it stood up on its own AI). Dead here: its body lies there, the
+-- game takes it away. st = { awake, animal, copy = the game that says so runs it, dead, held = it holds a player }. Pure.
+function coop8_enemies_done_rule(st)
+    if not st.awake or st.animal then return "finish" end
+    if not st.copy or st.dead then return "leave" end
+    return st.held and "wait" or "finish"
+end
 local function done_here(id, l, why)
     if safe(l.info.call, l.info, "get_isCompleted") == true then return true end
     if safe(l.info.call, l.info, "get_isSpawned") ~= true then return false end     -- not out here: wait
@@ -513,7 +550,14 @@ local function done_here(id, l, why)
     local awake = inst ~= nil and safe(inst.call, inst, "get_DrawSelf") == true and safe(inst.call, inst, "get_UpdateSelf") == true
     -- background animals (em30xx: crows, goats, chickens; folders "AnimalSet") are no fight: finished awake too
     local animal = id:find("AnimalSet", 1, true) ~= nil or id:find("/em30%d%d") ~= nil
-    if awake and not animal then log("not finished here (" .. why .. "): " .. id .. " is awake here") return true end
+    local e, pp = E.tracked[id], E.puppets[id]
+    local l0 = pp and inst and E.layer0(inst)
+    local copy = E.done_copy[id] == true or pp ~= nil and e ~= nil and pp.e == e      -- (their copy when they said so, whoever has it now)
+    local act = coop8_enemies_done_rule({ awake = awake, animal = animal, copy = copy,
+        dead = e ~= nil and e.dead == true, held = l0 ~= nil and safe(l0.call, l0, "get_Jacked") == true and pp.ep_buf ~= nil })
+    E.done_copy[id] = act == "wait" or nil
+    if act == "wait" then return false end
+    if act == "leave" then log("not finished here (" .. why .. "): " .. id .. " is awake here") return true end
     E.spawn_applying[id] = os.clock()
     local ok = pcall(l.info.call, l.info, "requestKill", nil)
     log("finished here (" .. why .. "): " .. id .. " ok=" .. tostring(ok))
@@ -584,11 +628,11 @@ local function poll_presence(now)
             if sp and was == false and scene_now then E.out_in_scene[id] = true end
             local act = coop8_enemies_pending_done_action(settled, scene_now, E.out_in_scene[id] == true)
             if act == "drop" then
-                E.pending_done[id] = nil
+                E.pending_done[id], E.done_copy[id] = nil, nil
                 log("kept here (it came out in a scene here, the scene's own): " .. id)
             elseif act == "apply" then
                 -- 10 min: a point that isn't out here yet may come out later (the player walks into its zone)
-                if now - pd > 600 or done_here(id, l, "the friend's game finished it before it was out here") then E.pending_done[id] = nil end
+                if now - pd > 600 or done_here(id, l, "the friend's game finished it before it was out here") then E.pending_done[id], E.done_copy[id] = nil, nil end
             end
         end
         local r = E.spawn_retry[id]
@@ -865,11 +909,12 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
     end
     local wk = text:match("^eworld (%S+)$")
     if wk then                                     -- the friend's world restarted (see tell_world_restart)
+        if wk ~= "retry" then forget_world("theirs") end
         -- A Restart takes its world back to its last checkpoint, where its kills and finishes from before it stand: the
         -- ones waiting here for an enemy to come out are kept, and those its Restart undid come back one by one
         -- ("eundo"). Its finished points are forgotten all the same (their one use, putting back a lycan of ours for a
         -- waiting spawn, is what took a live one away; forgotten, a spawn may only wait longer).
-        local ts = { E.friend_done, E.pending_done, E.pending_kill, E.pending_spawn, E.spawn_retry }
+        local ts = { E.friend_done, E.pending_done, E.done_copy, E.pending_kill, E.pending_spawn, E.spawn_retry }
         if wk == "retry" then ts = { E.friend_done, E.pending_spawn, E.spawn_retry } end
         local n = 0
         for _, t in ipairs(ts) do
@@ -882,7 +927,7 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
     local uid = text:match("^eundo (%S+)$")
     if uid then                                    -- the friend's Restart brought this one back (see recheck_ours)
         local had = E.pending_kill[uid] or E.pending_done[uid] or E.friend_done[uid]
-        E.friend_done[uid], E.pending_done[uid], E.pending_kill[uid] = nil, nil, nil
+        E.friend_done[uid], E.pending_done[uid], E.pending_kill[uid], E.done_copy[uid] = nil, nil, nil, nil
         log("the friend's Restart brought back " .. uid .. (had and ": its kill / finish forgotten here" or " (nothing of it kept here)"))
         return
     end
@@ -976,6 +1021,7 @@ local function layer0(go)
     local m = safe(go.call, go, "getComponent(System.Type)", sdk.typeof("via.motion.Motion"))
     return m and safe(m.call, m, "getLayer", 0)
 end
+E.layer0 = layer0
 
 -- Extra layers (2026-11-29, "enemy animations need mapping"): an enemy plays more than layer 0 - a lycan: roars and
 -- head on layer 3 (bank 1500), face on layer 5 (bank 1300), bot B. The runner adds each active one to its line as
@@ -1790,9 +1836,14 @@ end
 function coop8_enemies_forget_friend_marks(kind, friend_here)
     return kind ~= "retry" and not friend_here
 end
+-- What goes with our own jump: what we remember of our world (sent again to a friend who asks, it told the host's old
+-- progress to a guest of its older save), and the friend's changes waiting here. Pure.
+function coop8_enemies_world_goes(kind, friend_here)
+    return kind ~= "retry", coop8_enemies_forget_friend_marks(kind, friend_here)
+end
 function E.forget_friend_marks(why)
     local n = 0
-    for _, k in ipairs({ "pending_kill", "pending_done", "friend_done", "pending_spawn", "spawn_retry" }) do
+    for _, k in ipairs({ "pending_kill", "pending_done", "done_copy", "friend_done", "pending_spawn", "spawn_retry" }) do
         for id in pairs(E[k]) do E[k][id] = nil n = n + 1 end
     end
     log("the friend's marks forgotten (" .. why .. "): " .. n)
@@ -1805,9 +1856,13 @@ local function tell_world_restart(now)
         if coop8_send_event then coop8_send_event("eworld " .. j.kind) end
         local n = coop8_enemies_our_restart(j.kind, now)
         E.left_off = {}                          -- (those bodies go with it)
-        if coop8_enemies_forget_friend_marks(j.kind, coop8_friend_pos ~= nil and coop8_friend_pos(now) ~= nil) then
+        local mine, theirs = coop8_enemies_world_goes(j.kind, coop8_friend_pos ~= nil and coop8_friend_pos(now) ~= nil)
+        if theirs then
             E.forget_friend_marks("our " .. j.kind .. " with no friend here")
+            forget_world("theirs")
         end
+        -- (again a little later: a look at the old world's props can still come in between)
+        if mine then forget_world("mine") E.forget_t = now + 0.6 end
         log("our world restarts (" .. j.kind .. "): the friend's game forgets what it kept of our old one"
             .. (j.kind == "retry" and (", but the kills and finishes waiting there (" .. n .. " of ours looked at again once we're in play)") or ""))
     elseif now - j.t > JUMP_FOR then
@@ -1818,6 +1873,7 @@ end
 re.on_frame(function()
     if coop8_enemies_gen ~= GEN then return end
     local now = os.clock()
+    if E.forget_t and (now >= E.forget_t or now < E.forget_t - 1) then E.forget_t = nil forget_world("mine") end
     if E.jump then
         local ok, err = pcall(tell_world_restart, now)
         if not ok then E.jump = nil log("world restart error: " .. tostring(err)) end

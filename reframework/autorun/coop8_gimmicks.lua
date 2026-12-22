@@ -46,12 +46,34 @@ G.muted = G.muted or {}
 -- state by the game's own word, so all of them are shared. Cutscene actors (names with c<nn>e<nnn>) are left out:
 -- their trees run only while their scene plays.
 G.saved = G.saved or {}
+-- Scripted doors (2026-12-21, owner: "the first door you open in the village seems to be really scrippted and isn't
+-- fully sync'd"; bots: the opener's door stood open, the friend's shut). The first house's door
+-- (sm81_051_WoodDoor_00_Door_EventOpen4) is two objects: the door itself (app.DoorBehavior, its logic tree, a mesh
+-- that draws only once that tree is at End) and, straight under it, its drawn leaf (sm81_051_WoodDoor_00: its own
+-- mesh, a motion tree, the interact event). The slow push plays on the leaf (its motion tree: ..._Open_Slow_R_PS ->
+-- ..._Open_Slow_R, 280 frames), then the logic goes to End, which draws the door for the leaf, and the door is an
+-- ordinary one from there (open at -98.6, shutting by itself like any other). The friend's game got neither: the
+-- leaf has no interaction or save marker of its own, and the logic was held back as a passage's (its event carries
+-- our player 2.9 m, through the doorway). So:
+--   * such a leaf is a shared prop (G.leaf): its motion state goes out as any prop's, and the friend's leaf opens
+--     while our player pushes;
+--   * a door's logic is sent at End however far its event carried our player (coop8_gimmicks_logic_decide's door).
+-- The game's own event can't be run for the door alone: started without our player's part
+-- (GameEventActionController.startTask skipped for it) it waits for good, our player's event controller left busy;
+-- started whole, it takes our player through the doorway (bot B, three tries).
+--   coop8_gimmicks_door_leaf(name, has_event, parent_is_door)   a set model with an interact event, under a door
+G.leaf = G.leaf or {}              -- id -> true (the drawn leaves of scripted doors)
+function coop8_gimmicks_door_leaf(name, has_event, parent_is_door)
+    if type(name) ~= "string" or not name:match("^sm%d+_") or name:match("c%d+e%d+") then return false end
+    return has_event == true and parent_is_door == true
+end
 -- Each component is looked at once (2026-11-30, owner: "make the game more optimized"; profile: these walks and
 -- read_props' cost up to 40 ms at a time, a hitch twice a second). A component in the list read now at an address
 -- seen before is the same one; a gone one's address drops out as the lists are read fresh. Every 30 s all are looked
 -- at again, in case the game put a new one where an old one was. Nothing is kept while a load runs (half-built props).
 -- The kinds take turns, one a look (a search of the whole scene costs up to 1 ms each): each is looked at every 4 s.
-local INTER_KINDS = { "app.PropsBreakItemBoxParam", "app.PropsBehaviorTreeSave", "app.InteractNormal", "app.InteractHold" }
+local INTER_KINDS = { "app.PropsBreakItemBoxParam", "app.PropsBehaviorTreeSave", "app.InteractNormal", "app.InteractHold",
+    "app.InteractEventAction" }
 local inter_t, inter_i, inter_seen, inter_seen_t = -100, 0, {}, {}
 G.crates = G.crates or {}
 local function steady_now()           -- in play (the looks keep what they named only then)
@@ -59,6 +81,9 @@ local function steady_now()           -- in play (the looks keep what they named
 end
 -- settled (coop8_story.lua: in play 6 s, no chapter change for 10 s): the friend's states are applied only then
 -- (review 2026-11-30: settled for the caches too re-named every tree for the first 6 s after each load)
+-- the load is over: LOAD_OVER s in play (coop8_story.lua). Until then what changes here is the save going back in.
+local LOAD_OVER = 2.0
+local function load_over(now) return coop8_play_for == nil or coop8_play_for(now) >= LOAD_OVER end
 local function settled_now()
     return steady_now() and (not coop8_settled or coop8_settled(os.clock()) == true)
 end
@@ -104,6 +129,22 @@ local function find_interactables(now)
                 if not go:call("getComponent(System.Type)", sdk.typeof("via.behaviortree.BehaviorTree")) then return end
                 local p = go:call("get_Transform"):call("get_Position")
                 G.saved[string.format("%s@%.1f,%.1f,%.1f", name:gsub("%s", "_"), p.x, p.y, p.z)] = true
+            end)
+        end
+    elseif kind == "app.InteractEventAction" then
+        -- the drawn leaf of a scripted door (G.leaf, above): the event's own object, straight under the door
+        for _, c in ipairs(list) do
+            look(c, function()
+                local go = c:call("get_GameObject")
+                local tr = go:call("get_Transform")
+                local par = tr:call("get_Parent")
+                local pgo = par and par:call("get_GameObject")
+                local door = pgo ~= nil and pgo:call("getComponent(System.Type)", sdk.typeof("app.DoorBehavior")) ~= nil
+                local name = go:call("get_Name")
+                if not coop8_gimmicks_door_leaf(name, true, door) then return end
+                if not go:call("getComponent(System.Type)", sdk.typeof("via.motion.MotionFsm2")) then return end
+                local p = tr:call("get_Position")
+                G.leaf[string.format("%s@%.1f,%.1f,%.1f", name:gsub("%s", "_"), p.x, p.y, p.z)] = true
             end)
         end
     else
@@ -155,8 +196,8 @@ end
 -- and the friend's is taken only onto a copy untouched (InteractCheck) or at rest here, never while ours is mid-way.
 -- An older game keeps "<id>#L" waiting for a prop it never finds (harmless).
 --   coop8_gimmicks_logic_rest(state)                 End / InteractCheck_<...>
---   coop8_gimmicks_logic_decide(act, state, jacked, x, y, z, now)   the sender: "no" (not ours) / "wait" / "send" /
---       "passage" / "drop" (never came to rest); act = { t, x, y, z, from }: x, y, z where the prop's event first had
+--   coop8_gimmicks_logic_decide(act, state, jacked, x, y, z, now, door)   the sender: "no" (not ours) / "wait" /
+--       "send" / "passage" (never a door's: door = true) / "drop" (never came to rest); act = { t, x, y, z, from }: x, y, z where the prop's event first had
 --       our player (none: no event had it), from the prop's state at our press (none: seen by the jack alone)
 --   coop8_gimmicks_logic_track(act, jacked, x, y, z)  one look at our player during it (where the event had it)
 --   coop8_gimmicks_jack_prop(game object)            "<id>#L" of the set model it is under (our jack's controller)
@@ -170,14 +211,15 @@ function coop8_gimmicks_logic_rest(st)
     st = st ~= nil and tostring(st) or ""
     return st == "End" or st:find("^InteractCheck_.") ~= nil
 end
-function coop8_gimmicks_logic_decide(act, st, jacked, x, y, z, now)
+function coop8_gimmicks_logic_decide(act, st, jacked, x, y, z, now, door)
     if not act then return "no" end
     if now - act.t > LOGIC_ACT_FOR then return "drop" end
     if jacked or not coop8_gimmicks_logic_rest(st) then return "wait" end
     if act.from ~= nil and st == act.from then return "wait" end      -- pressed: the prop hasn't left that state yet
     -- (where the event let our player go, when looks saw it: not where our player has walked since)
     local ex, ey, ez = act.ex or x, act.ey or y, act.ez or z
-    if act.x and math.sqrt((ex - act.x) ^ 2 + (ey - act.y) ^ 2 + (ez - act.z) ^ 2) > PASSAGE_M then return "passage" end
+    -- (a door stays open behind our player: no passage, see G.leaf)
+    if not door and act.x and math.sqrt((ex - act.x) ^ 2 + (ey - act.y) ^ 2 + (ez - act.z) ^ 2) > PASSAGE_M then return "passage" end
     return "send"
 end
 -- one look at our player during our interaction: while the prop's event has it, where it first (x, y, z) and last
@@ -225,17 +267,24 @@ end
 -- addresses drop out, all are named again every 30 s, and nothing is kept while a load runs.
 local bt_ids, bt_ids_t = {}, -100
 local reg_ids, reg_params, reg_t = {}, {}, -100
+-- (2026-12-22, profile: the look was still 6-12 ms in one frame. About 970 of the village's 1,173 trees are no props of ours,
+-- and asking each for its object, to be sure it is still the one named, was most of it: these take turns, an eighth a look.
+-- A prop's own tree is still asked every look.)
+local bt_turn = 0
+function coop8_gimmicks_read_afresh() bt_ids_t, reg_t = -100, -100 end        -- (tests)
 local function read_trees()
     local out, n = {}, 0
     -- the interactable and saved ones first (any set model with a tree whose id is in G.inter or G.saved)
-    if next(G.inter) or next(G.saved) then
+    if next(G.inter) or next(G.saved) or next(G.leaf) then
         local now, keep = os.clock(), steady_now()
         if not keep or now - bt_ids_t > 30 then bt_ids, bt_ids_t = {}, now end
         local seen = {}
-        for _, bt in ipairs(find_all("via.behaviortree.BehaviorTree") or {}) do
+        bt_turn = (bt_turn + 1) % 8
+        for i, bt in ipairs(find_all("via.behaviortree.BehaviorTree") or {}) do
             local a = bt:get_address()
-            local ga, go = owner_addr(bt)
             local e, id = bt_ids[a], nil
+            if e and e.id == false and i % 8 ~= bt_turn then seen[a] = e goto next_tree end
+            local ga, go = owner_addr(bt)
             local same = e and e.go == ga
             if same then id = e.id                             -- the same tree on the same object (review 2026-11-30)
             elseif ga then
@@ -254,19 +303,27 @@ local function read_trees()
             -- (the tree's kind, see tree_kind: once per tree, like its id; "twin_wait" again next look)
             local kind = same and e.kind or nil
             if id and not kind then kind = tree_kind(bt, go) end
-            if id ~= nil then seen[a] = { id = id, go = ga, kind = kind ~= "twin_wait" and kind or nil } end
-            if id and (G.inter[id] or G.saved[id]) and not G.crates[id] then
+            -- (a door: once per tree, like its kind; for its logic, see coop8_gimmicks_logic_decide)
+            local door = nil
+            if same then door = e.door end
+            if id and door == nil then door = safe(go.call, go, "getComponent(System.Type)", sdk.typeof("app.DoorBehavior")) ~= nil end
+            if id ~= nil then seen[a] = { id = id, go = ga, kind = kind ~= "twin_wait" and kind or nil, door = door } end
+            if id and (G.inter[id] or G.saved[id] or G.leaf[id]) and not G.crates[id] then
                 if kind == "twin" or kind == "twin_ic" or kind == "twin_wait" then G.twin[id] = true end
                 local key = coop8_gimmicks_tree_key(id, kind, G.inter[id] == true)
                 if key and not out[key] then
                     pcall(function()
                         if (bt:call("getTreeCount") or 0) > 0 then
                             local st = bt:call("getCurrentNodeName", 0)
-                            if st and st ~= "" then out[key] = { bt = bt, state = tostring(st), go = go, lic = kind == "twin_ic" } n = n + 1 end
+                            if st and st ~= "" then
+                                out[key] = { bt = bt, state = tostring(st), go = go, lic = kind == "twin_ic", door = door == true }
+                                n = n + 1
+                            end
                         end
                     end)
                 end
             end
+            ::next_tree::
         end
         bt_ids = keep and seen or {}
     end
@@ -296,6 +353,7 @@ local function read_regs(out, n)
                 local key = pa .. "." .. i
                 local id = reg_ids[key]
                 if id == false then ids_seen[key] = false
+                elseif id and (out[id] or G.twin[id]) then ids_seen[key] = id        -- (read above already)
                 else
                     local d = safe(params.call, params, "get_Item", i)
                     local tgt = d and safe(d.get_field, d, "TargetObj")
@@ -403,6 +461,10 @@ local function set_state(p, id, state, why)
     -- (sm83_258, PropsBarricadeWindowAddableParam) also end in "End", meaning boards PLACED (bot B, 2026-11-29)
     if ok and state == "End" and p.go and safe(p.bt.call, p.bt, "hasNode(System.String)", "KickCheck") == true then break_barricade(p.go, id) end
     G.applied = G.applied + 1
+    if ok and p.go and coop8_gimmicks_tool_start then
+        local tok, terr = pcall(coop8_gimmicks_tool_start, p.go, state)
+        if not tok then log("tool start error: " .. tostring(terr)) end
+    end
     log(id .. ": " .. p.state .. " -> " .. state .. " (" .. why .. "), ok=" .. tostring(ok))
 end
 
@@ -500,7 +562,7 @@ local function logic_look(id, p, me, now)
     end
     -- after our press, the event that has our player is the prop's: where it took our player (a passage carries us off)
     coop8_gimmicks_logic_track(act, me.jacked, me.x, me.y, me.z)
-    local d = coop8_gimmicks_logic_decide(act, p.state, me.jacked, me.x, me.y, me.z, now)
+    local d = coop8_gimmicks_logic_decide(act, p.state, me.jacked, me.x, me.y, me.z, now, p.door)
     if d == "wait" then return end
     G.lact[id] = nil
     if d == "send" and not G.muted[id] then
@@ -574,6 +636,7 @@ local function poll_regs(now)             -- the next turn: the registers, then 
     tree_cur = nil
     if not cur then return end
     local pending_left = settled_now() and PENDING_PER_LOOK or 0
+    local steady = load_over(now)         -- (the load still putting saved states back isn't anyone's doing)
     local me = nil                        -- our player, read once (for the props' logic)
     for id, p in pairs(cur) do
         local was = G.known[id]
@@ -591,20 +654,24 @@ local function poll_regs(now)             -- the next turn: the registers, then 
         if p.lic then                       -- a prop's logic: only at rest, after our own player's interaction
             if me == nil then me = our_player() or false end
             if me then logic_look(id, p, me, now) end
-        elseif was ~= nil and was ~= p.state and not ap and not G.muted[id] and not G.pending[id]
+        elseif was ~= nil and was ~= p.state and not ap and not G.muted[id] and (not G.pending[id] or G.pending_sync[id]) and steady
             and (id:sub(-2) ~= "#P" or coop8_gimmicks_p_carry(p.state, nil)) then
+            G.pending[id], G.pending_sync[id] = nil, nil                    -- (a re-sync line still waiting: ours is newer)
             if coop8_send_event then coop8_send_event("fsm " .. id .. " " .. p.state:gsub("%s", "_")) G.sent = G.sent + 1 end
             G.mine = G.mine or {}
             G.mine[id] = p.state:gsub("%s", "_")
         end
         local want = G.pending[id]          -- the friend set it before the prop was loaded here (or before we settled)
         if want and pending_left > 0 then
-            pending_left = pending_left - 1
             local sync = G.pending_sync[id]
-            G.pending[id], G.pending_sync[id] = nil, nil
-            -- a re-sync line goes only onto a copy that still looks untouched (as when it arrives: see fsmsync)
-            if not sync or ((looks_untouched(p) or id:sub(-2) == "#P") and not G.muted[id]) then
-                set_state(p, id, want, sync and "friend's, re-sync, from before it loaded here" or "friend's, from before it loaded here")
+            -- a re-sync line goes only onto a copy that still looks untouched
+            if (p.state or ""):gsub("%s", "_") == want
+                or (sync and not ((looks_untouched(p) or id:sub(-2) == "#P") and not G.muted[id])) then
+                G.pending[id], G.pending_sync[id] = nil, nil                -- (nothing to do: takes no turn)
+            else
+                pending_left = pending_left - 1
+                G.pending[id], G.pending_sync[id] = nil, nil
+                set_state(p, id, want, sync and "friend's, re-sync" or "friend's, from before it loaded here")
             end
         end
     end
@@ -662,7 +729,7 @@ function coop8_gimmicks_event_for(c, shared)
         if shared then return true end
         -- "crate <id>" breaks the friend's: only for a crate broken here (final review 2026-12-07); whole: nothing yet
         local bt = safe(go.call, go, "getComponent(System.Type)", sdk.typeof("via.behaviortree.BehaviorTree"))
-        local node = bt and safe(bt.call, bt, "getCurrentNodeName", 0)
+        local node = bt and (safe(bt.call, bt, "getTreeCount") or 0) > 0 and safe(bt.call, bt, "getCurrentNodeName", 0)
         if G.crate_broken[id] or node == "Broken" then return "crate " .. id end
         return nil
     end
@@ -735,12 +802,9 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
     end
     local sid, sstate = text:match("^fsmsync (%S+) (%S+)$")
     if sid then
-        -- not settled yet (just after a load): in turn, once settled (no full read of the props meanwhile)
-        if not settled_now() then G.pending[sid], G.pending_sync[sid] = sstate, true return end
-        local cur = read_props()
-        local p = cur and cur[sid]
-        if p and p.state ~= sstate and (looks_untouched(p) or sid:sub(-2) == "#P") and not G.muted[sid] then set_state(p, sid, sstate, "friend's, re-sync")
-        elseif not p then G.pending[sid], G.pending_sync[sid] = sstate, true end
+        -- always in turn, once settled (see poll_regs): a re-sync has a line for every prop the friend used, and each line
+        -- taken at once read every prop here, and could set many in one frame (2026-12-22)
+        G.pending[sid], G.pending_sync[sid] = sstate, true
         return
     end
     local id, state = text:match("^fsm (%S+) (%S+)$")
@@ -755,7 +819,10 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
     if not settled_now() then G.pending[id], G.pending_sync[id] = state, nil return end
     local cur = read_props()
     local p = cur and cur[id]
-    if p then set_state(p, id, state, "friend's") else G.pending[id], G.pending_sync[id] = state, nil end
+    if p then
+        G.pending[id], G.pending_sync[id] = nil, nil                        -- (an older line still waiting: this one is newer)
+        set_state(p, id, state, "friend's")
+    else G.pending[id], G.pending_sync[id] = state, nil end
 end
 
 -- Crates (2026-11-27, two bots in the village, crates sm83_015 at 58.1,-34.4,131.2 and 63.1,-33.1,121.0).
@@ -801,7 +868,7 @@ local function crates_now()
             local p = go:call("get_Transform"):call("get_Position")
             if math.abs(p.x) + math.abs(p.y) + math.abs(p.z) < 0.01 then return end       -- not placed (pooled)
             local bt = go:call("getComponent(System.Type)", sdk.typeof("via.behaviortree.BehaviorTree"))
-            if not bt then return end
+            if not bt or (safe(bt.call, bt, "getTreeCount") or 0) == 0 then return end
             local id = string.format("%s@%.1f,%.1f,%.1f", go:call("get_Name"):gsub("%s", "_"), p.x, p.y, p.z)
             local node = safe(bt.call, bt, "getCurrentNodeName", 0)
             local boxgo = safe(c.get_field, c, "BreakablePhysicsRigidBodyGameObject")
@@ -848,6 +915,7 @@ local function poll_crates(now)
     if now - crate_t < 0.5 then return end
     crate_t = now
     local cur = crates_now()
+    local left = settled_now() and PENDING_PER_LOOK or 0          -- (as the props' states: an area's crates all broke in one frame)
     for id, c in pairs(cur) do
         local was = G.crate_state[id]
         G.crate_state[id] = c.node
@@ -862,8 +930,10 @@ local function poll_crates(now)
             end
         end
         local p = G.crate_pending[id]
-        if p then
-            if now - p > CRATE_PENDING_FOR or break_crate(id, c, "friend's, waited for it") then G.crate_pending[id] = nil end
+        if p and now - p > CRATE_PENDING_FOR then G.crate_pending[id] = nil
+        elseif p and left > 0 then
+            left = left - 1
+            if break_crate(id, c, "friend's, waited for it") then G.crate_pending[id] = nil end
         end
     end
 end
@@ -888,7 +958,7 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
         log("crate " .. id .. ": the friend's tutorial crate, ours stays for our knife")
         return
     end
-    local c = crates_now()[id]
+    local c = settled_now() and crates_now()[id]
     if not (c and break_crate(id, c, "friend's")) then G.crate_pending[id] = os.clock() end
 end
 
@@ -1034,6 +1104,8 @@ end
 local SLOT_PENDING_FOR = 1800
 G.slot_state, G.prog_state = G.slot_state or {}, G.prog_state or {}
 G.slot_pending, G.prog_pending, G.slot_applying = G.slot_pending or {}, G.prog_pending or {}, {}
+G.slotend_pending = G.slotend_pending or {}
+G.slot_event = G.slot_event or {}         -- id -> true: the slots seen whose use is an event with the player
 G.slot_dup_logged = G.slot_dup_logged or {}
 local function anchored_id(go)
     local up = go:call("get_Transform")
@@ -1048,14 +1120,46 @@ local function anchored_id(go)
     end
     return nil
 end
--- every item-use slot under a set model: id -> { bt, node }; and their progress targets: id -> { pc, prog }
+-- Slots whose use is an event with the player (2026-12-21, owner: "for the gate you use bolt cutters on my friend
+-- didn't see the bolt cutters when I opened the gate and then after it still showed the chain on the gate when I cut
+-- it but he could still open it"). The village's cutter gate (sm81_154_FenceGate_00_DoubleDoor_CutOpen) has its slot
+-- straight under the gate (Fsm_KeyUse: InteractCheck -> Success -> End), so it had no id and nothing was sent; the
+-- doors came unlocked through their own states. Its Success plays the cut with the player in it (bots: the user's
+-- player taken to -14.9,160.8, 270 frames), and End hides the chain. A friend's game set to Success would have its
+-- own player taken to the gate from wherever it stood, so such a slot (one with app.InteractEventSetParam) is never
+-- "used" there: the friend is told when ours ends, and sets theirs to End (bot B: the chain gone at once).
+-- The cut itself shows there through the chain, a door leaf (G.leaf) whose motion state is shared, and the user's
+-- body (wjack). The cutters don't: sm90_056_ChainCutter_00_Set has no clips of its own, the event's controller
+-- plays them on it, and the gate's event started there without its player part crashed the game (bot B: startInteract
+-- with the PlayerControl object off, "Invoke threw an exception", gone within 15 s).
+--   slotend <id>    a slot with an event came to End there
+--   coop8_gimmicks_slot_decide(event, was, node, applied_here, settled)   "use" / "hold" / "end" / nil
+--   coop8_gimmicks_slot_id(anchored, parent_name, x, y, z, slot_name)     the slot's id, or nil
+function coop8_gimmicks_slot_decide(event, was, node, applied_here, settled)
+    if applied_here or settled ~= true or was == nil or was == "Init" or was == node then return nil end
+    if node == "Success" then return event and "hold" or "use" end
+    if event and node == "End" then return "end" end
+    return nil
+end
+function coop8_gimmicks_slot_id(anchored, parent_name, x, y, z, slot_name)
+    if anchored then return anchored end
+    if type(parent_name) ~= "string" or not parent_name:match("^sm%d+_") or parent_name:match("c%d+e%d+") then return nil end
+    return string.format("%s@%.1f,%.1f,%.1f/%s", parent_name:gsub("%s", "_"), x, y, z, (tostring(slot_name):gsub("%s", "_")))
+end
+-- every item-use slot under a set model: id -> { bt, node, event }; and their progress targets: id -> { pc, prog }
 local function slots_now()
     local slots, progs = {}, {}
     for _, p in ipairs(find_all("app.ItemUseCheckParam") or {}) do
         pcall(function()
             local go = p:call("get_GameObject")
             local parent = go:call("get_Transform"):call("get_Parent")
-            local id = parent and anchored_id(parent:call("get_GameObject"))
+            if not parent then return end
+            local pgo = parent:call("get_GameObject")
+            local id = anchored_id(pgo)
+            if not id then
+                local pp = parent:call("get_Position")
+                id = coop8_gimmicks_slot_id(nil, pgo:call("get_Name"), pp.x, pp.y, pp.z, go:call("get_Name"))
+            end
             if not id then return end
             local bt = go:call("getComponent(System.Type)", sdk.typeof("via.behaviortree.BehaviorTree"))
             if not bt or (safe(bt.call, bt, "getTreeCount") or 0) == 0 then return end
@@ -1065,7 +1169,8 @@ local function slots_now()
                 G.slot_dup_logged[id] = true
                 log("two item slots share the id " .. id .. ": only one of them is shared")
             end
-            slots[id] = { bt = bt, node = safe(bt.call, bt, "getCurrentNodeName", 0) }
+            slots[id] = { bt = bt, node = safe(bt.call, bt, "getCurrentNodeName", 0),
+                event = go:call("getComponent(System.Type)", sdk.typeof("app.InteractEventSetParam")) ~= nil }
             local pp = go:call("getComponent(System.Type)", sdk.typeof("app.PropsProgressSetParam"))
             local list = pp and safe(pp.get_field, pp, "PropsProgressSetObjectList")
             for i = 0, (list and safe(list.call, list, "get_Count") or 0) - 1 do
@@ -1082,10 +1187,19 @@ local function slots_now()
 end
 local function use_slot(id, s, why)
     if s.node == "Success" then return true end
+    if s.event then return true end          -- (never from a friend's word: its Success has our own player)
     G.slot_applying[id] = os.clock()
     local node = safe(s.bt.call, s.bt, "hasNode(System.String)", "RemoveItem") and "RemoveItem" or "Success"
     local ok = pcall(s.bt.call, s.bt, "setCurrentNode(System.String, System.UInt32, via.behaviortree.SetNodeInfo)", node, 0, nil)
     log(string.format("item slot %s: used here too (%s): %s -> %s, ok=%s", id, why, tostring(s.node), node, tostring(ok)))
+    return ok
+end
+local function end_slot(id, s, why)
+    if s.node == "End" or s.node == "Success" then return true end      -- (Success: ours is in its own event, and ends)
+    if safe(s.bt.call, s.bt, "hasNode(System.String)", "End") ~= true then return true end
+    G.slot_applying[id] = os.clock()
+    local ok = pcall(s.bt.call, s.bt, "setCurrentNode(System.String, System.UInt32, via.behaviortree.SetNodeInfo)", "End", 0, nil)
+    log(string.format("item slot %s: ended here too (%s): %s -> End, ok=%s", id, why, tostring(s.node), tostring(ok)))
     return ok
 end
 local function set_prog(tid, t, n, why)
@@ -1102,7 +1216,7 @@ end
 local function slot_ready(now, s)
     if coop8_settled and not coop8_settled(now) then return false end
     if coop8_event_running and coop8_event_running(now) then return false end
-    return s == nil or (s.node ~= nil and s.node ~= "Init")
+    return s == nil or (s.node ~= nil and s.node ~= "" and s.node ~= "Init")
 end
 local slot_t = 0
 local function poll_slots(now)
@@ -1113,13 +1227,22 @@ local function poll_slots(now)
     for id, s in pairs(slots) do
         local was = G.slot_state[id]
         G.slot_state[id] = s.node
-        local mine = not (G.slot_applying[id] and now - G.slot_applying[id] < 10)
-        if s.node == "Success" and was and was ~= "Success" and was ~= "Init" and mine and settled and coop8_send_event then
+        G.slot_event[id] = s.event or nil
+        local applied = G.slot_applying[id] ~= nil and now - G.slot_applying[id] < 10
+        local d = coop8_send_event and coop8_gimmicks_slot_decide(s.event, was, s.node, applied, settled)
+        if d == "use" then
             coop8_send_event("useslot " .. id)
             log("item slot " .. id .. ": used here, told the friend")
+        elseif d == "hold" then
+            log("item slot " .. id .. ": used here, its event has our player: the friend is told when it ends")
+        elseif d == "end" then
+            coop8_send_event("slotend " .. id)
+            log("item slot " .. id .. ": its event ended here, told the friend")
         end
         local p = G.slot_pending[id]
         if p and (now - p > SLOT_PENDING_FOR or (slot_ready(now, s) and use_slot(id, s, "friend's, waited for it"))) then G.slot_pending[id] = nil end
+        p = G.slotend_pending[id]
+        if p and (now - p > SLOT_PENDING_FOR or (slot_ready(now, s) and end_slot(id, s, "friend's, waited for it"))) then G.slotend_pending[id] = nil end
     end
     for tid, t in pairs(progs) do
         local was = G.prog_state[tid]
@@ -1137,11 +1260,17 @@ coop8_resync_providers[#coop8_resync_providers + 1] = function()
     if coop8_gimmicks_gen ~= GEN then return nil end
     local out = {}
     local slots, progs = slots_now()
-    for id, s in pairs(slots) do if s.node == "Success" then out[#out + 1] = "useslot " .. id end end
+    for id, s in pairs(slots) do
+        if s.node == "Success" and not s.event then out[#out + 1] = "useslot " .. id end
+        if s.node == "End" and s.event then out[#out + 1] = "slotend " .. id end
+    end
     for tid, t in pairs(progs) do if (t.prog or 0) > 0 then out[#out + 1] = string.format("prog %s %d", tid, t.prog) end end
     -- and the ones seen placed earlier this session where they aren't loaded now (review 2026-11-29: the friend
     -- reloaded at the crest gate while this game had moved on, nothing came back, and the gate stayed shut there)
-    for id, node in pairs(G.slot_state) do if node == "Success" and not slots[id] then out[#out + 1] = "useslot " .. id end end
+    for id, node in pairs(G.slot_state) do
+        if node == "Success" and not slots[id] and not G.slot_event[id] then out[#out + 1] = "useslot " .. id end
+        if node == "End" and not slots[id] and G.slot_event[id] then out[#out + 1] = "slotend " .. id end
+    end
     for tid, n in pairs(G.prog_state) do
         if not progs[tid] and (tonumber(n) or 0) > 0 then out[#out + 1] = string.format("prog %s %d", tid, tonumber(n)) end
     end
@@ -1154,6 +1283,12 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
     if sid then
         local s = (slots_now())[sid]
         if not (s and slot_ready(now, s) and use_slot(sid, s, "friend's")) then G.slot_pending[sid] = now end
+        return
+    end
+    local eid = text:match("^slotend (%S+)$")
+    if eid then
+        local s = (slots_now())[eid]
+        if not (s and slot_ready(now, s) and end_slot(eid, s, "friend's")) then G.slotend_pending[eid] = now end
         return
     end
     local tid, n = text:match("^prog (%S+) (%d+)$")
@@ -1353,6 +1488,231 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
     elseif not (s and slot_ready(now, nil) and set_broken(id, s, "friend's")) then G.gb_pending[id] = now end
 end
 
+-- The tool of a prop's event (2026-12-21, owner: "for the gate you use bolt cutters on my friend didn't see the bolt
+-- cutters when I opened the gate"). The cutters (sm90_056_ChainCutter_00_Set) are a hidden child of the chain
+-- (sm80_423_CutChain_00_CutChain) with a mesh, 7 joints and no clips of their own. In the game that cuts, the gate's
+-- event moves them onto the chain (local 0,0,0 from their parked 0,0,2) and its controller plays clip 0 of the CHAIN's
+-- own list on them (sm80_423.motlist: 0 = sm90_056_Event_Cut_Chain, 10 = sm80_423_Event_Cut_Chain, 11 = the player's),
+-- frame for frame with the chain's clip 10, drawn from 0.4 s before the clip to 0.5 s after its end (bots). In the
+-- friend's game that event never runs (it would take their own player), so theirs stay parked and hidden.
+-- There the mod shows a copy of its own: when a friend's state is put on a prop (set_state), each hidden child with a
+-- mesh whose own set-model id names a clip in the prop's list (child id + the state's name after the prop's id) gets a
+-- copy - the child's mesh and material by path, a Motion with that list in a DynamicMotionBank of its own (the game's
+-- own objects' banks are never touched) - held at the prop's place and on the prop's clip frame until the prop's clip
+-- ends, the prop is hidden (the slot's End) or 30 s pass.
+--   coop8_gimmicks_tool_clip(prop_name, state, child_name)   the clip's name, or nil
+--   coop8_gimmicks_tool_state()                              (tests) the last copy: shown, clip, frame, end, place
+local TOOL_BANK = 904
+coop8_gimmicks_tool_lists = coop8_gimmicks_tool_lists or {}      -- list holders, kept for good (add_ref_permanent)
+if coop8_gimmicks_tools then                                      -- (a script reload: the last load's copies go)
+    for _, e in pairs(coop8_gimmicks_tools) do if e.go then pcall(e.go.call, e.go, "destroy", e.go) end end
+end
+coop8_gimmicks_tools = {}
+local TOOLS, TOOL_LAST = coop8_gimmicks_tools, nil
+-- (review 2026-12-21) What this script keeps of a world goes with it (coop8_enemies.lua calls this at a load or a new game):
+-- a crest the friend had placed was used up in the save loaded after them, and a host back in an older save told its guest
+-- that the gate was open.
+local KEPT = { mine = { "mine", "lsent", "known", "crate_state", "crate_broken", "cage_state", "cage_broken", "slot_state", "slot_event",
+        "prog_state", "kd_state", "gs_state", "gb_state" },
+    theirs = { "pending", "pending_sync", "crate_pending", "cage_pending", "cage_friend", "slot_pending", "slotend_pending",
+        "prog_pending", "kd_pending", "gs_pending", "gb_pending" } }
+coop8_world_forget = coop8_world_forget or {}
+coop8_world_forget.gimmicks = function(whose)
+    if coop8_gimmicks_gen ~= GEN then return end
+    for _, k in ipairs(KEPT[whose] or {}) do for id in pairs(G[k] or {}) do G[k][id] = nil end end
+    if whose == "mine" then for key in pairs(TOOLS) do TOOLS[key] = nil end TOOL_LAST = nil end      -- (their objects go with the load)
+end
+local TOOL_CHANGE, TOOL_INFO = nil, nil
+for _, m in ipairs(sdk.find_type_definition("via.motion.TreeLayer"):get_methods()) do
+    if m:get_name() == "changeMotion" and #(m:get_param_types() or {}) == 6 then TOOL_CHANGE = m end
+end
+for _, m in ipairs(sdk.find_type_definition("via.motion.Motion"):get_methods()) do
+    if m:get_name() == "getMotionInfoByIndex" and #(m:get_param_types() or {}) == 3 then TOOL_INFO = m end
+end
+function coop8_gimmicks_tool_clip(prop_name, state, child_name)
+    if type(prop_name) ~= "string" or type(state) ~= "string" or type(child_name) ~= "string" then return nil end
+    local pid, cid = prop_name:match("^(sm%d+_%d+)_"), child_name:match("^(sm%d+_%d+)_")
+    if not pid or not cid or pid == cid then return nil end
+    if state:sub(1, #pid + 1) ~= pid .. "_" or #state <= #pid + 1 then return nil end
+    return cid .. "_" .. state:sub(#pid + 2)
+end
+local function tool_motion(go)
+    return go and safe(go.call, go, "getComponent(System.Type)", sdk.typeof("via.motion.Motion"))
+end
+-- the prop's own list: its path as the game resolved it, and the id and length of the clip with that name
+local function tool_find(pmo, want)
+    if not TOOL_INFO then return nil end
+    local L = safe(pmo.call, pmo, "getLayer", 0)
+    local bank = L and safe(L.call, L, "get_MotionBankID") or 0
+    local path = nil
+    for i = 0, (safe(pmo.call, pmo, "getActiveMotionBankCount") or 0) - 1 do
+        local b = safe(pmo.call, pmo, "getActiveMotionBank", i)
+        local ml = b and safe(b.call, b, "get_MotionList")
+        local rp = ml and safe(ml.call, ml, "get_ResourcePath")
+        if type(rp) == "string" and rp ~= "" then path = rp break end
+    end
+    if not path then return nil end
+    for i = 0, (safe(pmo.call, pmo, "getMotionCount", bank) or 0) - 1 do
+        local info = sdk.create_instance("via.motion.MotionInfo")
+        if info then
+            info = info:add_ref(); safe(info.call, info, ".ctor")
+            if pcall(TOOL_INFO.call, TOOL_INFO, pmo, bank, i, info) and safe(info.call, info, "get_MotionName") == want then
+                return safe(info.call, info, "get_MotionID"), path
+            end
+        end
+    end
+    return nil
+end
+local function tool_list(path)
+    -- (only the resolved spelling loads, see coop8_ghost.lua put_list)
+    if path:sub(1, 4) ~= "_GE/" then path = "_GE/" .. path end
+    local h = coop8_gimmicks_tool_lists[path]
+    if not h then
+        local r = safe(sdk.create_resource, "via.motion.MotionListResource", path)
+        if not r then return nil end
+        r:add_ref()
+        h = safe(r.create_holder, r, "via.motion.MotionListResourceHolder")
+        if not h then return nil end
+        h:add_ref_permanent()
+        coop8_gimmicks_tool_lists[path] = h
+    end
+    return h, path
+end
+local function tool_build(child, list_path, made)
+    local mesh = safe(child.call, child, "getComponent(System.Type)", sdk.typeof("via.render.Mesh"))
+    local mh, mt = mesh and safe(mesh.call, mesh, "getMesh"), mesh and safe(mesh.call, mesh, "get_Material")
+    local mpath, tpath = mh and safe(mh.call, mh, "get_ResourcePath"), mt and safe(mt.call, mt, "get_ResourcePath")
+    local folder = safe(child.call, child, "get_Folder")
+    if type(mpath) ~= "string" or type(tpath) ~= "string" or not folder then return nil end
+    local h, path = tool_list(list_path)
+    if not h then log("a tool's clip list isn't here: " .. tostring(list_path)) return nil end
+    local create = sdk.find_type_definition("via.GameObject"):get_method("create(System.String, via.Folder)")
+    local go = create:call(nil, "coop8_tool", folder)
+    if not go then return nil end
+    go = go:add_ref(); safe(go.call, go, ".ctor")
+    made.go = go
+    safe(go.call, go, "set_DrawSelf", false)
+    local m = go:call("createComponent(System.Type)", sdk.typeof("via.render.Mesh"))
+    if not m then pcall(go.call, go, "destroy", go) return nil end
+    m = m:add_ref(); safe(m.call, m, ".ctor()")
+    local r = sdk.create_resource("via.render.MeshResource", mpath); r:add_ref()
+    local rh = r:create_holder("via.render.MeshResourceHolder"); rh:add_ref()
+    local mr = sdk.create_resource("via.render.MeshMaterialResource", tpath); mr:add_ref()
+    local mrh = mr:create_holder("via.render.MeshMaterialResourceHolder"); mrh:add_ref()
+    m:call("setMesh", rh); m:call("set_Material", mrh)
+    safe(m.call, m, "set_DrawDefault", true); safe(m.call, m, "set_DrawShadowCast", true)
+    local mo = go:call("createComponent(System.Type)", sdk.typeof("via.motion.Motion"))
+    if not mo then pcall(go.call, go, "destroy", go) return nil end
+    mo = mo:add_ref(); safe(mo.call, mo, ".ctor()")
+    local tl = sdk.create_instance("via.motion.TreeLayer"):add_ref(); safe(tl.call, tl, ".ctor")
+    mo:call("setLayerCount", 1); mo:call("setLayer", 0, tl)
+    local db = sdk.create_instance("via.motion.DynamicMotionBank")
+    if not db then pcall(go.call, go, "destroy", go) return nil end
+    db = db:add_ref(); safe(db.call, db, ".ctor")
+    safe(db.call, db, "set_MotionList", h)
+    safe(db.call, db, "set_OverwriteBankID", true)
+    safe(db.call, db, "set_BankID", TOOL_BANK)
+    safe(db.call, db, "set_OverwriteBankType", true)
+    safe(db.call, db, "set_BankType", 0)
+    safe(mo.call, mo, "setDynamicMotionBankCount", 1)
+    safe(mo.call, mo, "setDynamicMotionBank", 0, db)
+    safe(mo.call, mo, "setupMotionBank")
+    log("an event's tool built: " .. tostring(safe(child.call, child, "get_Name")) .. " (" .. mpath .. ", clips from " .. path .. ")")
+    return { go = go, mo = mo, db = db, name = safe(child.call, child, "get_Name") }
+end
+local function tool_hide(e, why)
+    if e.go then safe(e.go.call, e.go, "set_DrawSelf", false) end
+    if e.active then log("an event's tool hidden again: " .. tostring(e.name) .. " (" .. why .. ")") end
+    e.active, e.shown = nil, false
+end
+function coop8_gimmicks_tool_start(prop, state)
+    if not (TOOL_CHANGE and prop) then return end
+    local pname, ptr = safe(prop.call, prop, "get_Name"), safe(prop.call, prop, "get_Transform")
+    local pmo = tool_motion(prop)
+    if not (pname and ptr and pmo) then return end
+    local ch = safe(ptr.call, ptr, "get_Child")
+    while ch do
+        local g = safe(ch.call, ch, "get_GameObject")
+        local want = g and coop8_gimmicks_tool_clip(pname, state, safe(g.call, g, "get_Name"))
+        if want and safe(g.call, g, "get_DrawSelf") == false then
+            local clip, path = tool_find(pmo, want)
+            if clip then
+                local key = g:get_address()
+                local e = TOOLS[key]
+                if e and not coop8_alive(e.go) then e, TOOLS[key] = nil, nil end
+                if not e then
+                    local made = {}
+                    local ok, r = pcall(tool_build, g, path, made)
+                    if ok then e = r
+                    else                                           -- (half built: a hidden object left in the scene for good)
+                        log("an event's tool couldn't be built: " .. tostring(r))
+                        if made.go then pcall(made.go.call, made.go, "destroy", made.go) end
+                    end
+                    TOOLS[key] = e
+                end
+                if e then
+                    e.active = { prop = prop, ptr = ptr, pmo = pmo, clip = clip, t = os.clock(), try_t = 0 }
+                    TOOL_LAST = e
+                    log(string.format("an event's tool: %s plays %s (clip %d) with %s", tostring(e.name), want, clip, pname))
+                end
+            end
+        end
+        ch = safe(ch.call, ch, "get_Next")
+    end
+end
+local function tool_tick(now)
+    for key, e in pairs(TOOLS) do
+        local a = e.active
+        if a then
+            local here = coop8_alive(e.go) and coop8_alive(a.prop)
+            local tr = here and safe(e.go.call, e.go, "get_Transform")
+            local L = here and safe(a.pmo.call, a.pmo, "getLayer", 0)
+            local pf, pe = L and safe(L.call, L, "get_Frame"), L and safe(L.call, L, "get_EndFrame")
+            if not (tr and pf and pe) then
+                e.active, e.shown = nil, false
+                TOOLS[key] = nil                                   -- (a load took it, or the prop)
+            elseif now - a.t > 30 then tool_hide(e, "30 s")
+            elseif safe(a.prop.call, a.prop, "get_DrawSelf") == false then tool_hide(e, "the prop is hidden")
+            elseif a.playing and pe > 0 and pf >= pe - 0.5 then tool_hide(e, "the prop's clip is over")
+            else
+                local p, q = safe(a.ptr.call, a.ptr, "get_Position"), safe(a.ptr.call, a.ptr, "get_Rotation")
+                if p and q then safe(tr.call, tr, "set_Position", p); safe(tr.call, tr, "set_Rotation", q) end
+                local layer = safe(e.mo.call, e.mo, "getLayer", 0)
+                if not a.playing then
+                    -- on once the copy's bank has the clip (the list loads by itself) and the prop's clip runs
+                    if layer and pe > 0 and now >= a.try_t then
+                        a.try_t = now + 0.1
+                        if safe(e.db.call, e.db, "hasDynamicMotion", TOOL_BANK, a.clip, 0) == true
+                            and pcall(TOOL_CHANGE.call, TOOL_CHANGE, layer, TOOL_BANK, a.clip, pf + 0.0, 0.0, 2, 0) then
+                            a.playing = true
+                        end
+                    end
+                elseif layer then
+                    local f = safe(layer.call, layer, "get_Frame") or 0
+                    if math.abs(f - pf) > 3 then safe(layer.call, layer, "set_Frame", pf + 0.0) end
+                    safe(layer.call, layer, "set_Speed", 1.0)
+                    if not e.shown and (safe(layer.call, layer, "get_EndFrame") or 0) > 0 then
+                        safe(e.go.call, e.go, "set_DrawSelf", true)
+                        e.shown = true
+                    end
+                end
+            end
+        end
+    end
+end
+function coop8_gimmicks_tool_state()
+    local e = TOOL_LAST
+    if not e then return nil end
+    local out = { name = e.name, shown = e.shown == true, active = e.active ~= nil }
+    pcall(function()
+        local layer = e.mo:call("getLayer", 0)
+        out.bank, out.clip, out.frame, out["end"] = layer:call("get_MotionBankID"), layer:call("get_MotionID"), layer:call("get_Frame"), layer:call("get_EndFrame")
+        local p = e.go:call("get_Transform"):call("get_Position")
+        out.x, out.y, out.z = p.x, p.y, p.z
+        out.drawn = e.go:call("get_DrawSelf") == true
+    end)
+    return out
+end
 -- The looks take turns, one turn a frame (2026-11-30, profile: all came due on the same frame twice a second, one
 -- hitch of up to 40 ms): the slots with the props' trees, the props' registers and what changed (the frame after:
 -- the slots still come first, a gate's own opening follows them, so "useslot" goes out before its motion state's
@@ -1360,6 +1720,11 @@ end
 local turn = 0
 re.on_frame(function()
     if coop8_gimmicks_gen ~= GEN then return end
+    do
+        local tok, terr = pcall(tool_tick, os.clock())
+        if not tok then log("tool tick error: " .. tostring(terr)) end
+    end
+    if coop8_in_play and not coop8_in_play() then return end        -- (a load: nothing read from the world going away)
     turn = turn % 5 + 1
     local ok, err = true, nil
     if turn == 1 then

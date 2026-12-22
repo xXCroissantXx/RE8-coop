@@ -42,6 +42,7 @@ local NEAR = 12               -- m: nearer than this to the host, no move at the
 local ASK_AGAIN, ASK_LIMIT = 10, 60   -- s: ask the host for its state again / give up
 local LEAVE_AFTER = 30        -- s without the friend: they left, the roles end
 local STEP_EVERY = 0.5        -- s between joiner steps (each reads our chapter: a scene-wide search; review 2026-11-29)
+local APART_WAIT = 20         -- s: how long two who were together are in different chapters before it is said
 local WHERE_EVERY = 20        -- s: a joiner behind / ahead asks the host which chapter it is in now ("joinwhere")
 local STORY_ASK_EVERY = 90    -- s: a guest asks the host where its story is ("storyask")
 local STORY_ASK_MAX = 720     -- s: ... at most this far apart while the answers leave it behind on the same steps
@@ -83,7 +84,7 @@ function coop8_join_apart() return (J.role == "joiner" and (J.phase == "behind" 
 -- saw the joiner as Ethan for the whole join, and a host's discard came back to the host while the joiner kept it too
 -- (review).
 local ALLOW = { "^hello", "^join", "^erank ", "^goalsask$", "^gparts ", "^wequip ", "^wres ", "^wpose ", "^wsnd ", "^wshot ",
-    "^wlegs ", "^wext ", "^wjack ", "^wpick ", "^wcarry ", "^wback ", "^wparts ", "^lobbystart ", "^look ", "^idrop ", "^idropok ", "^hp ", "^edown ", "^worldask ", "^modver ",
+    "^wlegs ", "^wext ", "^wjack ", "^wpick ", "^wcarry ", "^wcsnd ", "^wback ", "^wparts ", "^lobbystart ", "^look ", "^idrop ", "^idropok ", "^hp ", "^edown ", "^worldask ", "^modver ",
     "^down$", "^up$", "^gameover$" }       -- (audit 2026-12-18: the joiner's down / up / real death, coop8_revive.lua)
 function coop8_join_allows(text)
     if coop8_join_gen ~= GEN or J.role ~= "joiner" then return true end
@@ -141,7 +142,7 @@ function coop8_join_on_hello(friend_alone)
         return
     elseif J.forced == "joiner" then
         if J.role ~= "joiner" and J.role ~= "guest" then
-            J.role, J.phase, J.t = "joiner", "wait_chapter", now
+            J.role, J.phase, J.t, J.apart_t = "joiner", "wait_chapter", now, nil
             J.host_chapter, J.host_flows, J.rounds, J.ask_t = nil, nil, 0, nil
             say("Joining the session's host...", "the session decides")
         end
@@ -150,7 +151,7 @@ function coop8_join_on_hello(friend_alone)
     if friend_alone == nil then J.role, J.phase = nil, nil log("friend's hello has no alone time (older version): sharing both ways") return end
     local mine = J.alone
     if friend_alone - mine > ALONE_TIE then
-        J.role, J.phase, J.t = "joiner", "wait_chapter", now
+        J.role, J.phase, J.t, J.apart_t = "joiner", "wait_chapter", now, nil
         J.host_chapter, J.host_flows, J.rounds, J.ask_t = nil, nil, 0, nil
         say("Joining your friend...", string.format("we played alone %.0f s, the friend %.0f s", mine, friend_alone))
     elseif mine - friend_alone > ALONE_TIE then
@@ -259,6 +260,17 @@ local function joiner_step(now)
         end
         local mine = coop8_current_chapter and coop8_current_chapter()
         if not mine then return end                         -- still loading
+        -- (2026-12-22) we were together and one of us changed chapter first: the other is usually on its way, in the same
+        -- cutscene. Only a difference that lasts APART_WAIT s with no scene running here is told.
+        if J.apart_t and mine ~= J.host_chapter then
+            if coop8_event_running and coop8_event_running(now) then J.apart_t = now end
+            if now - J.apart_t < APART_WAIT then
+                -- (some chapter changes are never told: asked meanwhile, else a friend beside us would be "in another chapter")
+                if coop8_send_event and (now - (J.where_t or -100) > 5 or now < (J.where_t or 0)) then J.where_t = now coop8_send_event("joinwhere") end
+                return
+            end
+        end
+        J.apart_t = nil
         if mine == J.host_chapter then
             if coop8_settled and not coop8_settled(now) then return end     -- loaded and steady first
             J.phase, J.t, J.quiet_t = "story", now, nil
@@ -305,7 +317,7 @@ local function joiner_step(now)
         -- (same chapter / behind / ahead) instead of finishing and going to the host's side in another chapter's map.
         local here_ch = coop8_current_chapter and coop8_current_chapter()
         if here_ch and J.host_chapter and here_ch ~= J.host_chapter then
-            J.phase, J.t, J.quiet_t = "wait_chapter", now, nil
+            J.phase, J.t, J.quiet_t, J.apart_t = "wait_chapter", now, nil, now
             log("the host is in " .. J.host_chapter .. " now and we are in " .. here_ch .. ": deciding again")
             return
         end
@@ -350,7 +362,7 @@ coop8_join_step = joiner_step            -- (for the bot tests)
 -- the host answers with everything it has. Only a guest: a host has nobody to catch up to, and a game without roles
 -- shares both ways. Returns whether it started.
 local function join_again(now)
-    J.role, J.phase, J.t = "joiner", "wait_chapter", now
+    J.role, J.phase, J.t, J.apart_t = "joiner", "wait_chapter", now, nil
     J.host_chapter, J.host_flows, J.rounds, J.ask_t = nil, nil, 0, now
     if coop8_send_event then coop8_send_event("joinsync") end
 end
