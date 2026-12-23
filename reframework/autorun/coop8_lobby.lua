@@ -1284,7 +1284,8 @@ function coop8_lobby_merc_change(run, id)
             if id then D.params.id = id
             else
                 L[key] = key == "auto_menu" and { kind = "merc", wait = true, host = D.host, t = os.clock(), press_t = D.press_t, title_t = D.title_t } or nil
-                L.ready, L.keep_ready, L.dropin_tried = true, in_play(), false
+                -- (our game over already, but not noted yet, twice a second below: that note would take our Ready; bots 2026-12-22)
+                L.ready, L.keep_ready, L.dropin_tried = true, in_play() == true or L.was_playing == true, false
                 pcall(me_step)
                 say(D.host .. " left the stage: you join their next one")
             end

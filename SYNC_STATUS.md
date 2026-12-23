@@ -341,6 +341,9 @@ left and standing in the castle's main hall as their characters. Measured on the
   character's brightness didn't change; with the probes off it halved, the hall behind unchanged (its own light is
   baked). Owner: Rose "a little over exposed", the front light "a bit softer": Intensity 0.75 while the lobby is up.
   The object is made anew with each load of the folder (1.0 again); it is set back before the folder goes all the same.
+- Staggered (owner 2026-12-22): the players stand 0 / 0.65 / 0.15 / 0.6 m behind the old line, slot by slot (coop8_stage.lua's
+  BACK); nobody nearer (Lady Dimitrescu's hat fits as before), evenly apart as seen, the 4th not further back (Chris was lost in
+  the dark there). t_stage_stagger; pictures with 2, 3 and 4 players and The Mercenaries' four.
 - The lobby's characters gesture now and then (owner 2026-12-21: the shiver and the look at the hands). The player
   banks hold the story's first-person reactions as whole-body clips: Ethan's (Heisenberg plays Ethan's) 9080
   `General_1040_Stage_Reaction_Cold` and 1010 `..._Dollhouse_A`; Rose's 1010 only; Chris's neither (8670 `..._Shake_A`,
@@ -510,8 +513,8 @@ Found in the two players' logs and fixed on the bots; each fix has a test that f
   drawers and taps); Ethan's own body no longer comes back after cutscenes under the chosen character.
 - The friend's body: its standing pose is given 5 s, not 30 s, before it is shown; guns the player doesn't own
   (USM-AI, Dragoon, Gyrojet) are posed with a clip their bank has; the Gyrojet and the karambit use the handgun's and the
-  knife's clips (their own types have no fire or swing clips in a game that doesn't own them). The Gyrojet's rocket
-  itself isn't drawn in the other game (only its muzzle flash).
+  knife's clips (their own types have no fire or swing clips in a game that doesn't own them). (The Gyrojet's rocket:
+  `coop8_rocket.lua`, 2026-12-22.)
 - The network plugin no longer stops a pass when the received-events file is being read (about 6 errors a second in
   the playtest: messages arrived late).
 - New: enemy drops match (owner's choice: each picks up their own copy). The host's game picks the drop, the guest's
@@ -570,10 +573,13 @@ The guest's door test (`t_door_near`, failed in A after B's door tests since 202
 again, our own opening was kept as the friend's swing and never sent. A door the friend opened, seen shutting and then
 opening here, is ours again (5 of 5 rounds pass after B's door tests).
 
-Not fixed: the Gyrojet's rocket in the other game (only its muzzle flash). It is the game's own app.GrenadeBullet
-(activateGyrojet / WeaponGunCore.setupGyrojet, getNoUseGyrojetBullet: a pooled object with a mesh and its
-BulletEffect that follows the real bullet), made only in a game whose player has the Gyrojet equipped; copying it needs
-a test copy with one equipped and fired. And the friend's crash in the first lycan siege (its dump hasn't arrived).
+The Gyrojet's rocket in the other game (2026-12-22, `coop8_rocket.lua`; before, only its muzzle flash). It is the game's own
+app.GrenadeBullet (activateGyrojet / deactivateGyrojet), a pooled object with a mesh and a trail (effect 0/0 of its own effect file) hung on
+the shot's app.BulletDefault, made only in a game whose player has the Gyrojet. That bullet says it all when it leaves: its place, its way
+and the metres it goes a frame (0.7; 100 m at most). So `wrkt` and, where it ended, `wrke`; the friend's game flies its own copy of the
+model and trail there, three made ahead once a friend has the pistol in hand. No hit of its own. Tested by firing one given in memory
+(`t_rocket.py`, `t_rocket_rules`), and seen on screen.
+Not fixed: the friend's crash in the first lycan siege (its dump hasn't arrived).
 
 ## Not shared yet (to do, roughly in order)
 - **The host's world for the guest** (below): a guest with
@@ -887,17 +893,86 @@ Designs: docs/superpowers/specs/2026-12-22-four-players-design.md and 2026-12-22
 slot 1 is the host); the host alone answers for the world. CoopNet 0.90: a session lists only its own version, so v0.5.20 doesn't see it.
 * **Tested with three games** over local links: t_three_start.py (the story from the lobby, 16/16), t_three.py (everyone sees everyone, one host, doors), t_three_fight.py (enemies, somebody leaving).
 * **Shadows of Rose, two games:** t_rose_start / items / doors / lobby / prologue, t_ch10_world, t_ch10_fight, t_other_story.
-* **Not tested:** a fourth game, Steam links between more than two, Rose's bosses, mask puzzles and powers.
-* **Known:** a guest going from Rose's story to the main one in one sitting stands at the wrong spot for some seconds.
+* **Not tested:** a fourth game, Steam links between more than two.
+* **From Rose's story straight to the main one (2026-12-22, `t_rose_place.py`):** you stood at Rose's start, 150 m from the save's
+  place. Her chapter start leaves the game's start-place marker set (`PlayerUtility.InitialPositionMarker.IsSet`; the main story's
+  start uses it up, hers doesn't), and the next load takes a set marker over the save's place. The mod forgets it on arriving at the
+  main menu (`coop8_rose_left`) and once her chapter is in play (or the first Restart would start the chapter over): 0.00 m off now. It hit a single player going from one story to the other too, not only a guest.
+
+### Shadows of Rose, walked in two games (after v0.6.0, 2026-12-22)
+The castle's story steps, escape countdown (0.1 s apart), mold cores and key items follow. Found and fixed:
+* **Mold that spreads when somebody walks into a zone** (app.SpreadMadTerritory) spread only in that player's game: event `mold <key>`, and
+  a progress field of the world check (coop8_rose.lua; t_mold_rules, t_rose_mold.py; cores: t_rose_core.py).
+* **The three masks' counter** counted only the masks pressed in its own game, so with the masks shared out neither game got to three: each
+  game counts the taken ones (coop8_rose_mask_next; t_mask_rules, t_rose_masks.py: one picked up by B, two by A, Three in both).
+* **An enemy that never came out in the friend's game.** A spawn point with a delay (em1600: 3.5 s) was bringing its creature out in
+  both games; our "espawn" came as the friend's delay ended, the mod asked a second time, and the game dropped the body already in
+  hand: the pool never gave it out again, so neither that creature nor the later ones of its kind (the boss's) appeared. A busy point is
+  never asked now, first time or again (coop8_enemies_spawn_busy; t_spawn_busy_ask, t_spawn_retry_rules). Not only Rose's: any enemy with
+  a delay. And one whose lines from the friend stopped 15 s ago is no longer asked for (coop8_enemies_retry_rule).
+* **Rose's power** on an enemy the friend's game runs did nothing in that game: it came on at full speed in both. It claims the enemy
+  now, as a hit does (coop8_enemies_power_on, take_for_us; t_rose_power.py, both ways, 0.4 s).
+* Castle walk 1000 -> 2100 and the boss's steps: every creature in both games, the third power shard stays for each player.
+  Not looked at: putting the masks on the altar (its case was never loaded in the walks), the fights played by hand.
+
+**The lift at the end of 2-1** (`t_elevator.py together | after`, fresh games in 10_2_1). Two faults:
+- *A friend who rode up later was stuck for good.* The story step at the top (`c10_2_2_Main` 50) carries the player on to the mansion
+  (`apn_WarpElevator`, `app.MovePositionActionParam`, about 2.5 s). With the friend's story further on, ours was pushed from 50 to 100 half a
+  second in: the player stayed in the lift and its area went away. Now a step that is carrying our player isn't left before it has
+  (`coop8_story_warp_wait`, 12 s at most). It holds for every such step, the main story's too.
+- *A lift ran only for the player who pressed the button.* New `coop8_lift.lua`: with both in the car, a press moves both cars (event
+  `lift <id> <place>`). Not in it: yours stays for your own ride, so nobody is left behind. Any lift built on
+  `app.PropsElevatorControllerParam`; the pressed state lasts one frame, so the press comes from the game's OnSuccessInteract.
+
+**A time orb hit by two players** (`t_mercs_things.py`, `gap=<s>`): the second hit while the orb is breaking (0.6 s after the first, until its effect ends)
+started it over and gave its seconds twice. The mod now stops a hit on an orb that has been hit already. Seen in the test, which calls the orb's own
+`onInteract`; whether a real shot gets through in that moment isn't known.
+
+**Left behind by the host's next stage** (`t_left_ready`; `t_mercs_stale.py other <s>`): a guest on the way out of their own game when the host leaves
+the stage stays Ready. "Playing" is noted every 0.5 s and the note clears Ready; the host's word is read every 0.2 s: one in between lost the
+Ready, and the next stage started without the guest (once in 10 runs; that run's logs weren't kept, the gap itself is tested). `keep_ready` now
+also holds while the note is still to come (`L.was_playing`).
+
+**Put away when we leave** (`c10_1` 700-750, four em1500; `t_put_away.py`, `t_put_away_rule`): the game puts a place's enemies away when its
+player leaves; their points go on saying "out" (`isSpawned`), state None, without a body. With the friend still there, theirs stayed, and
+back at the friend's side nothing brought ours out again: the friend was attacked by enemies our game didn't show. Now a point put away
+here is asked again (`requestSpawn`, it accepts) once the friend's lines for it have come for 2 s and theirs is within 35 m of our player
+(`coop8_enemies_back_rule`): back in 1-4 s, following theirs. Far away it stays put away.
+
+**Differences in the walks that are none**: the lab door (`sm81_170`) and wine shelf at -59,-15,-36 stand in the same place in both games, only
+`NowAngle` (-88 / 0) and the shelf's inner step differ; the shutter `sm80_448` is up in both; the grill doors are ajar or shut, unlocked.
+**A fight test that fails**: look for other games first. With two RE7 games open (18 GB) `t_three_fight.py` ran at ~22 fps with 3-4.5 s
+frames and failed, v0.6.0's code too; with them closed ~70 fps, 84 of 84, PASS (its `pace:` line says which).
+
+**The doll in 2-5's last room** (`c10_2_Boss` 400, em1800; `t_rose_dolls.py`, `t_only_body`): the game has one body of hers and her story
+suspends it at one spawn point - never killed, never finished - and brings it out at the next. The friend's stayed at the first for good.
+That kind now follows (only she: others with one body, em1600, have a fight of their own at each point): the friend's word for a new spot puts ours back first (`E.free_body`, requestSuspend), a
+suspended point isn't "out" (it can be the next again), and only the newest spot is asked for. The host's place counts: if both moved her at
+once, or a guest's story runs behind (into the room later, a Restart) and has her at a spot the host's has left, the host keeps its own and
+says where; with 3-4 players a guest hears only the host about her (elsewhere itself, it passes a guest's word on). Having followed a
+guest's word the host says the spot back, with two players too: two words can cross, and then each had her where the other had been. "Still
+coming out" is `get_isSpawned` not yet true (FinishWait with isSpawned true is a doll standing there, not one on her way). Never put back while she holds a player, and a scene's own actor
+("..._c102e230_00") is left to each game's scene. Not covered: a scene that wants her in one game while she stands at a friend's spot there
+would play without her (not seen in any walk). From `c10_2_Boss` 600 on, one game can have her body as that step's scene actor and the
+other at spot 017: both players are in the dark place far away by then, and the story went on to 800 in both.
+
+**All of her chapters walked** (`sweep_rose.sh`, 10_1 -> 10_5, story steps pushed, 2026-12-22): none stuck. The walk goes on by itself from
+2-2 to 2-3 and on to 2-5, the last fight of 10_4 and the finale (10_5 -> credits) follow in both games. Seen and left as they are:
+- *10_3's last step (`c10_3_Main` 700)* is a scripted walk each player's own body takes (lines A to L, Eveline behind them): a friend whose
+  partner got out first plays theirs to the end alone, as the message says. The bots can't finish it by teleports, not with no friend
+  connected either (it stops at the same state, 308_01).
+- `em4490_SpawnInfo_02` in 10_3 is a story character: each game's own.
+- A door ajar in one game and shut in the other, insight markers: looks only.
 
 ## The Mercenaries together (v0.6.0)
 `coop8_mercs.lua`, design in docs/superpowers/specs/2026-12-22-mercenaries-design.md. One shared run for up to 4: started from the lobby,
 next area when everybody is at the shop's exit, one clock (the host's), one score, a goal reached by one moves all, pick-ups while the
 clock runs, over when all are down or time is up, Restart / Quit the host's, a guest's Quit their own. Money, purchases, abilities own.
-* **Tested with two games:** The Village and the next stage from the first shop to the stage's result (t_mercs_whole.py), start / Back /
+* **Tested with two games:** all 12 stages from the first shop to the stage's result (t_mercs_whole.py; the ten after the first two by
+  `sweep_mercs.sh`, 2026-12-22: 0 fails, started in memory, nothing unlocked), start / Back /
   not ready / no expansion (t_mercs_start, t_mercs_follow), down, all down, time up, restart, quit (t_mercs_end), orbs (t_mercs_things),
   menus open (t_mercs_menus), money and doors (t_mercs_own). **With three:** t_mercs_three.py, all of The Village.
-* **Not tested:** two real PCs over Steam, a fourth player, the other stages, playing as Heisenberg or Lady
+* **Not tested:** two real PCs over Steam, a fourth player, playing as Heisenberg or Lady
   Dimitrescu (not unlocked in the owner's save; their bodies are only seen in the lobby), real fighting for a whole stage (the tests finish areas by script).
 
 ## A lobby per game mode (v0.6.0)

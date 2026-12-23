@@ -677,6 +677,8 @@ local function rest_model(name, path, folder)
     return nil
 end
 
+coop8_weapons_file_ready, coop8_weapons_rest_model = file_ready, rest_model      -- (coop8_rocket.lua's too)
+
 local OLD_F = W.F
 local F = { go = nil, sig = nil, info = nil, cache = {} }
 W.F = F

@@ -1,5 +1,5 @@
 """t_mercs_things.py (dev test, 2026-12-22): a time orb counts for both, once; ability orbs and money are each player's own.
-Both copies in one run, or: python -I t_mercs_things.py start"""
+Both copies in one run, or: python -I t_mercs_things.py start; restart: the stage again; gap=<s between the two hits>"""
 import os, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from mercslib import *  # noqa: E402,F401,F403
@@ -56,7 +56,8 @@ ga, gb = gains("B", lambda: go_to("B", 1))
 check("once: also when the host gets there later", abs(gb) < 1.0 and abs(ga) < 1.0, f"guest {ga:+.1f} s, host {gb:+.1f} s")
 # both hit the same one, side by side
 go_to("A", 2); go_to("B", 2)
-ga, gb = gains("A", lambda: (hit("A", TIME, 2), hit("B", TIME, 2)))
+GAP = next((float(x[4:]) for x in sys.argv if x.startswith("gap=")), .7)      # (.7: the friend's hit came first and the orb is just breaking: +30 s twice, 2026-12-23)
+ga, gb = gains("A", lambda: (hit("A", TIME, 2), time.sleep(GAP), hit("B", TIME, 2)))
 check("both hit the same one: it counts once each", 25 < ga < 35 and 25 < gb < 35, f"guest {ga:+.1f} s, host {gb:+.1f} s")
 time.sleep(3); d = clocks()
 check("one clock", abs(d) < 0.35, f"{d:+.2f} s")

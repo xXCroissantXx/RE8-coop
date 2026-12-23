@@ -588,6 +588,7 @@ function coop8_gimmicks_on_success(inter, who)
         log("an interaction confirmed for " .. tostring(safe(who.call, who, "get_Name")) .. ", not our player: not ours")
         return
     end
+    if coop8_lift_on_press then pcall(coop8_lift_on_press, inter and safe(inter.call, inter, "get_GameObject")) end      -- (a lift's button)
     local key, bt = set_model_of(inter and safe(inter.call, inter, "get_GameObject"))
     if not key then return end
     local now = os.clock()

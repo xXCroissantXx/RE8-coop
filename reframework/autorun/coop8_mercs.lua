@@ -313,7 +313,7 @@ function coop8_mercs_one_world(k)
     return p ~= nil and p ~= false and (p.state == "in" or p.state == "ended")
 end
 local WORLD = {}
-for w in ("espawn edone ekill ehp edown eundo eaggro crate cage fsm fsmsync wpick useslot slotend prog keydoor gsuccess gbroken door doorunlock ipick"):gmatch("%S+") do WORLD[w] = true end
+for w in ("espawn ebody edone ekill ehp edown eundo eaggro crate cage fsm fsmsync wpick useslot slotend prog keydoor gsuccess gbroken door doorunlock ipick"):gmatch("%S+") do WORLD[w] = true end
 function coop8_mercs_drops(k, text) return WORLD[text:match("^%S+") or ""] == true and not coop8_mercs_one_world(k) end
 if coop8_slot_drops then coop8_slot_drops.mercs = function(k) M.peers[k] = nil end end
 local function waited_for()                  -- whom we wait for at the exit
@@ -344,8 +344,10 @@ local ORB_NEAR = 1.0                   -- m
 local function place(o)
     return safe(function() local p = o:call("get_GameObject"):call("get_Transform"):call("get_Position") return { p.x, p.y, p.z } end)
 end
-local function on_orb(o)
+local function on_orb(o)                 -- -> true: the game's own hit isn't let through
     if M.mine or not M.run or not party() then return end
+    -- (a friend's hit came first and the orb is still breaking: a second one starts it over, and its seconds came twice, bots 2026-12-23)
+    if o and safe(o.call, o, "get_isInteracted") == true then return true end
     local p = o and place(o)
     local spot = p and coop8_mercs_spot(p[1], p[2], p[3])
     if spot then send("orb", floor_now() or 0, string.format("%d", spot)) end
@@ -495,8 +497,8 @@ if not coop8_mercs_hooked_orb then
     local m = td and td:get_method("onInteract")
     if m then
         sdk.hook(m, function(args)
-            local ok, err = pcall(coop8_mercs_on.orb, sdk.to_managed_object(args[2]))
-            if not ok then log("orb error: " .. tostring(err)) end
+            local ok, skip = pcall(coop8_mercs_on.orb, sdk.to_managed_object(args[2]))
+            if not ok then log("orb error: " .. tostring(skip)) elseif skip then return sdk.PreHookResult.SKIP_ORIGINAL end
         end, function(r) return r end)
     end
 end

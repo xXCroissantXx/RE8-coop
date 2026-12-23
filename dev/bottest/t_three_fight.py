@@ -83,6 +83,8 @@ if not check("lycans out in all three games", len(ids) >= 2, len(ids)):
 time.sleep(6)
 # RUN: looked at 12 times over 12 s; a handover may be in the middle of one look
 one, near, n, worst = 0, 0, 0, 0.0
+for c in "ABC":
+    lua(c, lycans.snip("_gaps.lua"))
 for _ in range(12):
     s = see()
     for i in in_all(s):
@@ -97,6 +99,8 @@ for _ in range(12):
             worst = max(worst, d)
             near += d < 1.5
     time.sleep(1)
+pace = {c: lua(c, "return GP_READ()") for c in "ABC"}      # (three games on one PC: too slow, they let each other's lycans go)
+print("pace:", pace, flush=True)
 print("last look:", {i.split("_")[-1]: [s[c][i]["st"] + s[c][i]["from"] for c in "ABC"] for i in in_all(s)})
 check("RUN one game runs each lycan", n > 0 and one >= 0.9 * n, f"{one} of {n} looks")
 check("RUN it stands in the same place in the others", near >= 0.85 * one, f"{near} of {one} within 1.5 m, worst {worst:.1f} (looked at one after the other: a running lycan has moved on)")

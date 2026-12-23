@@ -93,7 +93,7 @@ function coop8_join_apart() return (J.role == "joiner" and (J.phase == "behind" 
 -- drops both ways (idrop / idropok, coop8_items.lua): a gift between players, no world state; held back, the host
 -- saw the joiner as Ethan for the whole join, and a host's discard came back to the host while the joiner kept it too
 -- (review).
-local ALLOW = { "^hello", "^join", "^erank ", "^goalsask$", "^gparts ", "^wequip ", "^wres ", "^wpose ", "^wsnd ", "^wshot ",
+local ALLOW = { "^hello", "^join", "^erank ", "^goalsask$", "^gparts ", "^wequip ", "^wres ", "^wpose ", "^wsnd ", "^wshot ", "^wrkt ", "^wrke ",
     "^wlegs ", "^wext ", "^wjack ", "^wpick ", "^wcarry ", "^wcsnd ", "^wback ", "^wparts ", "^lobbystart ", "^look ", "^merc ", "^idrop ", "^idropok ", "^hp ", "^edown ", "^worldask ", "^modver ",
     "^down$", "^up$", "^gameover$" }       -- (audit 2026-12-18: the joiner's down / up / real death, coop8_revive.lua)
 function coop8_join_allows(text)

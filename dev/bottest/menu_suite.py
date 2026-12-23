@@ -55,7 +55,7 @@ def main(c, part=""):
     note("t_gamemenu_stress (300)", bool(m) and m.group(2) == "PASS", res)
     time.sleep(2)
     # 3. Lua checks
-    for name, glob, wait in (("t_quick_join", "TQJ", 8), ("t_cursor_keep", None, 0), ("t_f9_session", None, 0)):
+    for name, glob, wait in (("t_quick_join", "TQJ", 8), ("t_left_ready", "TLR", 6), ("t_cursor_keep", None, 0), ("t_f9_session", None, 0)):
         r = run_tests.run(c, name, glob, wait, None)
         note(name, r.startswith("PASS") or " PASS" in r[:12], r)
         time.sleep(1)

@@ -49,7 +49,20 @@ function coop8_rose_playing(chapter) return tostring(chapter):find("^Shadows of 
 
 -- Arrived at the main menu straight from her story (the mod's own jump there: quitting, the game goes by the expansion's menu): her
 -- chapter folder was still set, and Continue played the main story's save as hers, in an empty room (bots 2026-12-22).
+-- Her chapter start also leaves the game's start-place marker set (PlayerUtility.InitialPositionMarker; the main story's start uses
+-- it up, hers doesn't), and a load takes a set marker over the save's place: the next one stood the player at her start, 150 m off
+-- (bots 2026-12-22). Arriving at the main menu, a marker still set is always an old one. So is one
+-- still set once she is in play (looked at once per arrival: the next chapter's start sets it again): left, the first Restart would start
+-- the chapter over.
+local function drop_start_marker()
+    local m = sdk.find_type_definition("app.PlayerUtility"):get_field("initialPositionMarker")
+    m = m and m:get_data(nil)
+    if not m or m:get_field("IsSet") ~= true then return end
+    m:set_field("IsSet", false)
+    log("a start place left over from the last chapter start: forgotten")
+end
 function coop8_rose_left()
+    safe(drop_start_marker)
     local stm = sdk.get_managed_singleton("app.SceneTransitionManager")
     if not stm or not tostring(stm:get_field("CurrentChapterFolderPath")):find("DLC05_2/", 1, true) then return end
     if stm:call("get_CurrentView") ~= "MainMenu" or stm:call("get_isRunningTransition") == true then return end
@@ -196,6 +209,113 @@ local function step(now)
         say("Couldn't start: pick New Game or Continue here to join " .. G.host)
     end
 end
+-- Mold (2026-12-22, a walk of the castle in two games: a trigger zone spreads mold over an area, app.SpreadMadTerritory, only in the
+-- game whose player walked in; the friend's Rose ran through where it stood). Looked at once a second while in her story: a patch
+-- that starts to spread here is told, once:
+--   mold <key>        key: its save's Guid, the same in every game (coop8_check_key)
+-- and spreads there the game's own way (reqeuestSpread, the game's spelling). One in an area not loaded there: the world check
+-- writes it into its record.
+local MOLD_EVERY, MOLD_WAIT = 1.0, 60
+R.mold, R.mold_wait, R.mold_ours, R.mold_t, R.mold_sent = {}, {}, {}, -100, 0
+-- (the mark that a patch spread on a friend's word stands for a few seconds, till it is seen spread: kept for good, a patch we walked
+-- into ourselves after a Restart wasn't told; review 2026-12-22)
+function coop8_rose_mold_theirs(set_t, now) return set_t ~= nil and now - set_t < 10 and now >= set_t end
+function coop8_rose_mold_send(was, now_, applied, settled) return was == false and now_ == true and not applied and settled == true end
+local function mold_spread(c)
+    return c:get_field("_IsSpreaded") == true or c:get_field("_IsSpreading") == true or c:get_field("_IsSpreadRequested") == true
+end
+local function mold_key(c)
+    local rec = safe(c.call, c, "GetSaveSection")
+    return rec and coop8_check_key and coop8_check_key(safe(rec.get_field, rec, "SaveGuid")) or nil
+end
+local function mold_now()                            -- key -> the patch, asked anew each time (areas unload)
+    local out = {}
+    local sm = sdk.get_native_singleton("via.SceneManager")
+    local scene = sm and sdk.call_native_func(sm, sdk.find_type_definition("via.SceneManager"), "get_CurrentScene")
+    local arr = scene and safe(scene.call, scene, "findComponents(System.Type)", sdk.typeof("app.SpreadMadTerritory"))
+    for _, c in ipairs(coop8_elements(arr) or {}) do
+        local k = mold_key(c)
+        if k then out[k] = c end
+    end
+    return out
+end
+function coop8_rose_mold_spread(c, why)
+    if safe(mold_spread, c) == true then return true end
+    local k = mold_key(c)
+    if k then R.mold_ours[k] = os.clock() end
+    local ok = pcall(c.call, c, "reqeuestSpread(System.Boolean)", true)
+    log("mold spreads here too (" .. why .. "), ok=" .. tostring(ok))
+    return ok
+end
+local function mold_ready()
+    return coop8_in_play and coop8_in_play() == true and (not coop8_settled or coop8_settled(os.clock()) == true)
+end
+-- The castle's masks (2026-12-22, bots: A picked one up, both bags got it, and B's count stayed at none): the tree "MaskCounter" counts
+-- the masks pressed in its own game only (Zero -> Get 1st -> One -> ... -> Three; InteractCheck on the three pickups), so with the masks
+-- shared out neither game got to three. That a mask is taken is shared (coop8_items: its spawn point is done in both), so each game
+-- counts those, a step at a time by the tree's own "Get" steps. Forward only: a press here counts before its mask is in the bag.
+local MASK_AT, MASK_STEP = { Zero = 0, One = 1, Two = 2 }, { "Get 1st", "Get 2nd", "Get 3rd" }
+function coop8_rose_mask_next(node, taken)
+    local at = MASK_AT[node or ""]
+    if not at or not taken or taken <= at then return nil end
+    return MASK_STEP[at + 1]
+end
+local function mask_step()
+    local scene = sdk.call_native_func(sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene")
+    for _, c in ipairs(coop8_elements(scene and safe(scene.call, scene, "findComponents(System.Type)", sdk.typeof("app.InteractCheckParam"))) or {}) do
+        local go = safe(c.call, c, "get_GameObject")
+        if go and safe(go.call, go, "get_Name") == "MaskCounter" then
+            local taken, list = 0, safe(c.get_field, c, "InteractObjectList")
+            for i = 0, (list and safe(list.call, list, "get_Count") or 0) - 1 do
+                local u = safe(list.call, list, "get_Item", i)
+                local o = u and safe(u.get_field, u, "InteractObj")
+                local s = o and safe(o.call, o, "getComponent(System.Type)", sdk.typeof("app.Spawn.ItemSpawnInfo"))
+                if s and safe(s.get_field, s, "IsCompleted") == true then taken = taken + 1 end
+            end
+            local bt = safe(go.call, go, "getComponent(System.Type)", sdk.typeof("via.behaviortree.BehaviorTree"))
+            if not bt or (safe(bt.call, bt, "getTreeCount") or 0) == 0 then return end
+            local node = safe(bt.call, bt, "getCurrentNodeName", 0)
+            local to = coop8_rose_mask_next(node, taken)
+            if to then
+                local ok = pcall(bt.call, bt, "setCurrentNode(System.String, System.UInt32, via.behaviortree.SetNodeInfo)", to, 0, nil)
+                log("masks: " .. taken .. " taken, counted " .. node .. ": " .. to .. ", ok=" .. tostring(ok))
+            end
+            return
+        end
+    end
+end
+local function mold_step(now)
+    if now - R.mold_t < MOLD_EVERY and now >= R.mold_t then return end
+    R.mold_t = now
+    if not tostring(coop8_current_chapter and coop8_current_chapter()):find("^Chapter10") then R.mold, R.ready = {}, false return end
+    local ready = mold_ready()
+    if ready and not R.ready then safe(drop_start_marker) end
+    R.ready = ready
+    if ready then mask_step() end
+    for k, c in pairs(mold_now()) do
+        local was, is = R.mold[k], safe(mold_spread, c)
+        if is ~= nil then R.mold[k] = is end
+        if coop8_rose_mold_send(was, is, coop8_rose_mold_theirs(R.mold_ours[k], now), ready) and coop8_send_event then
+            coop8_send_event("mold " .. k)
+            R.mold_sent = R.mold_sent + 1
+        end
+        local w = R.mold_wait[k]
+        if w and (now - w > MOLD_WAIT or (ready and coop8_rose_mold_spread(c, "a friend's, waited for it"))) then R.mold_wait[k] = nil end
+    end
+end
+if coop8_ev_words then coop8_ev_words(coop8_ev_any, "mold") end
+coop8_event_handlers = coop8_event_handlers or {}
+coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
+    if coop8_rose_gen ~= GEN then return end
+    local k = tostring(text):match("^mold (%x+)$")
+    if not k then return end
+    local c = mold_now()[k]
+    if not (c and mold_ready() and coop8_rose_mold_spread(c, "a friend's")) then R.mold_wait[k] = os.clock() end
+end
+re.on_frame(function()
+    if coop8_rose_gen ~= GEN then return end
+    pcall(mold_step, os.clock())
+end)
 local step_t = -100
 re.on_frame(function()
     if coop8_rose_gen ~= GEN or not R.go then return end

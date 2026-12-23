@@ -73,6 +73,9 @@ local TAG_UP = 1.84                     -- m over a body's feet its name stands 
 -- view had the scene's unbuilt back, its textures missing: owner 2026-12-21.)
 local TUNE = { ox = 0.0, oz = 7.0, cam_up = 0.8, cam_yaw = -180.0, cam_pitch = -5.0, fov = 50.0, dist = 3.0, dist_more = 0.4,
     lateral = 0.85, lateral_more = -0.05, spacing = 0.9, dy = -0.78, rise = 0.13, sink = -0.02 }
+-- Staggered, not in one line (owner 2026-12-22): slot i stands BACK[i] m behind that distance. Nobody nearer than it, or
+-- a tall one's head would leave the picture; further back they stand wider, so all stay evenly apart as seen.
+local BACK = { 0.0, 0.65, 0.15, 0.6 }      -- (the 4th not further: the hall is dark there, Chris was lost in it)
 -- The castle's main hall instead, once coop8_lobbyscene.lua has it loaded (owner 2026-12-21: flat ground, the
 -- castle's main room): its place has the same values, and where it is (x, y, z). The path above is what shows where
 -- the hall can't be loaded.
@@ -595,7 +598,9 @@ function coop8_stage_slot_pos(i, n)
     local rx, rz = math.cos(yaw), -math.sin(yaw)           -- its right
     local more = math.max(0, n - 2)
     local side = tune("lateral") + more * tune("lateral_more") + (i - (n + 1) / 2) * (tune("spacing") + (merc() and KIT_ROOM or 0))
-    local d = tune("dist") + more * tune("dist_more")
+    local line = tune("dist") + more * tune("dist_more")
+    local d = line + (n > 1 and BACK[i] or 0)
+    side = side * d / line
     local pos = Vector3f.new(home.x + fx * d + rx * side, home.y + tune("dy") + (d - 3.0) * tune("rise"), home.z + fz * d + rz * side)
     -- on the ground under them (the path slopes sideways as well; dy and rise are the height without it)
     local g = coop8_stage_ground(pos.x, pos.z, pos.y)

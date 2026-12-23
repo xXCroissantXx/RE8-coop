@@ -85,6 +85,8 @@ $OurFiles = @(
     "reframework\autorun\coop8_lobbyscene.lua",
     "reframework\autorun\coop8_rose.lua",
     "reframework\autorun\coop8_mercs.lua",
+    "reframework\autorun\coop8_lift.lua",
+    "reframework\autorun\coop8_rocket.lua",
     "reframework\autorun\coop8_pausemenu.lua",
     "reframework\autorun\coop8_stage.lua",
     "reframework\data\coop8\view_fps.png",

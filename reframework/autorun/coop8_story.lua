@@ -583,6 +583,32 @@ local STEP_BATCH = 2.0
 -- friend's word, the chase's own end was cut short and the cuffs never came off. The friend's step waits (and is
 -- usually reached by our own game meanwhile).
 function coop8_story_push_ok(holding_prop) return holding_prop ~= true end
+-- A step that carries the player somewhere is not left before it has (2026-12-22, bots: the lift at the end of Rose's 2-1. The friend was
+-- up in the mansion already, so when our player rode up too, the step that takes them there, c10_2_2_Main 50, was pushed on to 100 half
+-- a second in: our player stayed in the lift, whose area went away). Such a step's tree has an app.MovePositionActionParam and lies
+-- in the step's own folder ("<flow>_<node>"); it runs about 2.5 s and ends in "End". age: s since our story came to the step.
+local WARP_START, WARP_MOST = 1.5, 12
+function coop8_story_warp_wait(age, trees)
+    if age > WARP_MOST then return false end
+    for _, t in ipairs(trees) do
+        if t.node ~= "End" and (t.on or age < WARP_START) then return true end
+    end
+    return false
+end
+local function warp_trees(flow, node)
+    local out = {}
+    for _, c in ipairs(find_all_story("app.MovePositionActionParam") or {}) do
+        pcall(function()
+            local go = c:call("get_GameObject")
+            local folder = go:call("get_Folder")
+            if not folder or folder:call("get_Name") ~= flow .. "_" .. node then return end
+            local bt = go:call("getComponent(System.Type)", sdk.typeof("via.behaviortree.BehaviorTree"))
+            local n = bt and bt:call("getTreeCount") > 0 and bt:call("getCurrentNodeName", 0)
+            out[#out + 1] = { node = n and tostring(n) or "", on = go:call("get_UpdateSelf") == true }
+        end)
+    end
+    return out
+end
 function coop8_story_pick_pending(list)
     local h = list[1]
     if not h or h.name:find("Main$") then return 1 end
@@ -710,6 +736,11 @@ local function poll_flow(now)
         if not coop8_story_push_ok(coop8_weapons_holding_prop and coop8_weapons_holding_prop() == true) then
             if not p.prop_said then p.prop_said = true log("flow " .. p.name .. ": our player holds a story prop, the friend's " .. p.node .. " waits") end
             p.t = now                -- (its 90 s don't run out while we play our own sequence)
+            return
+        end
+        if p.at_node ~= f.node then p.at_node, p.at_t = f.node, now end
+        if coop8_story_warp_wait(now - p.at_t, warp_trees(p.name, f.node)) then
+            if p.warp_said ~= f.node then p.warp_said = f.node log("flow " .. p.name .. " " .. f.node .. " is carrying our player: the friend's " .. p.node .. " waits") end
             return
         end
         if p.pushed_from ~= f.node or now - (p.pushed_t or 0) > 5 then      -- once per node; again if nothing moved for 5 s

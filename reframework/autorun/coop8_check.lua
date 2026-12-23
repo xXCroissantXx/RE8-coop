@@ -304,6 +304,8 @@ local PROGRESS = {
     ["app.SaveDataSection_InteractOnceSave.PastInteract"] = "true",
     -- (my call, 2026-12-07: a crate's or cage's break is saved on its spawn spot, not on the pooled crate; bots)
     ["app.Spawn.SaveDataSection_PropsSpawnInfo.IsBroken"] = "true",
+    -- (Shadows of Rose: mold spread over an area; the event is coop8_rose.lua's "mold")
+    ["app.SpreadMadTerritory.SaveData.IsSpreaded"] = "true",
 }
 -- back-and-forth states: the host's value wins (behaviour trees: a done-looking state beats an untouched one first)
 local HOST_FIELDS = {
@@ -1017,6 +1019,8 @@ function coop8_check_fix_props(c, field, value)
         end
     elseif tn == "app.PhysicsRigidbody" and field == "IsBroken" and value == "1" then
         return (pcall(c.call, c, "setBreakImmediateFromOutSide"))
+    elseif tn == "app.SpreadMadTerritory" and field == "IsSpreaded" and value == "1" then
+        return coop8_rose_mold_spread ~= nil and coop8_rose_mold_spread(c, "the world check") == true
     end
     return false
 end

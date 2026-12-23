@@ -19,13 +19,14 @@ import v8bots
 # Copy A's data folder (snip/route.lua writes coop8_route.txt there). Until 2026-11-28 16:50 this pointed at the
 # owner's game folder by mistake and read a stale route from 2026-11-27 22:11.
 A_DIR = os.path.join(v8bots.COPIES["A"], "reframework", "data")
-ZONE_WAIT, OWN_WAIT, SCENE_WAIT = 10, 4, 150
-SKIP_SCENES = False
+QUICK = os.environ.get("QUICK") == "1"       # shorter waits in the zones (a story whose steps are pushed anyway)
+ZONE_WAIT, OWN_WAIT, SCENE_WAIT = (3, 2, 60) if QUICK else (10, 4, 150)
+SKIP_SCENES = os.environ.get("SKIP") == "1"      # (scenes of Shadows of Rose skip without locking the other copy)
 # Steps that wait for a scripted moment (a state set when a scene, timer or fight is over) get this long to finish
 # on their own before they are pushed: pushing c02_1_Main 1450 -> 1500 six seconds into its scripted moment froze
 # both games (2026-11-27 05:26, and bot B alone at the same place earlier).
 SLOW_WAITS = ("FsmStateCheck", "WaitGameEventEnd", "EnemyDeadCheck", "WaitEmBattleEnd", "Wait", "EventSkipAfterCareCheck", "FSMEventTimingCheckAction")
-SLOW_WAIT = 25
+SLOW_WAIT = 6 if QUICK else 25
 NEVER_PUSH = set()
 # Story strands the walk must never push (2026-11-28): the castle's handcuffed bedroom. Pushing it left Ethan hanging
 # cuffed on a grey screen with nothing to free him; the bots can't do the struggle yet. The walk stops there.
@@ -38,6 +39,14 @@ KILL_ALL = ("local n = 0 for id, e in pairs(coop8_enemies and coop8_enemies.trac
 def flows(c):
     ok, text = lua(c, "local t=coop8_story_flows() local s={} for k,v in pairs(t) do s[#s+1]=k..'='..v end return table.concat(s,' ')", 20)
     return dict(p.split("=") for p in text.split()) if ok else None
+
+
+def flow_in(name, ch):
+    """Is this flow the chapter's own? Shadows of Rose: Chapter10_2_1 has c10_2_1_Main, and c10_2_Boss belongs to every 10_2_x."""
+    m = re.match(r"^c10_(\d)(?:_(\d))?_", name)
+    if m and (ch or "").startswith("Chapter10"):
+        return ch == f"Chapter10_{m.group(1)}" + (f"_{m.group(2)}" if m.group(2) else "") or (m.group(2) is None and ch.startswith(f"Chapter10_{m.group(1)}_"))
+    return flow_chapter(name) == ch
 
 
 def flow_chapter(name):
@@ -83,6 +92,8 @@ def chapter_rank(ch):
 def chapter(c):
     """The chapter being played: the latest chapter that has a *_Main flow loaded. (SceneTransitionManager's
     CurrentChapter isn't kept up by in-game chapter changes: it said Chapter1 in a game standing in Chapter2_7.)"""
+    if os.environ.get("CH"):        # (Shadows of Rose: the game says "Chapter10_2" for each of 10_2_1 .. 10_2_5)
+        return os.environ["CH"]
     # the chapter the game last went into (coop8_story's hook on every chapter change): a chapter that swaps its
     # story out mid-way (Chapter2_7 loads the village's c02_1_ flows as scenery) can't fool it (2026-11-27 18:12:
     # the walk turned to c02_1_ flows and pushed the village's story)
@@ -261,7 +272,7 @@ def main(argv):
                 # only the flows of the chapter being walked (2026-11-27 17:45: Chapter2_7's node 500 loaded the
                 # castle's c02_2_ trees as scenery; the walk pushed c02_2_Main and the handcuffed-bedroom flow
                 # from 0 and wrecked the owner's game)
-                if flow_chapter(name) != ch:
+                if not flow_in(name, ch):
                     continue
                 cur, nxt = next_node(name)
                 if nxt in ("nil", "gone", "?"):
@@ -299,7 +310,7 @@ def main(argv):
                 for z in ([] if (flow, cur) in deadly else zs[:5]):
                     x, y, zz = z["zone"].split()[:3]
                     lua("A", f"return B.warp({x}, {y}, {zz})")
-                    now_node = wait_node(flow, cur, 14)
+                    now_node = wait_node(flow, cur, 3 if QUICK else 14)
                     if now_node != cur:
                         how = f"zone of {z['tree']} ({z['waits']}) at {x} {y} {zz}"; break
             if how is None:

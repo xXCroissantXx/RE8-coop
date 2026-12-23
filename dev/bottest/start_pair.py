@@ -138,6 +138,8 @@ def prepare(only=None):
                     os.path.join(PROJECT, "reframework", "autorun", "coop8_lobbyscene.lua"),
                     os.path.join(PROJECT, "reframework", "autorun", "coop8_rose.lua"),
                     os.path.join(PROJECT, "reframework", "autorun", "coop8_mercs.lua"),
+                    os.path.join(PROJECT, "reframework", "autorun", "coop8_lift.lua"),
+                    os.path.join(PROJECT, "reframework", "autorun", "coop8_rocket.lua"),
                     os.path.join(PROJECT, "reframework", "autorun", "coop8_kit.lua"),
                     os.path.join(PROJECT, "reframework", "autorun", "coop8_marker.lua"),
                     os.path.join(PROJECT, "reframework", "autorun", "coop8_pace.lua"),

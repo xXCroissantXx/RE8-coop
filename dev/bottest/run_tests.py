@@ -17,7 +17,8 @@ SPAWN = (26.75, -34.33, 91.6)            # slot 3: the house the save starts in 
 CAGE_FAR = (38.0, -34.0, 106.0)          # slot 3, 38 m from cage 002 (not live there), 40 m from cage 020 (live)
 # name, result global (None: answers at once), longest wait (s), place (None: where the bot is)
 TESTS = [
-    ("t_fp_guard", None, 0, None), ("t_crouch", None, 0, None), ("t_edone_event", None, 0, None),
+    ("t_fp_guard", None, 0, None), ("t_crouch", None, 0, None), ("t_edone_event", None, 0, None), ("t_mold_rules", None, 0, None), ("t_mask_rules", None, 0, None), ("t_spawn_retry_rules", None, 0, None), ("t_put_away_rule", None, 0, None),
+    ("t_spawn_busy_ask", None, 0, None), ("t_story_warp_rules", None, 0, None), ("t_lift_rules", None, 0, None), ("t_rocket_rules", None, 0, None), ("t_only_body", None, 0, None),
     ("t_pending_done", None, 0, None), ("t_jack_match", None, 0, None), ("t_scene_hide", None, 0, None),
     ("t_scene_rule", None, 0, None), ("t_chapter_wait", None, 0, None), ("t_chapter_back", None, 0, None),
     ("t_enemy_handover", None, 0, None), ("t_enemy_aggro", None, 0, None), ("t_enemy_down", None, 0, None), ("t_enemy_kill_lands", None, 0, None), ("t_enemy_rescue", None, 0, None), ("t_goto_safe", None, 0, None), ("t_ghost_parts_fmt", None, 0, None), ("t_join_allows", None, 0, None),
@@ -36,7 +37,7 @@ TESTS = [
     ("t_scene_other", None, 0, None), ("t_enemy_ids", None, 0, None), ("t_check_log", None, 0, None), ("t_door_twins", None, 0, None), ("t_done_copy", None, 0, None), ("t_ch10_names", None, 0, None), ("t_ch10_look", None, 0, None), ("t_join_hostchapter", None, 0, None), ("t_goals_follow", None, 0, None),
     ("t_eresync_validate", None, 0, None), ("t_slot_resync_memory", None, 0, None), ("t_menu_not_play", None, 0, None),
     # sessions and menus (v0.4, instant)
-    ("t_forcerole", None, 0, None), ("t_f9_session", None, 0, None), ("t_lobby_members", None, 0, None), ("t_lobby_paging", None, 0, None), ("t_resync_props", "TRP", 8, None), ("t_link_files", None, 0, None), ("t_props_read", None, 0, None), ("t_lobby_ready_gate", None, 0, None), ("t_lobby_dropin", None, 0, None), ("t_world_forget", None, 0, None), ("t_lobby_page", None, 0, None), ("t_menu_wheel", "TMW", 12, None), ("t_stage_bodies", "TSB", 90, None), ("t_stage_idle", "TSI", 120, None), ("t_stage_tags", "TST", 25, None), ("t_lobby_view_click", "TVC", 30, None), ("t_lobbyui", "TLU", 45, None), ("t_lobbyscene", "TLS", 150, None), ("t_lobby_look", None, 0, None), ("t_stage_lobby_only", None, 0, None), ("t_quick_join", "TQJ", 8, None), ("t_cursor_keep", None, 0, None),
+    ("t_forcerole", None, 0, None), ("t_f9_session", None, 0, None), ("t_lobby_members", None, 0, None), ("t_lobby_paging", None, 0, None), ("t_stage_stagger", None, 0, None), ("t_resync_props", "TRP", 8, None), ("t_link_files", None, 0, None), ("t_props_read", None, 0, None), ("t_lobby_ready_gate", None, 0, None), ("t_lobby_dropin", None, 0, None), ("t_world_forget", None, 0, None), ("t_lobby_page", None, 0, None), ("t_menu_wheel", "TMW", 12, None), ("t_stage_bodies", "TSB", 90, None), ("t_stage_idle", "TSI", 120, None), ("t_stage_tags", "TST", 25, None), ("t_lobby_view_click", "TVC", 30, None), ("t_lobbyui", "TLU", 45, None), ("t_lobbyscene", "TLS", 150, None), ("t_lobby_look", None, 0, None), ("t_stage_lobby_only", None, 0, None), ("t_quick_join", "TQJ", 8, None), ("t_cursor_keep", None, 0, None),
     # review minors 2026-11-29 (M3 M6 M8 M9 M11 M13; M6 / M13 are cases in t_scene_rule / t_fp_guard)
     ("t_out_in_scene", "TOS", 4, None), ("t_gun_player", "TGP2", 6, None), ("t_body_lost", "TBL", 22, None), ("t_door_sp", "TDS", 8, SPAWN),
     # parties of up to 4 (2026-12-22): friends 2 and 3 beside the real one, by a made-up receive file

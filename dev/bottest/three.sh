@@ -10,3 +10,4 @@ python -I v8bots.py lua C "coop8_join_force('joiner') return coop8_join_forced()
 python -I tps_continue.py A ${1:-3}
 python -I load_slot.py B ${1:-3}
 python -I load_slot.py C ${1:-3}
+powershell -NoProfile -ExecutionPolicy Bypass -File mute_bots.ps1      # (a load can open a game's sound again)

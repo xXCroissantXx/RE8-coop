@@ -43,12 +43,19 @@ def usable(hwnd):
     return (not user32.IsIconic(hwnd)) and r.right >= 200 and r.bottom >= 150 and user32.GetForegroundWindow() == hwnd
 
 
+def spot(w, h, fx, fy):
+    """where in a window of w x h: fx, fy are fractions of the game's 16:9 picture, which has black bars in a window of another shape
+    (2026-12-22: the copies' windows were 640x480, and every click landed about a line too low)"""
+    pw, ph = min(w, h * 16 / 9), min(h, w * 9 / 16)
+    return int((w - pw) / 2 + pw * fx), int((h - ph) / 2 + ph * fy)
+
+
 def pointer(hwnd, action, fx, fy):
     """Move the pointer to (fx, fy) of the client area with real moves, then click / right click / only hover."""
     if not usable(hwnd):
         raise RuntimeError("the copy's window is minimized or not in front: nothing sent")
     r = wt.RECT(); user32.GetClientRect(hwnd, ctypes.byref(r))
-    p = wt.POINT(int(r.right * fx), int(r.bottom * fy))
+    p = wt.POINT(*spot(r.right, r.bottom, fx, fy))
     user32.ClientToScreen(hwnd, ctypes.byref(p))
     user32.SetCursorPos(p.x, p.y); time.sleep(0.1)          # hover first (the list follows the mouse)
     # small real moves too: a jump of the pointer alone doesn't wake the game's mouse (on controller prompts it ignored
