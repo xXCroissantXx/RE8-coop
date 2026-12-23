@@ -26,6 +26,8 @@
 -- throws inside the game (System.InvalidOperationException in the log) and the game locked up seconds later. So
 -- every frame, before anything else, the list of spawn points is read from the scene again and every enemy we know
 -- is checked against it by address (validate); nothing below touches an enemy that was not confirmed this frame.
+-- (2026-12-23) Reading that list was half of the mod's cost in a fight, every frame: it is read 10 times a second now, and
+-- in between each enemy we know is asked for itself (confirm: its spawn point, the body it holds, that body).
 -- Our copies are moved and their held poses put on just before drawing, after the frame's update (where the story
 -- destroys enemies): that callback scans again itself, never on the end-of-frame scan, and not while loading.
 
@@ -400,6 +402,7 @@ local valid_t = -1          -- os.clock() of the last validation; E.ok is false 
 -- 2 ms, as before. The pre-draw callback forgets its scan at the start of every frame.
 local P_REUSE = 0.006
 local p_scan_t = -2
+local full_t = -100         -- os.clock() of the last scan that could read the scene (see confirm)
 E.ok = false
 local kill_here
 
@@ -493,9 +496,38 @@ local function validate(now)
         end
     end
     E.live = live          -- this frame's spawn points: id -> { info, inst }
-    E.ok = true
+    E.ok, full_t = true, wall
     return true
 end
+-- The enemies we know, confirmed without reading the scene's list (2.2 ms a frame in a fight, now ~0.1): for what touches
+-- E.tracked alone. Whatever touches a spawn point (E.live) or waits for a new enemy still calls validate. An enemy is there
+-- when its spawn point is (get_Valid answers for a destroyed object too, nothing else is asked of one), holds the body we
+-- know, and that body is there. New ones are found by the scan, SCAN_EVERY s apart as the health look always was.
+-- again: not on a check made earlier in this frame (the pre-draw one: the update ran since)
+local SCAN_EVERY = 0.1
+local conf_t, p_conf_t = -1, -2
+local function still_there(e)
+    if not coop8_alive(e.info) then return false end
+    local inst = safe(e.info.call, e.info, "get_spawnInstance")
+    return inst ~= nil and inst ~= false and addr(inst) == e.addr and coop8_alive(inst)
+end
+local function confirm(now, again)
+    local wall = os.clock()
+    if not again then
+        if wall - valid_t < 0.002 or (valid_t == p_scan_t and wall - valid_t < P_REUSE) then return E.ok end
+        if wall - conf_t < 0.002 or (conf_t == p_conf_t and wall - conf_t < P_REUSE) then return true end
+    end
+    if not E.ok or not coop8_alive or wall - full_t >= SCAN_EVERY or wall < full_t then return validate(now) end
+    for id, e in pairs(E.tracked) do
+        if not still_there(e) then drop(id, "gone") end
+    end
+    conf_t = wall
+    return true
+end
+E.confirm = confirm        -- (dev test t_enemy_confirm)
+-- a new frame, before anything can end it early: what was confirmed in the last one isn't in this one; and: confirmed for this one
+function E.frame_new() p_scan_t, p_conf_t = -2, -2 end
+function E.frame_held() p_scan_t, p_conf_t = valid_t, conf_t end
 E.validate = validate      -- (dev test t_enemy_scan_frames)
 
 -- Who is out (2026-11-27) -------------------------------------------------------------------------------------
@@ -1695,7 +1727,7 @@ end
 coop8_snapshot_providers = coop8_snapshot_providers or {}
 coop8_snapshot_providers[#coop8_snapshot_providers + 1] = function(now)
     if coop8_enemies_gen ~= GEN then return nil end
-    if not validate(now) then return nil end
+    if not confirm(now) then return nil end
     if coop8_event_running and coop8_event_running(now) then return nil end     -- a scene moves its own actors
     local me = player()
     local mp = me and pos_of(me)
@@ -1761,7 +1793,7 @@ local function on_snapshot(lines, t_friend, now)
     if coop8_mercs_one_world and not coop8_mercs_one_world(coop8_slot or 1) then return end      -- (they play another run of The Mercenaries)
     local slot = coop8_slot or 1
     if many() and is_host() then E.hear(lines, slot, now) end
-    if not validate(now) then return end
+    if not confirm(now) then return end
     if coop8_event_running and coop8_event_running(now) then return end         -- no puppets while a scene runs here
     local me = player()
     local mp = me and pos_of(me)
@@ -1952,7 +1984,7 @@ function E.own_pass(now)
     end
     if now - (E.asg_t or 0) < 0.2 and now >= (E.asg_t or 0) then return end
     E.asg_t = now
-    local okv, seen = pcall(validate, now)
+    local okv, seen = pcall(confirm, now)
     seen = okv and seen == true
     if is_host() then E.assign_all(now, seen) end
     if not seen then return end
@@ -2197,7 +2229,7 @@ end
 -- 0.3-1.9 m off its lines for a frame or more (bot B, barn fight; its own warp each frame fired the lycan's warp
 -- handlers - foot and hand IK restarted - and still left 1.3% of frames 0.2 m+ off). The capsule follows by its own
 -- sweeps; one stuck is warped (coop8_enemies_unstick). Then the held poses (see EP_JOINTS).
--- The SAFETY RULE holds here too: validate scans again - this frame's update (where the story destroys enemies) ran
+-- The SAFETY RULE holds here too: confirm looks again - this frame's update (where the story destroys enemies) ran
 -- after the end-of-frame scan, and validate's 2 ms reuse window can reach over that update on a fast frame (review
 -- 2026-12-01) - and only enemies it confirmed are touched; not in a scene transition (the enemies go with a load). With
 -- no player out (coop8_in_play false: a scene parks ours at the origin, a load's last moments) the copies aren't moved
@@ -2211,16 +2243,16 @@ local function draw_now() return coop8_draw_clock and coop8_draw_clock() or book
 coop8_enemies_draw_now = draw_now
 re.on_pre_application_entry("PrepareRendering", function()
     if coop8_enemies_gen ~= GEN then return end
-    p_scan_t = -2                                       -- (last frame's scan: not this frame's)
+    E.frame_new()
     if next(E.puppets) == nil then return end
     local stm = sdk.get_managed_singleton("app.SceneTransitionManager")
     if stm and safe(stm.call, stm, "get_isRunningTransition") == true then return end
     local now, dnow = book_now(), draw_now()
-    valid_t = -1
-    local okv, v = pcall(validate, now)
+    valid_t, conf_t, p_conf_t = -1, -1, -2
+    local okv, v = pcall(confirm, now)
     if not okv then log("validate error: " .. tostring(v)) return end
     if not v then return end
-    p_scan_t = valid_t
+    E.frame_held()
     local playing = not coop8_in_play or coop8_in_play()
     local ok, err = pcall(move_puppets, now, not playing, dnow)
     if not ok then log("puppet error: " .. tostring(err)) end
@@ -2356,10 +2388,9 @@ re.on_frame(function()
     -- (2026-11-28, profile) The scene scan in validate costs ~0.45 ms in the village (138 spawn points), so it runs
     -- only on a frame where something below will touch an enemy, timed. The puppets are moved before drawing (above),
     -- the event handlers and the snapshot provider validate for themselves.
-    local due = now - poll_t >= POLL_EVERY or now - presence_t >= 0.25
-        or (now - free_t >= FREE_EVERY and next(E.spawn_retry) ~= nil)
-    if not due then return end
-    local okv, v = pcall(validate, now)
+    local points = now - presence_t >= 0.25 or (now - free_t >= FREE_EVERY and next(E.spawn_retry) ~= nil)      -- (these read E.live)
+    if not points and now - poll_t < POLL_EVERY then return end
+    local okv, v = pcall(points and validate or confirm, now)
     if not okv then log("validate error: " .. tostring(v)) return end
     if not v then return end
     local ok, err = pcall(poll, now)

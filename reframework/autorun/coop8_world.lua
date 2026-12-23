@@ -177,9 +177,11 @@ local function runs(c)
     return go ~= nil and safe(go.call, go, "get_Update") == true
 end
 local door_ids, ids_t, valid_t, valid_ok = {}, -100, -1, false
+local full_t = -100                                -- when the last scan was
 local function validate(now)
     if now - valid_t < 0.002 then return valid_ok end
     valid_t, valid_ok = now, false
+    W.scans = (W.scans or 0) + 1
     local list = find_all("app.DoorBehavior")
     if not list then return false end
     if now - ids_t > 5 then ids_t = now door_ids = {} end
@@ -220,7 +222,18 @@ local function validate(now)
             end
         end
     end
-    valid_ok = true
+    valid_ok, full_t = true, now
+    return true
+end
+-- The doors we know, confirmed without searching the scene (2026-12-23, profile: 1.2 ms, ten times a second): one that is still
+-- there is the same door (get_Valid answers for a destroyed one too; nothing else is asked of one). New ones are found by the
+-- scan, DOOR_SCAN s apart; whatever looks a door up by its id still scans (validate).
+local DOOR_SCAN = 0.5
+function W.confirm(now)
+    if not valid_ok or not coop8_alive or now - full_t >= DOOR_SCAN or now < full_t then return validate(now) end
+    for id, d in pairs(W.doors) do
+        if not coop8_alive(d.c) then W.doors[id] = nil end
+    end
     return true
 end
 
@@ -300,7 +313,7 @@ local poll_t = 0
 local function poll(now)
     if now - poll_t < POLL_EVERY then return end
     poll_t = now
-    if not validate(now) then return end
+    if not W.confirm(now) then return end
     local me, steady = my_pos(), load_over(now)
     local pw = pull_wait
     if pw then

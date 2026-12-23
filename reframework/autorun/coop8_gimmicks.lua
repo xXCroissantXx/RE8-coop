@@ -94,7 +94,7 @@ local function owner_addr(c)
     return ok and go and go:get_address() or nil, ok and go or nil
 end
 local function find_interactables(now)
-    if now - inter_t < 0.75 then return end
+    if now - inter_t < 0.75 then return false end
     inter_t = now
     inter_i = inter_i % #INTER_KINDS + 1
     local kind = INTER_KINDS[inter_i]
@@ -283,18 +283,24 @@ local reg_ids, reg_params, reg_t = {}, {}, -100
 -- and asking each for its object, to be sure it is still the one named, was most of it: these take turns, an eighth a look.
 -- A prop's own tree is still asked every look.)
 local bt_turn = 0
+-- (2026-12-23, profile: naming all of them again every 30 s was one 14 ms frame. A sixtieth of them, by address, is named again at
+-- each look, twice a second: each one still within 30 s.) Pure: is it address a's turn at look n
+function coop8_gimmicks_renew(a, n) return (a >> 4) % 60 == n % 60 end
+local bt_look, reg_look = 0, 0
 function coop8_gimmicks_read_afresh() bt_ids_t, reg_t = -100, -100 end        -- (tests)
 local function read_trees()
     local out, n = {}, 0
     -- the interactable and saved ones first (any set model with a tree whose id is in G.inter or G.saved)
     if next(G.inter) or next(G.saved) or next(G.leaf) then
         local now, keep = os.clock(), steady_now()
-        if not keep or now - bt_ids_t > 30 then bt_ids, bt_ids_t = {}, now end
+        if not keep or bt_ids_t < 0 then bt_ids, bt_ids_t = {}, now end
+        bt_look = bt_look + 1
         local seen = {}
         bt_turn = (bt_turn + 1) % 8
         for i, bt in ipairs(find_all("via.behaviortree.BehaviorTree") or {}) do
             local a = bt:get_address()
             local e, id = bt_ids[a], nil
+            if e and coop8_gimmicks_renew(a, bt_look) then e = nil end
             if e and e.id == false and i % 8 ~= bt_turn then seen[a] = e goto next_tree end
             local ga, go = owner_addr(bt)
             local same = e and e.go == ga
@@ -341,7 +347,9 @@ local function read_trees()
     end
     return out, n
 end
-local function read_regs(out, n)
+local REG_KINDS = { "app.RegisterFsmStateSet", "app.RegisterFsmStateCheck" }
+-- part: 1 or 2, one of the two kinds a frame (seen: kept from the first to the second); nil: both now
+local function read_regs(out, n, part, seen)
     -- The story's set / check registers (2026-11-30, profile: 260 of them with 311 entries in the village; naming every
     -- target each look cost 8-12 ms). Per entry (its register's address and its index) the target's id is kept once
     -- known, false for a target that is no prop of ours (not a set model with a tree: not looked at again), nothing
@@ -350,20 +358,24 @@ local function read_regs(out, n)
     -- "Target" field can still point at a destroyed object: get_Name on it threw 15,000 game exceptions in ten
     -- minutes, 2026-11-27.) The same refresh rules as the trees above.
     local now, keep = os.clock(), steady_now()
-    if not keep or now - reg_t > 30 then reg_ids, reg_params, reg_t = {}, {}, now end
-    local ids_seen, params_seen = {}, {}
-    for _, tn in ipairs({ "app.RegisterFsmStateSet", "app.RegisterFsmStateCheck" }) do
+    if not keep or reg_t < 0 then reg_ids, reg_params, reg_t = {}, {}, now end
+    if part ~= 2 then reg_look = reg_look + 1 end
+    seen = seen or { {}, {} }
+    local ids_seen, params_seen = seen[1], seen[2]
+    for _, tn in ipairs(part and { REG_KINDS[part] } or REG_KINDS) do
         local list = find_all(tn)
         if not list then return nil end
         for _, c in ipairs(list) do
             local params = safe(c.get_field, c, "parameter")       -- (read every look: never a kept list)
             local pa = params and params:get_address()
-            local cnt = pa and reg_params[pa]
+            local again = pa ~= nil and coop8_gimmicks_renew(pa, reg_look)
+            local cnt = pa and not again and reg_params[pa] or nil
             if pa and not cnt then cnt = safe(params.call, params, "get_Count") or 0 end
             if pa then params_seen[pa] = cnt end
             for i = 0, (cnt or 0) - 1 do
                 local key = pa .. "." .. i
-                local id = reg_ids[key]
+                local id = nil
+                if not again then id = reg_ids[key] end
                 if id == false then ids_seen[key] = false
                 elseif id and (out[id] or G.twin[id]) then ids_seen[key] = id        -- (read above already)
                 else
@@ -394,9 +406,11 @@ local function read_regs(out, n)
             end
         end
     end
-    if keep then reg_ids, reg_params = ids_seen, params_seen else reg_ids, reg_params = {}, {} end
-    G.props = n
-    return out
+    if part ~= 1 then
+        if keep then reg_ids, reg_params = ids_seen, params_seen else reg_ids, reg_params = {}, {} end
+        G.props = n
+    end
+    return out, n
 end
 local function read_props()
     local out, n = read_trees()
@@ -521,7 +535,7 @@ end
 G.pick_counts = G.pick_counts or {}
 local pick_t = 0
 function poll_pickups(now)
-    if now - pick_t < 0.5 then return end     -- (as often as when it ran inside poll, before it got its own turn)
+    if now - pick_t < 0.5 then return false end     -- (as often as when it ran inside poll, before it got its own turn)
     pick_t = now
     local seen = {}
     for _, c in ipairs(find_all("app.InteractItemGet") or {}) do
@@ -660,10 +674,9 @@ end
 
 local poll_t = 0
 local tree_cur, tree_n = nil, 0
-local function poll(now)                  -- one turn: the interactables (one kind) and the trees
-    if now - poll_t < POLL_EVERY then return end
+local function poll(now)                  -- one turn: the trees
+    if now - poll_t < POLL_EVERY then return false end
     poll_t = now
-    pcall(find_interactables, now)
     tree_cur, tree_n = read_trees()
 end
 -- The friend's changes from before a prop was loaded here go in PENDING_PER_LOOK at a time, once this game has
@@ -677,10 +690,16 @@ local function looks_untouched(p)
     if p.lic then return p.state == "InteractCheck" end
     return untouched(p.state)
 end
-local function poll_regs(now)             -- the next turn: the registers, then what changed
-    if not tree_cur then return end
-    local cur = read_regs(tree_cur, tree_n)
-    tree_cur = nil
+local reg_seen = nil
+local function poll_regs_set(now)         -- the next turn: the registers of one kind
+    if not tree_cur then return false end
+    reg_seen = { {}, {} }
+    tree_cur, tree_n = read_regs(tree_cur, tree_n, 1, reg_seen)
+end
+local function poll_regs(now)             -- the next: those of the other kind, then what changed
+    if not tree_cur or not reg_seen then return false end
+    local cur = read_regs(tree_cur, tree_n, 2, reg_seen)
+    tree_cur, reg_seen = nil, nil
     if not cur then return end
     local pending_left = settled_now() and PENDING_PER_LOOK or 0
     local steady = load_over(now)         -- (the load still putting saved states back isn't anyone's doing)
@@ -710,7 +729,7 @@ local function poll_regs(now)             -- the next turn: the registers, then 
             G.mine[id] = p.state:gsub("%s", "_")
         end
         local want = G.pending[id]          -- the friend set it before the prop was loaded here (or before we settled)
-        if want and pending_left > 0 then
+        if want and pending_left > 0 and coop8_alive(p.bt) then     -- (found up to two frames ago)
             local sync = G.pending_sync[id]
             -- a re-sync line goes only onto a copy that still looks untouched
             if (p.state or ""):gsub("%s", "_") == want
@@ -962,7 +981,7 @@ local function break_crate(id, c, why)
 end
 local crate_t = 0
 local function poll_crates(now)
-    if now - crate_t < 0.5 then return end
+    if now - crate_t < 0.5 then return false end
     crate_t = now
     local cur = crates_now()
     local left = settled_now() and PENDING_PER_LOOK or 0          -- (as the props' states: an area's crates all broke in one frame)
@@ -1087,7 +1106,7 @@ local function cage_try(id, c, p, now)
 end
 local cage_t = 0
 local function poll_cages(now)
-    if now - cage_t < 0.5 then return end
+    if now - cage_t < 0.5 then return false end
     cage_t = now
     local play = not coop8_in_play or coop8_in_play()
     local cur = cages_now()
@@ -1271,7 +1290,7 @@ local function slot_ready(now, s)
 end
 local slot_t = 0
 local function poll_slots(now)
-    if now - slot_t < 0.5 then return end
+    if now - slot_t < 0.5 then return false end
     slot_t = now
     local settled = coop8_settled == nil or coop8_settled(now) == true      -- (coop8_story.lua: loaded and steady)
     local slots, progs = slots_now()
@@ -1403,7 +1422,7 @@ local function end_keydoor(id, k, why)
 end
 local kd_t = 0
 local function poll_keydoors(now)
-    if now - kd_t < 0.5 then return end
+    if now - kd_t < 0.5 then return false end
     kd_t = now
     local settled = coop8_settled == nil or coop8_settled(now) == true
     for id, k in pairs(keydoors_now()) do
@@ -1496,7 +1515,7 @@ local function set_broken(id, s, why)
 end
 local gs_t = 0
 local function poll_successes(now)
-    if now - gs_t < 1.0 then return end
+    if now - gs_t < 1.0 then return false end
     gs_t = now
     local settled = settled_now()
     for id, s in pairs(successes_now()) do
@@ -1767,41 +1786,32 @@ function coop8_gimmicks_tool_state()
     end)
     return out
 end
--- The looks take turns, one turn a frame (2026-11-30, profile: all came due on the same frame twice a second, one
--- hitch of up to 40 ms): the slots with the props' trees, the props' registers and what changed (the frame after:
--- the slots still come first, a gate's own opening follows them, so "useslot" goes out before its motion state's
--- "fsm"), then the crates, the cages, the pickups.
+-- The looks take turns, one a frame (2026-11-30, profile: all came due on the same frame twice a second, one hitch of up
+-- to 40 ms; 2026-12-23: the four still sharing a turn made 15 ms of it). The slots come just before the props' trees and
+-- registers: a gate's own opening follows them, so "useslot" goes out before its motion state's "fsm". One that isn't due
+-- (it says false) gives its turn to the next. Pure but for the looks:
+--   coop8_gimmicks_turn(looks, at, now, tell) -> the look that had this frame; tell(name, error)
+function coop8_gimmicks_turn(looks, at, now, tell)
+    for _ = 1, #looks do
+        at = at % #looks + 1
+        local ok, r = pcall(looks[at][2], now)
+        if not ok then tell(looks[at][1], r) end
+        if not ok or r ~= false then return at end
+    end
+    return at
+end
+local LOOKS = { { "interactables", find_interactables }, { "key door", poll_keydoors }, { "prop success", poll_successes }, { "slot", poll_slots },
+    { "props", poll }, { "registers", poll_regs_set }, { "changes", poll_regs }, { "crate", poll_crates }, { "cage", poll_cages },
+    { "pickup", function(now) return poll_pickups(now) end } }
 local turn = 0
+local function look_failed(name, err) log(name .. " poll error: " .. tostring(err)) end
 re.on_frame(function()
     if coop8_gimmicks_gen ~= GEN then return end
     do
         local tok, terr = pcall(tool_tick, os.clock())
         if not tok then log("tool tick error: " .. tostring(terr)) end
     end
-    if coop8_in_play and not coop8_in_play() then return end        -- (a load: nothing read from the world going away)
-    turn = turn % 5 + 1
-    local ok, err = true, nil
-    if turn == 1 then
-        ok, err = pcall(poll_slots, os.clock())
-        if not ok then log("slot poll error: " .. tostring(err)) end
-        ok, err = pcall(poll_keydoors, os.clock())
-        if not ok then log("key door poll error: " .. tostring(err)) end
-        ok, err = pcall(poll_successes, os.clock())
-        if not ok then log("prop success poll error: " .. tostring(err)) end
-        ok, err = pcall(poll, os.clock())
-        if not ok then log("poll error: " .. tostring(err)) end
-    elseif turn == 2 then
-        ok, err = pcall(poll_regs, os.clock())
-        if not ok then log("poll error: " .. tostring(err)) end
-    elseif turn == 3 then
-        ok, err = pcall(poll_crates, os.clock())
-        if not ok then log("crate poll error: " .. tostring(err)) end
-    elseif turn == 4 then
-        ok, err = pcall(poll_cages, os.clock())
-        if not ok then log("cage poll error: " .. tostring(err)) end
-    else
-        ok, err = pcall(poll_pickups, os.clock())
-        if not ok then log("pickup poll error: " .. tostring(err)) end
-    end
+    if coop8_in_play and not coop8_in_play() then tree_cur, reg_seen = nil, nil return end        -- (a load: nothing read from the world going away)
+    turn = coop8_gimmicks_turn(LOOKS, turn, os.clock(), look_failed)
 end)
 log("loaded (generation " .. GEN .. ")")

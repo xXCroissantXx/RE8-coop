@@ -1416,6 +1416,42 @@ static class Tests
             finally { try { System.IO.Directory.Delete(dir, true); } catch (Exception) { } }
             return bad;
         });
+        Run("ev_out_in_place", () =>
+        {
+            // 2026-12-23: every event Lua sent opened and rewrote coopnet_ev_out.txt: 5 ms of a frame each. The same lines go through a
+            // kept-open file now (coopnet_ev_out.dat). It is emptied when this plugin starts, so where the count goes on comes from the
+            // mark left in the .txt: a CoopNet started again in this run, of any version, notes it and sends only what is newer.
+            var bad = new List<string>();
+            var dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "cstest_evdat_" + Guid.NewGuid().ToString("N"));
+            System.IO.Directory.CreateDirectory(dir);
+            try
+            {
+                var path = System.IO.Path.Combine(dir, "coopnet_ev_out.dat");
+                var txt = System.IO.Path.Combine(dir, "coopnet_ev_out.txt");
+                CoopNet.EvMark(txt, 7002);
+                long last = CoopNet.EvOutStart(txt, DateTime.UtcNow.AddHours(-1));
+                Expect(bad, last == -1, "the mark isn't seen as this run's: " + last);
+                var none = CoopNet.EvOutNew(System.IO.File.ReadAllText(txt).TrimEnd('\n').Split('\n'), ref last);
+                Expect(bad, none.Count == 0 && last == 7002, "the mark: sent " + none.Count + ", goes on from " + last);
+                Expect(bad, CoopNet.EvOutNew(new[] { "7001\ta", "7002\tb", "7003\tc" }, ref last).SequenceEqual(new[] { "c" }), "Lua's kept lines sent again");
+                Expect(bad, CoopNet.EvOutStart(txt, DateTime.UtcNow.AddHours(1)) == 0 && !System.IO.File.Exists(txt), "an earlier run's mark is kept");
+                // Lua is told that it is read (after the "@P" lines): an older CoopNet says nothing, and Lua keeps to the .txt
+                var rx = System.IO.Path.Combine(dir, "rx.dat");
+                using var ours = new CoopNet.LinkFile(rx);
+                string Read() { using var r = new System.IO.StreamReader(new System.IO.FileStream(rx, System.IO.FileMode.Open, System.IO.FileAccess.Read, System.IO.FileShare.ReadWrite)); return r.ReadToEnd(); }
+                CoopNet.OnPacket(U("R8E1door 97 1"), "t", 1);
+                CoopNet.WriteRxIfDirty(System.IO.Path.Combine(dir, "rx.txt"), ours, false);
+                Expect(bad, !Read().Contains("\n@O 1\n"), "told without the file");
+                CoopNet.OpenEvLink(path);
+                CoopNet.OnPacket(U("R8E1door 96 1"), "t", 1);
+                CoopNet.WriteRxIfDirty(System.IO.Path.Combine(dir, "rx.txt"), ours, false);
+                var head = Read();
+                Expect(bad, head.Contains("\n@O 1\n") && head.IndexOf("\n@O 1\n") < head.IndexOf("@V") && head.IndexOf("\n@O 1\n") > head.IndexOf("@P 0"), "not told: " + head.Substring(0, Math.Min(80, head.Length)).Replace("\n", "|"));
+                CoopNet.CloseLink();
+            }
+            finally { CoopNet.CloseLink(); try { System.IO.Directory.Delete(dir, true); } catch (Exception) { } }
+            return bad;
+        });
         Run("link_file_written_while_read", () =>
         {
             // 2026-12-22 (review): a text written over the one being read must never come out as half of each. One side writes

@@ -434,6 +434,22 @@ local function story_hash(st)
     return coop8_check_hash(table.concat(t, ";"))
 end
 
+-- A census's keys by group (2026-12-23, profile: each group that differed asked every record for its group again, 23 ms in one
+-- frame just after a join). Made once per census: a new census is a new table.
+coop8_check_bucket_of = bucket_of
+function coop8_check_buckets(census)
+    if CK.by_of ~= census then
+        CK.by_of, CK.by_b = census, {}
+        for key in pairs(census) do
+            local b = bucket_of(key)
+            local t = CK.by_b[b]
+            if not t then t = {} CK.by_b[b] = t end
+            t[#t + 1] = key
+        end
+    end
+    return CK.by_b
+end
+
 local function sums_of(census)
     local s = {}
     for b = 0, 63 do s[b] = 0 end
@@ -685,10 +701,11 @@ local function on_wsum(rest, now)
             if not last or last.pair ~= pair or now - last.t > RESEND then
                 CK.sent_wkeys[b] = { pair = pair, t = now }
                 local t, mine = {}, {}
-                for key, e in pairs(CK.census) do
+                for _, key in ipairs(coop8_check_buckets(CK.census)[b] or {}) do
+                    local e = CK.census[key]
                     -- (a key's first 8 hex and the hash in hex: ~17 bytes, was ~43; bots 2026-12-07: wkeys were
                     -- 18 KB/min of a walking bot's 22; within a bucket of ~13 records 8 hex don't collide)
-                    if bucket_of(key) == b then t[#t + 1] = key:sub(1, 8) .. ":" .. string.format("%x", e.hash) mine[key] = true end
+                    if e then t[#t + 1] = key:sub(1, 8) .. ":" .. string.format("%x", e.hash) mine[key] = true end
                 end
                 CK.my_wkeys[b] = mine
                 send("wkeys " .. b .. (#t > 0 and (" " .. table.concat(t, " ")) or ""))
@@ -725,8 +742,9 @@ local function on_wkeys(b, rest, now)
     b = tonumber(b)
     local theirs = {}
     for k8, h in rest:gmatch("(%x+):(%x+)") do theirs[k8] = tonumber(h, 16) end
-    for key, e in pairs(CK.census) do
-        if bucket_of(key) == b then
+    for _, key in ipairs(coop8_check_buckets(CK.census)[b] or {}) do
+        local e = CK.census[key]
+        if e then
             local th = theirs[key:sub(1, 8)]
             if th == e.hash then clear(key) else
                 local pair = e.hash .. ":" .. tostring(th)

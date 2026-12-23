@@ -1311,6 +1311,16 @@ public class CoopNet
 
     static void PumpEventsOut(string path)
     {
+        // (2026-12-23) the same lines in the kept-open file, once Lua writes there (see OpenEvLink); the .txt first while the count
+        // hasn't started (-1: this plugin was reloaded in the running game, what that file holds was sent before)
+        var inPlace = s_evOutLast >= 0 ? s_evLink?.Take() : null;
+        if (inPlace != null)
+        {
+            var stop = inPlace.LastIndexOf('\n');
+            if (stop > 0) SendEvents(inPlace.Substring(0, stop).Split('\n'));
+            if (s_evMarkPath == null) { s_evMarkPath = path; EvMark(path, s_evOutLast); }
+            return;
+        }
         if (!Touched(path, s_wEv)) return;   // v0.52: not written since the last look
         string[] lines;
         try
@@ -1329,6 +1339,10 @@ public class CoopNet
         catch (FileNotFoundException) { if (s_evOutLast < 0) s_evOutLast = 0; return; }   // nothing sent yet
         catch (IOException) { s_wEv.Retry = true; return; }
         catch (UnauthorizedAccessException) { s_wEv.Retry = true; return; }
+        SendEvents(lines);
+    }
+    static void SendEvents(string[] lines)
+    {
         foreach (var text in EvOutNew(lines, ref s_evOutLast))
         {
             // to every friend, the way its plugin takes them (EvFlush, see "Events in quick packets")
@@ -1377,6 +1391,21 @@ public class CoopNet
         }
         catch (Exception) { return -1; }      // (can't tell: as before)
     }
+    // 2026-12-23: every event Lua sent opened and rewrote coopnet_ev_out.txt (its newest 200 lines), 5 ms of a frame each: with
+    // three in one frame the game stood for 15 ms, all through a fight. Lua writes the same lines in place into this one now, kept
+    // open by both (LinkFile), once we say we read it ("@O 1" after the "@P" lines of what it reads): an older CoopNet never does,
+    // and Lua keeps to the .txt. Opened = emptied, so it can't say what was sent before: the .txt does (EvMark).
+    static LinkFile s_evLink;
+    static string s_evMarkPath;                              // the .txt, once Lua's events come in place
+    internal static void OpenEvLink(string path)
+    {
+        try { s_evLink = new LinkFile(path); lock (s_lock) s_evInDirty = true; }
+        catch (Exception e) { s_evLink = null; API.LogWarning("[CoopNet] the events' file can't be kept open, the older way is used: " + e.Message); }
+    }
+    // "All up to this one was sent": left in the .txt when Lua's events begin to come in place and when we stop. The next CoopNet
+    // started in this run of the game, an older one too, only notes what it finds there (EvOutStart, EvOutNew) and goes on from it.
+    // (Without it Lua's kept lines, written whole each time, all went out again after a reload: t_ev_reload.)
+    internal static void EvMark(string path, long last) { try { File.WriteAllText(path, last.ToString(Inv) + "\t\n"); } catch (Exception) { } }
 
     static void WriteEventsInIfDirty(string path)
     {
@@ -1997,7 +2026,12 @@ public class CoopNet
         try { s_txLink = new LinkFile(Path.Combine(s_dataDir, "coopnet_tx.dat")); s_rxLink = new LinkFile(Path.Combine(s_dataDir, "coopnet_rx.dat"), s_rxRun); lock (s_lock) s_evInDirty = true; }
         catch (Exception e) { CloseLink(); API.LogWarning("[CoopNet] the link's files can't be kept open, the older way is used: " + e.Message); }
     }
-    static void CloseLink() { s_txLink?.Dispose(); s_rxLink?.Dispose(); s_txLink = s_rxLink = null; s_luaLink = false; }
+    internal static void CloseLink()
+    {
+        if (s_evMarkPath != null) EvMark(s_evMarkPath, s_evOutLast);
+        s_txLink?.Dispose(); s_rxLink?.Dispose(); s_evLink?.Dispose();
+        s_txLink = s_rxLink = s_evLink = null; s_luaLink = false; s_evMarkPath = null;
+    }
 
     internal static void WriteRxIfDirty(string path, LinkFile link = null, bool files = true)
     {
@@ -2016,6 +2050,7 @@ public class CoopNet
             s_partyLast = party;
             var sb = new StringBuilder();
             sb.Append("@R ").Append(s_rxRun.ToString(Inv)).Append('\n').Append(party);
+            if (s_evLink != null) sb.Append("@O 1\n");                    // (we read Lua's events in the kept-open file)
             for (int k = 1; k <= MaxSlots; k++)
             {
                 if (s_rx[k].Count == 0 && s_snapLast[k] == null) continue;
@@ -2560,6 +2595,7 @@ public class CoopNet
         try { File.Delete(txPath); } catch (Exception) { }
         try { File.Delete(rxPath); } catch (Exception) { }
         OpenLink();
+        if (s_rxLink != null) OpenEvLink(Path.Combine(s_dataDir, "coopnet_ev_out.dat"));
         try { IoPasses(txPath, rxPath, evOutPath); } finally { CloseLink(); }
     }
     static void IoPasses(string txPath, string rxPath, string evOutPath)
@@ -2725,7 +2761,7 @@ public class CoopNet
             text += $"snapParts={s_snapParts}\nsnapJoined={s_snapJoined}\nsnapLost={s_snapLost}\nsnapPartsOn={partsOn}\n";
             if (s_cfg.udpSim) text += $"simKilled={s_simKilled}\n";
             text += EvStatus();     // events in quick packets (playtest 2026-12-05)
-            text += $"evInLost={s_evInLost}\nioErrors={s_ioErrors}\nioError={s_ioError}\nrxBusy={RxBusy}\nlinkInPlace={(s_luaLink ? 1 : 0)}\nlinkTorn={s_txLink?.Torn ?? 0}\n";
+            text += $"evInLost={s_evInLost}\nioErrors={s_ioErrors}\nioError={s_ioError}\nrxBusy={RxBusy}\nlinkInPlace={(s_luaLink ? 1 : 0)}\nevInPlace={(s_evMarkPath != null ? 1 : 0)}\nlinkTorn={s_txLink?.Torn ?? 0}\n";
             text += $"fullModels={FullModels()}\n";
             text += $"modelsMoved={s_modelsMoved}\n";
         }

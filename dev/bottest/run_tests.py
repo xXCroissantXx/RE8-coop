@@ -85,7 +85,7 @@ TESTS = [
     # fight's live checks are t_barn_unstick.py, t_grab_view.py and t_barn_follow.py (two bots, the latest save).
     # the enemies' scan from one frame never taken for the next, whatever clock its caller passes (review 2026-12-02:
     # the ghost's frame clock against an os.clock stamp read as "this frame")
-    ("t_enemy_scan_frames", "TESF", 3, None),
+    ("t_enemy_scan_frames", "TESF", 3, None), ("t_enemy_confirm", None, 0, None), ("t_look_turns", None, 0, None), ("t_door_confirm", None, 0, None), ("t_ev_in_place", None, 0, None), ("t_ev_spread", None, 0, None),
     ("t_enemy_unstick", None, 0, None), ("t_enemy_pose_fmt", None, 0, None), ("t_pose_interp", None, 0, None), ("t_enemy_lines", None, 0, None), ("t_puppet_root_restore", None, 0, None), ("t_puppet_offplay", "TPO", 3, None), ("t_enemy_jaw_retry", "TJR", 3, None),
     ("t_ghost_pose_smooth", "TGS", 6, None), ("t_puppet_pose", "TPP", 6, None),
     # the streamed pose (closets, crawling, ladders, grabs) steps by the game's frame time, as the body does, through

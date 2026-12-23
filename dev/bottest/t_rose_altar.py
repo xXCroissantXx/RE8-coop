@@ -101,7 +101,11 @@ rec = {c: dict(w.split("=") for w in lua(c, REC).split()) for c in "AB"}
 check("the friend's game would save the same altar", all(rec["A"][k] == rec["B"][k] != "0" for k in ("Case", "A")), rec)
 lua("B", QUIET); lua("B", "coop8_rose.altar_forget() return 1")            # (nothing left to put it right with)
 PAT, off = 'ROOM_PAT = "^st21_01[67]_MainHall" ', []
-lua("B", PAT + OFF)
+# (the slot's object itself, kept: gone afterwards = the hall really was loaded again, however short the moment was. 2026-12-23: it came
+# back between two of the looks below, 0.1 s apart, and the check failed with everything right.)
+lua("B", """local sc = sdk.call_native_func(sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene")
+HALL_OLD = sc:call("findGameObject(System.String)", "sm90_116_MaskA_00") return tostring(HALL_OLD ~= nil and coop8_alive(HALL_OLD))""")
+unloaded = lua("B", PAT + OFF)
 end = time.time() + 5
 while time.time() < end:
     t = lua("B", NOW)
@@ -110,7 +114,8 @@ while time.time() < end:
     time.sleep(.1)
 lua("B", PAT + ON)
 now, ok = until(lambda n: n["B"].get("case") == "AllSuccessCheck" and n["B"].get("MaskA") == "End", 10)
-check("B's hall loaded again: open, mask A in it", ok and any("MaskA=EndFromSave" in t or "MaskA=None" in t or "case=" not in t for t in off), off)
+gone = lua("B", "return tostring(HALL_OLD ~= nil and not coop8_alive(HALL_OLD))") == "true"
+check("B's hall loaded again: open, mask A in it", ok and gone, f"the old one gone: {gone}; {unloaded}; {off}")
 lua("B", LOUD)
 place("B", "B")
 place("A", "C")

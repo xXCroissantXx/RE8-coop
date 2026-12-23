@@ -1,7 +1,7 @@
 -- t_resync_fast.lua (dev test, instant): answering the friend ("joinsync", as a hello does) sends our whole state
 -- without the game standing still. Its ~180 lines went out one by one, each rewriting coopnet_ev_out.txt and logging
 -- a line, about 4.5 ms a line: the game stopped for about a second whenever a friend joined or came back (2026-12-02).
--- PASS: the answer takes at most 30 ms more than making its lines, and every line is in the file, in order.
+-- PASS: the answer takes at most 30 ms more than making its lines, and every line is in the file CoopNet reads, in order.
 local E = coop8_ev_out
 if not (E and coop8_resync_providers and coop8_event_handlers and fs) then return "FAIL t_resync_fast: no event state" end
 local want = {}
@@ -20,7 +20,11 @@ local t0 = os.clock()
 for _, h in ipairs(coop8_event_handlers) do pcall(h, "joinsync") end   -- as from the friend
 local took = os.clock() - t0
 local got = {}
-for line in (fs.read("coopnet_ev_out.txt") or ""):gmatch("[^\n]+") do
+-- (2026-12-23: in the kept-open file once CoopNet reads that one)
+local K = coop8_link
+local _, inplace = nil, nil
+if K and K.ev_says and K.e then _, inplace = coop8_link_unpack(fs.read(K.names.e) or "") end
+for line in (inplace or fs.read("coopnet_ev_out.txt") or ""):gmatch("[^\n]+") do
     local id, text = line:match("^(%d+)\t(.*)$")
     id = tonumber(id)
     if id and id > mark then got[#got + 1] = { id = id, text = text } end

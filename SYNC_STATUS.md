@@ -639,6 +639,30 @@ owner), jogs when far, teleports when 30 m behind, on another floor or stuck 4 s
 | Bad connection (150 ms lag, +/- 50 ms jitter, 5 percent loss) | Bot-tested with CoopNet's link simulation (`udpSim` in the config, dev only; since 2026-12-02 it sends a packet over 1,200 bytes the reliable way, as Village's Steam does: before, big snapshots went through it as quick packets and their stall never showed on the bots): short drop back as guest 18 s after returning; long catch-up from a Chapter 1 save over 33 s after reaching the host's chapter, 2 m from the host. Lag can make both games say hello twice: the joiner asks for everything twice (harmless). |
 | Long session (90 min, bad connection) | Bot-tested: 8 drops (5 short, 3 long restarts), every join finished as guest beside the host, no mod errors, no crash; game and Lua memory flat (Lua 3 MB). |
 
+## Performance (2026-12-23, v0.6.3)
+Two linked bots at slot 3 in the village, `dev/bottest/profile.py` (A, nothing going on) and `perf_fight.py` (7 lycans out), each on
+fresh games (a second profile in the same game counts A's callbacks twice: the first fight numbers of A were, only B's count):
+
+| whole mod, ms per frame | before | after |
+|---|---|---|
+| quiet, bot A | 2.34 | 1.52 |
+| lycan fight, bot B | 4.61 | 2.26 |
+
+* **Enemies** (2.3 -> 0.6 in the fight): the scene's whole list was read every frame. Now every 0.1 s; between two reads each known enemy
+  is only confirmed (`confirm`: spawn point alive, same body, body alive). Whatever reads `E.live` still scans. Checked against a scan
+  every frame (`snip/_confirm_vs_scan.lua`): a fight with 4 kills and a load with 7 out, 0 kept wrongly.
+* **Doors**: the same (`W.confirm`, scan every 0.5 s).
+* **Events out**: each one opened and rewrote coopnet_ev_out.txt, 5 ms; three in a frame were the 14-18 ms hitches. In place now
+  (coopnet_ev_out.dat, 0.015 ms) once CoopNet says "@O 1"; an older one: the .txt. The .txt keeps a mark of the newest one sent, for a
+  CoopNet started again in the running game (`t_ev_reload.py`: without it all kept lines went out again).
+* **Events in**: at most 4 ms a frame, one at least, in order (`coop8_ev_some`): the world check's repairs take 8-11 ms each (27 ms seen).
+* **Gimmicks**: one look a frame (`coop8_gimmicks_turn`), registers read over two frames, the 30 s re-naming spread (90 calls over 4 ms
+  in 30 s -> 1). **World check**: its groups are kept per census (a 23 ms spike after a join).
+* Left: a single repair of the world check (8-11 ms, after a join), a tree with many props (up to 8 ms, rare).
+* **Tests:** snip/t_enemy_confirm, t_door_confirm, t_look_turns, t_ev_in_place, t_ev_spread; t_ev_reload.py; cstest ev_out_in_place.
+* Run for v0.6.3: both suites 219 of 246, 27 skipped, 0 failed; altar, masks, marks; m_all.sh (11 of 11); three players: fight, and a whole
+  stage (28/28); four: the fight. A stage by four stopped twice as its next area loaded ("Present failed", three different games), as before.
+
 ## Performance (2026-12-22, in v0.5.20)
 
 Bot A, third person, slot 3 in the village, bot B linked, 60 fps, `dev/bottest/profile.py` and `profile_deep.py`:

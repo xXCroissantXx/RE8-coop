@@ -1531,6 +1531,22 @@ coop8_ev_out = coop8_ev_out or { seq = coop8_ev_first_seq(os.time()), lines = {}
 -- second whenever a friend joined or came back (2026-12-02). The file keeps the newest 200 lines, and every line from
 -- the last 2 s: CoopNet looks ~500 times a second and sends each new id once, so a line pushed out before it looked (a
 -- burst of over 200) was never sent. Returns how many went out.
+-- (2026-12-23) That write cost 5 ms of a frame, each time: the lines go in place into a kept-open file (coopnet_ev_out.dat, as the
+-- link's below) once our CoopNet says it reads it: "@O 1" in the head of what it writes for us. An older one doesn't: the .txt.
+function coop8_ev_told(text) return text ~= nil and ("\n" .. text:sub(1, 600)):find("\n@O 1\n", 1, true) ~= nil end
+function coop8_ev_write(text)
+    local K = coop8_link
+    local f = K.ev_says and coop8_link_handle("e")
+    if f then
+        K.en = (K.en or os.time()) + 1                       -- (not from 1: scripts started again would repeat a number)
+        if pcall(function()
+            assert(f:seek("set", 0))
+            assert(f:write(string.format("L %d %d\n", K.en, #text) .. text .. "\nE " .. K.en .. "\n"))
+        end) then return end
+        pcall(f.close, f) K.e = nil
+    end
+    fs.write(K.names.ev_old or "coopnet_ev_out.txt", text)
+end
 function coop8_send_events(texts, why)
     local E, now, n = coop8_ev_out, os.clock(), 0
     E.at = E.at or {}                                   -- when each line was queued (os.clock)
@@ -1552,7 +1568,7 @@ function coop8_send_events(texts, why)
         for i = drop + 1, #E.lines do lines[#lines + 1], at[#lines + 1] = E.lines[i], E.at[i] end
         E.lines, E.at = lines, at
     end
-    fs.write("coopnet_ev_out.txt", table.concat(E.lines, "\n") .. "\n")
+    coop8_ev_write(table.concat(E.lines, "\n") .. "\n")
     if why then log("sent " .. n .. " lines: " .. why) end
     return n
 end
@@ -1656,6 +1672,7 @@ end
 -- asks for those (tests).
 coop8_link = coop8_link or {}
 coop8_link.names = coop8_link.names or { r = "coopnet_rx.dat", w = "coopnet_tx.dat" }
+coop8_link.names.e = coop8_link.names.e or "coopnet_ev_out.dat"
 -- what the file holds -> n, text; nil: not one whole text (yet). Second value then: how many bytes it needs. Pure.
 function coop8_link_unpack(all)
     local n, len, from = all:match("^L (%d+) (%d+)\n()")
@@ -1707,14 +1724,14 @@ function coop8_link_read()
         end)
         local now = os.clock()
         if ok and n and (n ~= K.seen or not K.new_t) then
-            K.seen, K.text, K.new_t, K.old = n, text, now, nil
+            K.seen, K.text, K.new_t, K.old, K.ev_says = n, text, now, nil, coop8_ev_told(text)
         elseif ok and K.text and now - K.new_t > 3 and now - (K.old_t or -100) > 3 then
             -- (review 2026-12-22) nothing new for a while: what if the running CoopNet doesn't use this file (it couldn't open it, or
             -- an older one was put back)? Then it writes the .txt, which one that does deletes: that is read till this one moves.
             K.old_t = now
             local t = fs.read(K.names.old or "coopnet_rx.txt")
             if t and K.old and t ~= K.old then
-                K.text = nil
+                K.text, K.ev_says = nil, false
                 log("the link's kept-open file isn't used by this CoopNet: the older files")
             end
             K.old = t
@@ -2058,6 +2075,22 @@ function coop8_ev_dispatch(text)
     end
     coop8_use(was)
 end
+-- The friend's events not handled yet (evs: { n, text }, oldest first; ack: the newest handled), as many as fit in 4 ms of
+-- this frame, one at least. Returns the ack, and whether some are left for the next frame (2026-12-23: the world check's
+-- repairs take 8-11 ms each, and all that had come were handled at once: 27 ms in one frame).
+function coop8_ev_some(evs, ack, handle, clock)
+    local t0
+    for _, e in ipairs(evs) do
+        if e.n > (ack or 0) then
+            local t = clock()
+            if t0 and (t - t0 >= 0.004 or t < t0) then return ack, true end
+            t0 = t0 or t
+            ack = e.n
+            pcall(handle, e)
+        end
+    end
+    return ack, false
+end
 local function read_rx(now)
     pcall(watch_link, now)
     local text = coop8_link_read()
@@ -2158,12 +2191,9 @@ local function read_rx(now)
         hello_due = "our link restarted"
     end
     coop8_ev_run = keep
-    for _, e in ipairs(evs) do
-        if e.n > (coop8_ev_ack or 0) then
-            coop8_ev_ack = e.n
-            coop8_ev_dispatch(e.text)
-        end
-    end
+    local rest
+    coop8_ev_ack, rest = coop8_ev_some(evs, coop8_ev_ack, function(e) coop8_ev_ack = e.n coop8_ev_dispatch(e.text) end, os.clock)
+    if rest then last_rx_text = nil end                          -- (the same text again next frame, for the others)
 end
 
 -- The offset (owner's friend 2026-12-20: "the lycans animations not being totally sync like they were playing an idle

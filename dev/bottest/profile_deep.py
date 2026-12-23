@@ -81,8 +81,8 @@ local rows, f = {}, math.max(1, DP.frames)
 for k, v in pairs(DP.t) do rows[#rows + 1] = { k, v } end
 table.sort(rows, function(a, b) return a[2] > b[2] end)
 local out = { f .. " frames" }
-for i = 1, math.min(#rows, 90) do local r = rows[i]
-    out[#out + 1] = string.format("%-58s %6.3f ms/frame %8.1f calls/frame  worst %.0f ms", r[1], r[2] * 1000 / f, DP.n[r[1]] / f, DP.mx[r[1]] * 1000) end
+for i = 1, #rows do local r = rows[i] if i <= 90 or (DP.mx[r[1]] or 0) >= 0.005 then
+    out[#out + 1] = string.format("%-58s %6.3f ms/frame %8.1f calls/frame  worst %.0f ms", r[1], r[2] * 1000 / f, DP.n[r[1]] / f, (DP.mx[r[1]] or 0) * 1000) end end
 return table.concat(out, "\n")
 """
 

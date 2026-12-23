@@ -12,7 +12,7 @@ T("not ours", U("") == nil and U("@R 5\n") == nil and U("L x y\n") == nil)
 T("empty text", select(2, U("L 1 0\n\nE 1\n")) == "")
 -- a file of its own: written and read by two handles, as here and in CoopNet
 local K = coop8_link
-local keep = { new_t = K.new_t, old_t = K.old_t, old = K.old, off = K.off, r = K.r, w = K.w, rt = K.rt, wt = K.wt, n = K.n, seen = K.seen, text = K.text, names = K.names, files = coop8_link_files }
+local keep = { new_t = K.new_t, old_t = K.old_t, old = K.old, off = K.off, r = K.r, w = K.w, rt = K.rt, wt = K.wt, n = K.n, seen = K.seen, text = K.text, names = K.names, files = coop8_link_files, says = coop8_link.ev_says }
 fs.write("t_link_a.dat", "") fs.write("t_link_b.dat", "")
 K.r, K.w, K.rt, K.wt, K.names, K.seen, K.text = nil, nil, nil, nil, { r = "t_link_a.dat", w = "t_link_b.dat" }, nil, nil
 local ok, err = pcall(function()
@@ -88,6 +88,7 @@ if K.r then pcall(K.r.close, K.r) end
 if K.w then pcall(K.w.close, K.w) end
 K.new_t, K.old_t, K.old, K.off = keep.new_t, keep.old_t, keep.old, keep.off
 K.r, K.w, K.rt, K.wt, K.n, K.seen, K.text, K.names = keep.r, keep.w, keep.rt, keep.wt, keep.n, keep.seen, keep.text, keep.names
+K.ev_says = keep.says
 if not ok then return "FAIL error: " .. tostring(err) end
 local st = "\n" .. (fs.read("coopnet_status.txt") or "")
 if st:find("\nstate=running") and coop8_in_play() then T("this game's link runs in place", st:find("\nlinkInPlace=1") ~= nil, st:match("linkInPlace=%d")) end
