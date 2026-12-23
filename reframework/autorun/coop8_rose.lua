@@ -284,10 +284,138 @@ local function mask_step()
         end
     end
 end
+-- The altar in the castle's hall (2026-12-23, bots: the three masks shared out). Ch10_PurificationShardCase: the first press zooms in,
+-- shows a message and frees the three slots (Init -> ZoomStart -> InitMessage -> ZoomEnd -> AllSuccessCheck); a mask in each slot
+-- (SetMask -> ... -> End) and it opens by itself (CameraReLerp -> EndItemUseSub -> EndItemUse: the crystal can be taken) -> AllEnd, which
+-- the story waits for. Nothing of the altar was shared, a placed mask left both bags (coop8_items), and each game waits for its own
+-- altar: one player's masks left the friend's altar unfinishable. So its state is told, forward only:
+--   altar <1 open, 2 all three placed, 3 the crystal taken> <the masks placed: "A", "BC"... or "-">
+-- and taken over here without zoom, message or bag: opened (not by the first press: its end frees all three slots again, a placed one
+-- too), a placed mask as after a load (EndFromSave), never in a slot our player is choosing at. All three in, the rest comes by itself.
+local ALTAR, SLOT = "Ch10_PurificationShardCase", { A = "sm90_116_MaskA_00", B = "sm90_117_MaskB_00", C = "sm90_118_MaskC_00" }
+local STAGE = { ZoomEnd = 1, AllSuccessCheck = 1, CameraReLerp = 2, EndItemUseSub = 2, EndItemUse = 2, AllEnd = 3 }
+local PLACED = { SetMask = true, SetMaskZoomEnd = true, CameraReLerp = true, NoneRelerp = true, SetMaskEffect = true, End = true, EndFromSave = true }
+local FREE = { None = true, Init = true, InteractCheck = true, ActiveInteract = true }
+local ALTAR_EVERY = 0.5
+function coop8_rose_altar_say(case, slots)
+    local st = STAGE[case or ""]
+    if not st then return nil end
+    local m = ""
+    for _, k in ipairs({ "A", "B", "C" }) do if PLACED[slots[k] or ""] then m = m .. k end end
+    return st .. " " .. (m ~= "" and m or "-")
+end
+function coop8_rose_altar_merge(want, word)
+    local st, m = tostring(word):match("^([123]) ([ABC%-]+)$")
+    if not st then return want end
+    want = want or { stage = 0 }
+    want.stage = math.max(want.stage, math.tointeger(tonumber(st)))
+    for k in m:gmatch("[ABC]") do want[k] = true end
+    return want
+end
+-- (review 2026-12-23) what a friend who asks is told: ours and what the others told us, placed or not here yet (our hall may not be
+-- loaded, and with three or four only the host answers a guest)
+function coop8_rose_altar_whole(said, want)
+    local w = {}
+    for k, v in pairs(want or {}) do w[k] = v end
+    w = said and coop8_rose_altar_merge(w.stage and w or nil, said) or w
+    if not w.stage or w.stage == 0 then return nil end
+    local m = ""
+    for _, k in ipairs({ "A", "B", "C" }) do if w[k] then m = m .. k end end
+    return w.stage .. " " .. (m ~= "" and m or "-")
+end
+-- The story reads empty for a frame now and then (1 in ~1500): her story is left when it reads so three times in a row
+function coop8_rose_left(readings) return readings >= 3 end
+-- { Case = node, A = node, ... } to set here now, or nil
+function coop8_rose_altar_next(want, case, slots)
+    if not want or not case then return nil end
+    local out = {}
+    if case == "Init" then
+        out.Case = "AllSuccessCheck"
+        for k in pairs(SLOT) do out[k] = want[k] and "EndFromSave" or "InteractCheck" end
+        return out
+    end
+    if case == "EndItemUse" and want.stage == 3 then return { Case = "AllEnd" } end
+    if STAGE[case] ~= 1 then return nil end
+    for k in pairs(SLOT) do if want[k] and FREE[slots[k] or ""] then out[k] = "EndFromSave" end end
+    return next(out) and out or nil
+end
+function R.altar_forget() R.altar_want, R.altar_said, R.altar_t = nil, nil, -100 end
+R.altar_forget()
+-- A friend's word goes with our own jump (a load, a new game, a Restart: once in play we say hello, and the answer brings it back; one that
+-- comes while we load is kept) and with the friend's world; ours with our world. Not whenever we are out of play for a moment: no hello
+-- follows that, and a word waiting for the hall was lost.
+coop8_world_jump_listeners = coop8_world_jump_listeners or {}
+coop8_world_jump_listeners.rose = function()
+    if coop8_rose_gen == GEN then R.altar_want = nil end
+end
+coop8_world_forget = coop8_world_forget or {}
+coop8_world_forget.rose = function(whose)
+    if coop8_rose_gen ~= GEN then return end
+    if whose == "mine" then R.altar_said = nil else R.altar_want = nil end
+end
+-- What the game saves of such a part is the last state its own marker action named, not where its tree is: set past that action, a friend's
+-- mask was saved as an empty slot, with the mask in nobody's bag. The states set here are the ones those actions name.
+local MARK = { EndFromSave = true, AllSuccessCheck = true }
+local function mark_saved(bt, state)
+    if not MARK[state] then return end
+    local go = safe(bt.call, bt, "get_GameObject")
+    local c = go and safe(go.call, go, "getComponent(System.Type)", sdk.typeof("app.PropsBehaviorTreeSave"))
+    if not c or not pcall(c.call, c, "AddPropsBehaviorTreeMarker", state, 0) then log("altar: " .. state .. " not marked for the save") end
+end
+local function tree_of(scene, name)
+    local go = safe(scene.call, scene, "findGameObject(System.String)", name)
+    local bt = go and safe(go.call, go, "getComponent(System.Type)", sdk.typeof("via.behaviortree.BehaviorTree"))
+    if not bt or (safe(bt.call, bt, "getTreeCount") or 0) == 0 then return nil end
+    return bt, safe(bt.call, bt, "getCurrentNodeName", 0)
+end
+local function altar_step(now, ready)
+    if not R.ch10 then R.altar_play = false return end
+    -- a load, the menu: ours is looked at anew from there (the friend's word: see the listeners above)
+    local play = coop8_in_play ~= nil and coop8_in_play() == true
+    if not play and R.altar_play then R.altar_said = nil end
+    R.altar_play = play
+    if not play then return end
+    if now - R.altar_t < ALTAR_EVERY and now >= R.altar_t then return end
+    R.altar_t = now
+    local scene = sdk.call_native_func(sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene")
+    local case_bt, case = tree_of(scene, ALTAR)
+    if not case_bt or not case then return end                      -- (the hall isn't loaded)
+    local bts, slots = { Case = case_bt }, {}
+    for k, name in pairs(SLOT) do bts[k], slots[k] = tree_of(scene, name) end
+    if not (bts.A and bts.B and bts.C) then return end
+    local word = coop8_rose_altar_say(case, slots)
+    if word and word ~= R.altar_said and ready then
+        -- what a friend told is not told back: only what goes past it
+        R.altar_said = word
+        local w = R.altar_want
+        local new = not w or tonumber(word:sub(1, 1)) > w.stage
+        for k in word:sub(3):gmatch("[ABC]") do if not (w and w[k]) then new = true end end
+        if new and coop8_send_event then coop8_send_event("altar " .. word) log("altar: " .. word .. " here, told the friend") end
+    end
+    if not ready then return end
+    local to = coop8_rose_altar_next(R.altar_want, case, slots)
+    if not to then return end
+    local done = {}
+    for _, k in ipairs({ "Case", "A", "B", "C" }) do
+        if to[k] then
+            local ok = pcall(bts[k].call, bts[k], "setCurrentNode(System.String, System.UInt32, via.behaviortree.SetNodeInfo)", to[k], 0, nil)
+            if ok then mark_saved(bts[k], to[k]) end
+            done[#done + 1] = k .. " " .. to[k] .. (ok and "" or " failed")
+        end
+    end
+    log("altar, as the friend's: " .. table.concat(done, ", "))
+end
 local function mold_step(now)
     if now - R.mold_t < MOLD_EVERY and now >= R.mold_t then return end
     R.mold_t = now
-    if not tostring(coop8_current_chapter and coop8_current_chapter()):find("^Chapter10") then R.mold, R.ready = {}, false return end
+    if not tostring(coop8_current_chapter and coop8_current_chapter()):find("^Chapter10") then
+        R.ready, R.empty = false, (R.empty or 0) + 1
+        if not coop8_rose_left(R.empty) then return end
+        R.mold = {}
+        if R.ch10 then R.ch10 = false R.altar_forget() end
+        return
+    end
+    R.ch10, R.empty = true, 0
     local ready = mold_ready()
     if ready and not R.ready then safe(drop_start_marker) end
     R.ready = ready
@@ -303,10 +431,18 @@ local function mold_step(now)
         if w and (now - w > MOLD_WAIT or (ready and coop8_rose_mold_spread(c, "a friend's, waited for it"))) then R.mold_wait[k] = nil end
     end
 end
-if coop8_ev_words then coop8_ev_words(coop8_ev_any, "mold") end
+if coop8_ev_words then coop8_ev_words(coop8_ev_any, "mold altar") end
+coop8_resync_providers = coop8_resync_providers or {}
+coop8_resync_providers[#coop8_resync_providers + 1] = function()
+    if coop8_rose_gen ~= GEN then return nil end
+    local w = coop8_rose_altar_whole(R.altar_said, R.altar_want)
+    return w and { "altar " .. w } or nil
+end
 coop8_event_handlers = coop8_event_handlers or {}
 coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
     if coop8_rose_gen ~= GEN then return end
+    local a = tostring(text):match("^altar (.+)$")
+    if a then R.altar_want = coop8_rose_altar_merge(R.altar_want, a) return end
     local k = tostring(text):match("^mold (%x+)$")
     if not k then return end
     local c = mold_now()[k]
@@ -315,6 +451,7 @@ end
 re.on_frame(function()
     if coop8_rose_gen ~= GEN then return end
     pcall(mold_step, os.clock())
+    pcall(altar_step, os.clock(), R.ready == true)
 end)
 local step_t = -100
 re.on_frame(function()

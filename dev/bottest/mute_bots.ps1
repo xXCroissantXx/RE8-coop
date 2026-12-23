@@ -45,8 +45,8 @@ namespace BotMute {
 }
 '@
 if (-not ([System.Management.Automation.PSTypeName]'BotMute.Mixer').Type) { Add-Type -TypeDefinition $code -Language CSharp }
-$roots = @('c:\re8-coop-test2\', 'c:\re8-coop-test\', 'c:\re8-coop-test3\')   # 2026-11-28: copy A is C:\RE8-coop-test2 (the owner's game is never muted)
-if ($Only -eq 'A') { $roots = @($roots[0]) } elseif ($Only -eq 'B') { $roots = @($roots[1]) } elseif ($Only -eq 'C') { $roots = @($roots[2]) }
+$roots = @('c:\re8-coop-test2\', 'c:\re8-coop-test\', 'c:\re8-coop-test3\', 'c:\re8-coop-test4\')   # 2026-11-28: copy A is C:\RE8-coop-test2 (the owner's game is never muted)
+if ($Only -eq 'A') { $roots = @($roots[0]) } elseif ($Only -eq 'B') { $roots = @($roots[1]) } elseif ($Only -eq 'C') { $roots = @($roots[2]) } elseif ($Only -eq 'D') { $roots = @($roots[3]) }
 $pids = @(Get-CimInstance Win32_Process -Filter "Name='re8.exe'" | Where-Object { $p = $_.ExecutablePath; $p -and ($roots | Where-Object { $p.ToLower().StartsWith($_) }) } | ForEach-Object { [int]$_.ProcessId })
 if ($pids.Count -eq 0) { Write-Output "no Village copies running"; exit 0 }
 $n = [BotMute.Mixer]::SetMuteForPids($pids, -not $Unmute)

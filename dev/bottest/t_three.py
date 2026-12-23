@@ -14,6 +14,8 @@ sys.path.insert(0, HERE)
 os.environ["COOP8_THREE"] = "1"
 import v8bots  # noqa: E402
 
+FOUR = bool(os.environ.get("COOP8_FOUR"))                  # (four games: bash four.sh, COOP8_FOUR=1)
+P, GUESTS = ("ABCD", "BCD") if FOUR else ("ABC", "BC")
 bad = []
 
 
@@ -30,14 +32,14 @@ def check(what, ok, info=""):
 
 POS = "local p = B.player():call('get_Transform'):call('get_Position') return string.format('%.2f %.2f %.2f', p.x, p.y, p.z)"
 for _ in range(40):                              # the two guests' join (the host's chapter, its state) over
-    if all(lua(c, "return tostring(coop8_join_role())") == "guest" for c in "BC"):
+    if all(lua(c, "return tostring(coop8_join_role())") == "guest" for c in GUESTS):
         break
     time.sleep(1)
-WARPS = {"A": (26.0, -34.33, 91.6), "B": (28.0, -34.33, 92.6), "C": (24.5, -34.33, 92.0)}
-for c in "ABC":
+WARPS = {"A": (26.0, -34.33, 91.6), "B": (28.0, -34.33, 92.6), "C": (24.5, -34.33, 92.0), "D": (26.5, -34.33, 93.6)}
+for c in P:
     lua(c, "B.god_on() if BOT_WALK then BOT_WALK.on = false BOT_WALK.follow2 = false end return B.warp(%f, %f, %f)" % WARPS[c])
 time.sleep(4)
-pos = {c: tuple(float(x) for x in lua(c, POS).split()) for c in "ABC"}
+pos = {c: tuple(float(x) for x in lua(c, POS).split()) for c in P}
 print(pos)
 FRIEND = """local s = coop8_friend_pos(os.clock(), %d)
 if not s then return 'none' end
@@ -46,15 +48,15 @@ local b = coop8_ghost_body and coop8_ghost_body()
 coop8_use(was)
 local p = b and b:call('get_Transform'):call('get_Position')
 return string.format('%%.2f %%.2f %%.2f ', s.px, s.py, s.pz) .. (p and string.format('%%.2f %%.2f %%.2f', p.x, p.y, p.z) or 'nobody')"""
-WHO = {"A": {1: "B", 2: "C"}, "B": {1: "A", 2: "C"}, "C": {1: "A", 2: "B"}}
+WHO = {c: dict(enumerate([x for x in P if x != c], 1)) for c in P}
 for c, m in WHO.items():
     for k, w in m.items():
         got = lua(c, FRIEND % (k, k)).split()
         want = pos[w]
         ok = len(got) == 6 and all(abs(float(got[i]) - want[i]) < 0.35 for i in range(3)) and all(abs(float(got[3 + i]) - want[i]) < 0.6 for i in (0, 2))
         check(f"LINK {c} sees {w} as friend {k}, with a body there", ok, " ".join(got) + " want " + str(want))
-roles = {c: lua(c, "return tostring(coop8_join_role()) .. ' ' .. tostring(coop8_enemies_is_host()) .. ' ' .. tostring(coop8_my_id)") for c in "ABC"}
-check("ROLES one host", roles["A"].startswith("host true") and roles["B"].startswith("guest false") and roles["C"].startswith("guest false"), roles)
+roles = {c: lua(c, "return tostring(coop8_join_role()) .. ' ' .. tostring(coop8_enemies_is_host()) .. ' ' .. tostring(coop8_my_id)") for c in P}
+check("ROLES one host", roles["A"].startswith("host true") and all(roles[c].startswith("guest false") for c in GUESTS), roles)
 # events: what each game hears from whom
 SPY = """T3_HEARD = {}
 if not T3_SPY then T3_SPY = true
@@ -63,7 +65,7 @@ return 'ok'"""
 
 
 def spy():
-    for c in "ABC":
+    for c in P:
         lua(c, SPY)
 
 
@@ -72,7 +74,7 @@ def heard(c, pat):
 
 
 spy()
-for c in "AB":
+for c in P.replace("C", ""):
     lua(c, "if coop8_slot_hello[2] then coop8_slot_hello[2].t = nil end return 1")          # (one in 10 s)
 lua("C", "coop8_send_event('modver ' .. coop8_version) coop8_send_event('hello') return 1")
 time.sleep(3)
@@ -83,7 +85,7 @@ spy()
 lua("A", "coop8_send_event(coop8_to(2, 'idrop t3 0 0 0 0 0')) return 1")
 time.sleep(1.5)
 b, c_ = heard("B", "idrop t3"), heard("C", "idrop t3")
-check("ITEMS for one friend alone", b.startswith("0|") and c_.startswith("1|"), b + " / " + c_)
+check("ITEMS for one friend alone", b.startswith("0|") and c_.startswith("1|") and (not FOUR or heard("D", "idrop t3").startswith("0|")), b + " / " + c_)
 # a door C opens
 DOORS = """local o = {}
 for id, d in pairs(coop8_world_doors and coop8_world_doors() or {}) do o[#o + 1] = id .. '=' .. tostring(d) end
@@ -92,9 +94,9 @@ spy()
 r = subprocess.run([sys.executable, "-I", os.path.join(HERE, "run_tests.py"), "C", "t_door_near"], capture_output=True, text=True, timeout=90).stdout
 print("C: " + r[:160])
 time.sleep(1)
-a, b = heard("A", "%d:door "), heard("B", "%d:door ")
-check("DOOR of C's reaches A and B", "PASS" in r and "2:door" in a and "2:door" in b, a[:120] + " / " + b[:120])
-for c in "ABC":
+got = {x: heard(x, "%d:door ") for x in P if x != "C"}
+check("DOOR of C's reaches the others", "PASS" in r and all(("3:door" if x == "D" else "2:door") in v for x, v in got.items()), {x: v[:90] for x, v in got.items()})
+for c in P:
     log = open(os.path.join(v8bots.COPIES[c], "re2_framework_log.txt"), encoding="utf-8", errors="replace").read()
     errs = [l for l in log.splitlines() if "coop8" in l and ("rror" in l) and "no error" not in l]
     check(f"LOG {c} no script errors", not errs, errs[-1][:200] if errs else "")

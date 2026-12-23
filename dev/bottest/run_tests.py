@@ -158,7 +158,7 @@ TESTS = [
     # the host's world for the guest (2026-12-15): the decisions, the copier, the menus; live: t_hostworld_play / _menu / _link.py
     ("t_hostworld_rules", None, 0, None), ("t_hostworld_copy", "THC", 60, None), ("t_hostworld_join", None, 0, None),
     # the guest's co-op save in a real slot (2026-12-16): which slots may be written
-    ("t_coopsave_rules", None, 0, None), ("t_coopsave_rose", None, 0, None), ("t_rose_start", None, 0, None), ("t_mercs_rules", None, 0, None), ("t_hostworld_way", None, 0, None), ("t_menu_slot", None, 0, None), ("t_rose_items", None, 0, None), ("t_kit_rose", None, 0, None), ("t_coopsave_state", None, 0, None), ("t_coopsave_menu", None, 0, None),
+    ("t_coopsave_rules", None, 0, None), ("t_coopsave_rose", None, 0, None), ("t_rose_start", None, 0, None), ("t_altar_rules", None, 0, None), ("t_altar_kept", None, 0, None), ("t_mark_rules", None, 0, None), ("t_mercs_rules", None, 0, None), ("t_hostworld_way", None, 0, None), ("t_menu_slot", None, 0, None), ("t_rose_items", None, 0, None), ("t_kit_rose", None, 0, None), ("t_coopsave_state", None, 0, None), ("t_coopsave_menu", None, 0, None),
     ("t_elements", None, 0, None),
     # a guest with no save at all (2026-12-16); live: t_nosave_join.py
     ("t_nosave_rules", None, 0, None), ("t_nosave_swap", "TNW", 60, None), ("t_nosave_start", None, 0, None), ("t_nosave_retry", None, 0, None), ("t_coopsave_host", None, 0, None), ("t_nosave_words", "TNWO", 10, None),

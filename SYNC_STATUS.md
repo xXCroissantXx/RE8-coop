@@ -893,7 +893,10 @@ Designs: docs/superpowers/specs/2026-12-22-four-players-design.md and 2026-12-22
 slot 1 is the host); the host alone answers for the world. CoopNet 0.90: a session lists only its own version, so v0.5.20 doesn't see it.
 * **Tested with three games** over local links: t_three_start.py (the story from the lobby, 16/16), t_three.py (everyone sees everyone, one host, doors), t_three_fight.py (enemies, somebody leaving).
 * **Shadows of Rose, two games:** t_rose_start / items / doors / lobby / prologue, t_ch10_world, t_ch10_fight, t_other_story.
-* **Not tested:** a fourth game, Steam links between more than two.
+* **Tested with four games** on one PC (2026-12-23, `four.sh` / `four_menu.sh`, COOP8_FOUR=1; the fourth copy: `make_copy2.py`): t_three_start.py
+  25/25 (the story from the lobby, everybody in the host's world), t_three.py (all twelve "sees", one host, one friend's item, doors) and
+  t_three_fight.py (each lycan run by one game, 83 of 84 looks within 1.5 m, a kill in all four, one leaving: the other three go on), 44-46 fps.
+* **Not tested:** Steam links between more than two.
 * **From Rose's story straight to the main one (2026-12-22, `t_rose_place.py`):** you stood at Rose's start, 150 m from the save's
   place. Her chapter start leaves the game's start-place marker set (`PlayerUtility.InitialPositionMarker.IsSet`; the main story's
   start uses it up, hers doesn't), and the next load takes a set marker over the save's place. The mod forgets it on arriving at the
@@ -913,7 +916,30 @@ The castle's story steps, escape countdown (0.1 s apart), mold cores and key ite
 * **Rose's power** on an enemy the friend's game runs did nothing in that game: it came on at full speed in both. It claims the enemy
   now, as a hit does (coop8_enemies_power_on, take_for_us; t_rose_power.py, both ways, 0.4 s).
 * Castle walk 1000 -> 2100 and the boss's steps: every creature in both games, the third power shard stays for each player.
-  Not looked at: putting the masks on the altar (its case was never loaded in the walks), the fights played by hand.
+  Not looked at: the fights played by hand.
+* **The altar in the castle's hall** (2026-12-23, after v0.6.1; `t_rose_altar.py` 6/15 before, 17/17 now; rules: `t_altar_rules`). With the
+  masks shared out, one player's masks left the friend's altar unfinishable: the placed mask went from both bags, but the friend's altar never
+  got it, and each game's story (c10_1_Main 1700) waits for its own altar. The three slots were shared as ordinary props: each press sent the
+  friend's camera to the altar and opened their bag, and after two tries the slot was muted as one that changes by itself. Now the slots are
+  left out of the props (coop8_gimmicks_shared_name), a zoom or an open bag is never sent for any prop (coop8_gimmicks_state_own), and the
+  altar's state is its own event, forward only: `altar <1 open | 2 all in | 3 crystal taken> <masks placed>` (coop8_rose.lua, altar_step). The
+  friend's altar opens without the zoom, shows each mask as after a load, and is left alone at a slot they are choosing at. The altar opens by itself
+  in both once all three are in; the crystal taken by one moves both on. A friend who comes to the hall later gets it from the re-sync.
+  *Kept and saved* (review, the same day; `t_altar_kept`, `t_rose_altar.py` 17/17): the game saves the last state a prop's own marker
+  action named (app.PropsSaveStateMarkerAction -> PropsBehaviorTreeSave), not where its tree is. A friend's mask, set past that action, was
+  drawn but saved as an empty slot, the mask in nobody's bag: the altar lost for good after a save half way. The states set here are now
+  marked too (AddPropsBehaviorTreeMarker). A friend who asks is told what the others told us as well as ours; a friend's word goes with a
+  load, a Restart or their world, no longer with a single empty reading of the story. With a friend still on v0.6.1 the altar can't be shared.
+
+* **A prop taken over from a friend is saved that way too** (2026-12-23, after v0.6.1; `t_marks.py`, `t_marks_slots.py`, `t_mark_rules`; which
+  props: `snip/_marks.lua`, 55 of the 113 saved ones around the village have such a state). The altar's fault in other props: a lever pulled or
+  a gate broken open by the friend stood finished here and was saved as untouched, and the world check, which saw the difference, could not
+  put it right (our copy was already in the state it asked for). Now the state is marked for the save as it is set, and when the world check
+  asks again. The same for key doors (saved as EndFromSave) and item slots with a scene. Other item slots were right: the game's own steps
+  run there. A key door our story hasn't put in place yet no longer swallows the friend's word: it waits.
+  Full run on this code, 2026-12-23 11:29: suites A and B 214 PASS, 27 SKIP, 0 FAIL of 241 each; altar 17/17, masks, props 5/5, slots and doors 5/5.
+  v0.6.2's package: installer checks 94/94, updated a test copy from v0.6.1, menu and lobby tests 10/10. Three games: fight PASS; four:
+  party PASS, fight PASS (once the test no longer picks a lycan that holds a player: the first hit only frees them).
 
 **The lift at the end of 2-1** (`t_elevator.py together | after`, fresh games in 10_2_1). Two faults:
 - *A friend who rode up later was stuck for good.* The story step at the top (`c10_2_2_Main` 50) carries the player on to the mansion
@@ -971,8 +997,16 @@ clock runs, over when all are down or time is up, Restart / Quit the host's, a g
 * **Tested with two games:** all 12 stages from the first shop to the stage's result (t_mercs_whole.py; the ten after the first two by
   `sweep_mercs.sh`, 2026-12-22: 0 fails, started in memory, nothing unlocked), start / Back /
   not ready / no expansion (t_mercs_start, t_mercs_follow), down, all down, time up, restart, quit (t_mercs_end), orbs (t_mercs_things),
-  menus open (t_mercs_menus), money and doors (t_mercs_own). **With three:** t_mercs_three.py, all of The Village.
-* **Not tested:** two real PCs over Steam, a fourth player, playing as Heisenberg or Lady
+  menus open (t_mercs_menus), money and doors (t_mercs_own). **With three:** t_mercs_three.py, all of The Village
+  (28/28 again 2026-12-23). **With four** (`four_mercs.sh start whole leave`, 2026-12-23): all of The Village, start to the stage's result,
+  restart and one leaving, 20/21; the miss is one look at the clocks 3 s after a load (1.3 s apart; 0.10 s when read at one moment later).
+  Waiting at the exit, a pause-menu restart and one getting three others up passed in the longer run.
+* **Four games on one PC run it over:** in four other runs a game stopped while an area loaded. Each time the graphics device was lost first
+  ("Present failed: -7785fffb", 0x887A0005), then the game's drawing code read a resource that was never made (re8+0x4bcdef4 three times, once
+  +0x4bd00b6); no mod code on the stack. One of them was a party of three with the fourth game only standing at the menu, and three games alone
+  pass: it goes with the fourth game on the PC. Why the device was lost isn't known (the card reads full, 15.9 of 16 GB, with three games too).
+  Dumps: ref/crashes/*mercs4*. `snip/_lowtex.lua` (used by the four-game starts) gives back 0.9 GB a game.
+* **Not tested:** two real PCs over Steam, playing as Heisenberg or Lady
   Dimitrescu (not unlocked in the owner's save; their bodies are only seen in the lobby), real fighting for a whole stage (the tests finish areas by script).
 
 ## A lobby per game mode (v0.6.0)

@@ -251,6 +251,18 @@ function coop8_gimmicks_tree_key(id, kind, pressed)
     if kind == "twin" and not pressed then return id .. "#P" end
     return nil
 end
+-- The masks on the altar in Rose's castle (sm90_116/117/118_Mask*_00, each its own item slot with a zoom) are shared as the altar's
+-- state by coop8_rose.lua, not as props (bots 2026-12-23: the friend's camera went to the altar and their bag opened at each press,
+-- and after two tries the slot counted as changing by itself: the placed mask never came over).
+function coop8_gimmicks_shared_name(name)
+    name = tostring(name)
+    return name:find("^sm%d+_") ~= nil and not name:find("^sm90_11[678]_Mask")
+end
+-- A state that is only its own player's: the camera taken to the prop, the bag open to choose an item. Never sent, never taken.
+function coop8_gimmicks_state_own(state)
+    state = tostring(state)
+    return state == "CameraZoom" or state == "ItemUseCheck"
+end
 local function tree_kind(bt, go)
     local tn = safe(function() return bt:get_type_definition():get_full_name() end)
     if tn ~= "via.behaviortree.BehaviorTree" then return "motion" end
@@ -290,7 +302,7 @@ local function read_trees()
             elseif ga then
                 local ok, v = pcall(function()
                     local name = go:call("get_Name")
-                    if not name:match("^sm%d+_") then return false end
+                    if not coop8_gimmicks_shared_name(name) then return false end
                     -- a crate is shared its own way ("crate", below), never as a prop's state: known by its component,
                     -- not by whichever look saw it first (review 2026-11-30: a crate seen first as an interactable went
                     -- out as "fsm ... Broken", and the friend's copy was left whole, empty and unbreakable)
@@ -360,7 +372,7 @@ local function read_regs(out, n)
                     local bt = nil
                     if tgt and id == nil then
                         local name = safe(tgt.call, tgt, "get_Name")
-                        if name and not name:match("^sm%d+_") then id = false
+                        if name and not coop8_gimmicks_shared_name(name) then id = false
                         elseif name then
                             local p = safe(function() return tgt:call("get_Transform"):call("get_Position") end)
                             bt = safe(tgt.call, tgt, "getComponent(System.Type)", sdk.typeof("via.behaviortree.BehaviorTree"))
@@ -415,11 +427,43 @@ local function break_barricade(go, id)
     end
     log(id .. ": barricade broken here too (the friend's kick)")
 end
+-- What the game saves of a prop is the state its tree's marker actions named last (app.PropsSaveStateMarkerAction.EndStateName ->
+-- PropsBehaviorTreeSave), not where its tree is, and many finished states are named by the state BEFORE them (2026-12-23, bots: a lever
+-- pulled by the friend stood at End here and was saved as untouched). Set straight to such a state, it is named here as well.
+local marks_of = {}                -- object name -> the states its tree would save
+local function saved_names(bt, name)
+    if marks_of[name] then return marks_of[name] end
+    local out = {}
+    local ok = pcall(function()
+        for _, nd in ipairs(bt:get_tree(0):get_tree_object():get_nodes()) do
+            for _, a in ipairs(nd:get_actions() or {}) do
+                if a:get_type_definition():get_full_name() == "app.PropsSaveStateMarkerAction" then out[tostring(a:get_field("EndStateName"))] = true end
+            end
+        end
+    end)
+    if ok then marks_of[name] = out end
+    return out
+end
+-- the state to name for the save, or nil. (A key door's tree names EndFromSave as it opens and goes on to End.) Pure.
+function coop8_gimmicks_mark(names, state)
+    if not names or not state then return nil end
+    if names[state] then return state end
+    return state == "End" and names.EndFromSave and "EndFromSave" or nil
+end
+local function mark_saved(bt, id, state)
+    local go = safe(bt.call, bt, "get_GameObject")
+    local c = go and safe(go.call, go, "getComponent(System.Type)", sdk.typeof("app.PropsBehaviorTreeSave"))
+    local own = c and safe(c.get_field, c, "SaveBehaviorTreeComponent")
+    if not own or own:get_address() ~= bt:get_address() then return end          -- (not the tree the game saves)
+    local name = coop8_gimmicks_mark(saved_names(bt, tostring(safe(go.call, go, "get_Name"))), state)
+    if name and not pcall(c.call, c, "AddPropsBehaviorTreeMarker", name, 0) then log(id .. ": " .. name .. " not marked for the save") end
+end
 local function set_state(p, id, state, why)
+    if coop8_gimmicks_state_own(state) then return end                     -- (an older game still sends them)
     if id:sub(-2) == "#P" and not coop8_gimmicks_p_carry(state, p.state) then return end     -- (forward only, no events)
     if p.lic then                    -- a prop's logic tree ("<id>#L", see tree_kind): at rest only, never mid-way here
         local acc = coop8_gimmicks_logic_accept(p.state, state)
-        if acc == "same" then return end
+        if acc == "same" then mark_saved(p.bt, id, state) return end
         if acc ~= "apply" then
             log(id .. ": friend's " .. state .. " not taken (" .. (acc == "busy" and ("ours is at " .. p.state) or "not at rest") .. ")")
             return
@@ -429,6 +473,7 @@ local function set_state(p, id, state, why)
         G.applying[id] = { state = state, t = now }
         G.applying[id:sub(1, -3)] = { state = "-", t = now }     -- its motion tree follows by itself: not sent back
         local ok = pcall(p.bt.call, p.bt, "setCurrentNode(System.String, System.UInt32, via.behaviortree.SetNodeInfo)", state, 0, nil)
+        if ok then mark_saved(p.bt, id, state) end
         G.applied = G.applied + 1
         log(id .. ": " .. p.state .. " -> " .. state .. " (" .. why .. "), ok=" .. tostring(ok))
         -- a kicked barricade (sm83_252_WoodBaricade_00_Break3_00) has both trees: its kick is its logic's (below)
@@ -437,7 +482,7 @@ local function set_state(p, id, state, why)
         end
         return
     end
-    if p.state == state then return end
+    if p.state == state then mark_saved(p.bt, id, state) return end          -- (the world check asks when only the save differs)
     -- never back from a finished state to its own base: the friend's late "Open" took the crest gate here from
     -- Open_PE back to Open (it replayed the opening; bot B 2026-11-29). The gate now opens by its own flow on each
     -- side (item-use slots below), so the two games' "Open" can cross.
@@ -457,6 +502,7 @@ local function set_state(p, id, state, why)
     -- (a prop's puzzle logic, "<id>#P": its motion tree follows by itself, not sent back)
     if id:sub(-2) == "#P" then G.applying[id:sub(1, -3)] = { state = "-", t = os.clock() } end
     local ok = pcall(p.bt.call, p.bt, "setCurrentNode(System.String, System.UInt32, via.behaviortree.SetNodeInfo)", state, 0, nil)
+    if ok then mark_saved(p.bt, id, state) end
     -- only barricades that are kicked down (their tree has KickCheck): the window barricades Ethan puts up himself
     -- (sm83_258, PropsBarricadeWindowAddableParam) also end in "End", meaning boards PLACED (bot B, 2026-11-29)
     if ok and state == "End" and p.go and safe(p.bt.call, p.bt, "hasNode(System.String)", "KickCheck") == true then break_barricade(p.go, id) end
@@ -645,7 +691,8 @@ local function poll_regs(now)             -- the next turn: the registers, then 
         if ap and now - ap.t > APPLY_GUARD then G.applying[id] = nil ap = nil end
         -- (a prop's logic isn't counted: it goes out only after our own player's interaction, never by itself, and a
         -- drawer opened and shut twice is 8 changes)
-        if was ~= nil and was ~= p.state and not ap and not G.muted[id] and not p.lic then
+        local own = coop8_gimmicks_state_own(p.state)
+        if was ~= nil and was ~= p.state and not ap and not G.muted[id] and not p.lic and not own then
             local h = G.flips[id] or {}
             h[#h + 1] = now
             while #h > 0 and now - h[1] > 30 do table.remove(h, 1) end
@@ -655,7 +702,7 @@ local function poll_regs(now)             -- the next turn: the registers, then 
         if p.lic then                       -- a prop's logic: only at rest, after our own player's interaction
             if me == nil then me = our_player() or false end
             if me then logic_look(id, p, me, now) end
-        elseif was ~= nil and was ~= p.state and not ap and not G.muted[id] and (not G.pending[id] or G.pending_sync[id]) and steady
+        elseif was ~= nil and was ~= p.state and not own and not ap and not G.muted[id] and (not G.pending[id] or G.pending_sync[id]) and steady
             and (id:sub(-2) ~= "#P" or coop8_gimmicks_p_carry(p.state, nil)) then
             G.pending[id], G.pending_sync[id] = nil, nil                    -- (a re-sync line still waiting: ours is newer)
             if coop8_send_event then coop8_send_event("fsm " .. id .. " " .. p.state:gsub("%s", "_")) G.sent = G.sent + 1 end
@@ -724,6 +771,7 @@ function coop8_gimmicks_event_for(c, shared)
     local name = safe(go.call, go, "get_Name")
     local p = safe(function() return go:call("get_Transform"):call("get_Position") end)
     if not (name and p) or not name:match("^sm%d+_") then return nil end
+    if not coop8_gimmicks_shared_name(name) then return false end          -- (the altar's masks: coop8_rose.lua's)
     local id = string.format("%s@%.1f,%.1f,%.1f", name:gsub("%s", "_"), p.x, p.y, p.z)
     if safe(go.call, go, "getComponent(System.Type)", box) then
         if not coop8_gimmicks_crate_shared(id) then return false end
@@ -1201,6 +1249,7 @@ local function end_slot(id, s, why)
     if safe(s.bt.call, s.bt, "hasNode(System.String)", "End") ~= true then return true end
     G.slot_applying[id] = os.clock()
     local ok = pcall(s.bt.call, s.bt, "setCurrentNode(System.String, System.UInt32, via.behaviortree.SetNodeInfo)", "End", 0, nil)
+    if ok then mark_saved(s.bt, id, "End") end
     log(string.format("item slot %s: ended here too (%s): %s -> End, ok=%s", id, why, tostring(s.node), tostring(ok)))
     return ok
 end
@@ -1333,7 +1382,7 @@ local function keydoors_now()
                     local pos = tr:call("get_Position")
                     local id = string.format("%s@%.1f,%.1f,%.1f", name:gsub("%s", "_"), pos.x, pos.y, pos.z)
                     out[id] = { bt = bt, node = tostring(safe(bt.call, bt, "getCurrentNodeName", 0)),
-                        door = go:call("getComponent(System.Type)", sdk.typeof("app.DoorBehavior")) }
+                        door = go:call("getComponent(System.Type)", sdk.typeof("app.DoorBehavior")), live = go:call("get_Update") }
                     return
                 end
             end
@@ -1342,10 +1391,13 @@ local function keydoors_now()
     return out
 end
 local function end_keydoor(id, k, why)
-    if k.node == "End" then return true end
+    if k.node == "End" then mark_saved(k.bt, id, "End") return true end
+    -- (our story hasn't put this door in place yet: its tree takes nothing, so the word waits; bots 2026-12-23)
+    if k.live == false then return false end
     G.kd_applying[id] = os.clock()
     if safe(k.door.call, k.door, "IsLocked") == true then pcall(k.door.call, k.door, "SetInnerLock", false, false, false) end
     local ok = pcall(k.bt.call, k.bt, "setCurrentNode(System.String, System.UInt32, via.behaviortree.SetNodeInfo)", "End", 0, nil)
+    if ok then mark_saved(k.bt, id, "End") end
     log(string.format("key door %s: used here too (%s): %s -> End, ok=%s", id, why, k.node, tostring(ok)))
     return ok
 end

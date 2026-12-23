@@ -1,4 +1,4 @@
-# village-coop v0.6.1 (test build): play Resident Evil Village together
+# village-coop v0.6.2 (test build): play Resident Evil Village together
 
 An online co-op prototype for **Resident Evil Village on Steam**, over Steam (no port forwarding). You and up
 to three friends each run your own game; the mod keeps the games one world. The main story, Shadows of Rose and The
@@ -127,7 +127,7 @@ on the story.
 Rose**. Everyone plays as Rose. A new story starts for all of you in the same chapter and difficulty; when the host continues a
 save, the guests come into the host's world with a copy of the host's bag. Enemies, supplies, key items and doors are shared;
 flasks, weapons and weapon parts are each your own. The masks can be shared out between you, and two of you in the lift ride it
-together. Not checked in co-op yet: putting the masks on the altar, and her fights played by real people.
+together. The altar takes the masks from whoever carries them. Not checked in co-op yet: her fights played by real people.
 
 **The Mercenaries together** (needs the Winters' Expansion, for everyone): in the lobby the host sets
 **What to play** to **The Mercenaries** and picks the stage. The lobby then shows that mode's own characters: everyone picks one
@@ -167,12 +167,12 @@ Works on **Windows** and on **Linux / SteamOS (Steam Deck)** through Proton. A W
 can play together: the connection goes through Steam either way.
 
 > **This is a test build.** Everything above has been tested with two copies of the game on one PC (a bot as the
-> friend), and earlier versions in playtests by two real players (the latest on 2026-12-19), whose fixes are in this build.
-> Three players, Shadows of Rose and The Mercenaries have only been tested with copies of the game on one PC; four players
-> haven't been tried at all. Sessions (v0.4) were tested on one Steam account: hosting each kind, Steam's public list, the pages,
-> both games starting together (over the test link). A second player joining a session through Steam needs two
-> accounts and is the next thing to try. Not shared yet: bosses' fights checked by eye, the merchant and upgrades (each your own).
-> A first-person player doesn't get the third-person-only cutscenes.
+> friend), and earlier versions in playtests by two real players (the latest on 2026-12-19), whose fixes are in this
+> build. Three and four players, Shadows of Rose and The Mercenaries have only been tested with copies of the game on
+> one PC. Sessions (v0.4) were tested on one Steam account: hosting each kind, Steam's public list, the pages, both
+> games starting together (over the test link). A second player joining a session through Steam needs two accounts and
+> is the next thing to try. Not shared yet: bosses' fights checked by eye, the merchant and upgrades (each your own). A
+> first-person player doesn't get the third-person-only cutscenes.
 
 ## What you both need
 
@@ -188,9 +188,9 @@ can play together: the connection goes through Steam either way.
 ## Install or update on Windows
 
 1. Close the game.
-2. Download **village-coop-v0.6.1.zip** from the release page, right-click it > **Extract All...** > Extract.
+2. Download **village-coop-v0.6.2.zip** from the release page, right-click it > **Extract All...** > Extract.
    (Install.cmd doesn't work from inside the zip: it says so if you try.)
-3. In the window that opens, open the **village-coop-v0.6.1** folder and double-click **Install.cmd**. It:
+3. In the window that opens, open the **village-coop-v0.6.2** folder and double-click **Install.cmd**. It:
    - finds Resident Evil Village in your Steam libraries;
    - installs **REFramework** (the tested nightly-01480 build, in the zip's `bundled` folder; each file's SHA-256 is
      checked before use);
@@ -206,7 +206,7 @@ can play together: the connection goes through Steam either way.
 4. Start the game from Steam. **The first start takes a few minutes longer** while REFramework sets itself up.
 
 **Updating:** download the new version's zip and do the same (Extract All, then Install.cmd). It shows
-"Updating village-coop v0.6.0 -> v0.6.1", replaces the old files and keeps your settings. You both need the same
+"Updating village-coop v0.6.1 -> v0.6.2", replaces the old files and keeps your settings. You both need the same
 version.
 
 ## Install or update on Linux / SteamOS (Steam Deck)
@@ -214,7 +214,7 @@ version.
 1. Close the game. On a Steam Deck, switch to **Desktop Mode** (Steam button > Power > Switch to Desktop).
 2. Start the game once from Steam and quit at the title screen if you never played it on this machine (this makes
    the game's Proton folder).
-3. Download **village-coop-v0.6.1-linux.tar.gz** from the release page, extract it anywhere (on the Deck:
+3. Download **village-coop-v0.6.2-linux.tar.gz** from the release page, extract it anywhere (on the Deck:
    right-click > Extract > Extract archive here), open a terminal in the extracted folder (Konsole: right-click in
    the folder > Open Terminal Here) and run:
 

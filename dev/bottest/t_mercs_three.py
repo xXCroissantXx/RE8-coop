@@ -5,7 +5,9 @@ os.environ["COOP8_THREE"] = "1"
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from t_mercs_end_lib import *  # noqa: E402,F401,F403
 PARTS = sys.argv[1:] or ["start", "exit", "pause", "down", "whole", "leave"]
-CS, HOST, GUESTS = "ABC", "A", "BC"
+FOUR = bool(os.environ.get("COOP8_FOUR"))              # (four games at the menu: bash four_menu.sh, COOP8_FOUR=1)
+CS, HOST, GUESTS = ("ABCD", "A", "BCD") if FOUR else ("ABC", "A", "BC")
+LAST, FIRST = CS[-1], CS[:-1]
 MENU = "return tostring(coop8_mercs_menu())"
 GO = "return tostring(coop8_mercs.go and coop8_mercs.go.phase or coop8_mercs.run and 'in')"
 same = lambda r: len({s.run for s in r}) == 1 and len({s.floor for s in r}) == 1
@@ -23,15 +25,15 @@ if "start" in PARTS:
     for c in CS: loads_on(c)
     lua("A", ms.TITLE_OFF); lua("A", "local g = MU('GameFlowManager') g:call('requestLoad', 0) g:call('StartMercenaries') return ''")
     ok = answer_boxes(GUESTS, lambda: all(lua(c, GO) in ("pick", "load") for c in GUESTS), 50)
-    check("both guests are taken along", ok, [lua(c, GO) for c in GUESTS]); time.sleep(2.3)
+    check("every guest is taken along", ok, [lua(c, GO) for c in GUESTS]); time.sleep(2.3)
     for c in GUESTS: press(c, "GUIRogueCharacterSelect")
     r = until(CS, lambda s: s.flow == 17 and s.play, 45)
-    check("three in one shop, one run", all(s.flow == 17 for s in r) and same(r), r)
+    check("all in one shop, one run", all(s.flow == 17 for s in r) and same(r), r)
 if "exit" in PARTS:
     time.sleep(3)
-    for c in "AB": lua(c, LEAVE)
-    time.sleep(3); r = [S(c) for c in CS]; check("two at the exit wait for the third", all(s.flow == 17 for s in r), r)
-    lua("C", LEAVE); r = until(CS, lambda s: s.flow == 1, 20); check("the third comes: all in the area", all(s.flow == 1 for s in r) and same(r), r)
+    for c in FIRST: lua(c, LEAVE)
+    time.sleep(3); r = [S(c) for c in CS]; check("the ones at the exit wait for the last", all(s.flow == 17 for s in r), r)
+    lua(LAST, LEAVE); r = until(CS, lambda s: s.flow == 1, 20); check("the last comes: all in the area", all(s.flow == 1 for s in r) and same(r), r)
 if "pause" in PARTS:
     # (review 2026-12-22) the host's Restart from the pause menu in the middle of an area: nobody runs ahead of the others in the first shop
     b4 = S("A").run; lua("A", RESTART); r = until(CS, lambda s: s.flow == 17 and s.floor == 0 and s.play and s.run != b4, 30)
@@ -42,17 +44,17 @@ if "pause" in PARTS:
 if "down" in PARTS:
     left = min(S(c).left or 0 for c in CS)
     if left > 171: time.sleep(left - 171)
-    for c in "BC":
+    for c in GUESTS:
         lua(c, "B.god_off() coop8_revive.no_revive = true return 1"); time.sleep(.3)
         for _ in range(12):
             if lua(c, "return tostring(coop8_revive.downed)") == "true": break
             lua(c, KILL); time.sleep(.7)
     time.sleep(3); r = [S(c) for c in CS]
     d = [lua(c, "return tostring(coop8_revive.downed)") for c in CS]
-    check("two down, one standing: the run goes on", d == ["false", "true", "true"] and all(s.flow == 1 for s in r), (d, r))
-    for c in "BC": lua(c, "coop8_revive.no_revive = nil return 1")
-    for c in "BC":
-        x = lua("A", f"local s = coop8_friend_pos(os.clock(), {1 if c == 'B' else 2}) if not s then return 'none' end return tostring(B.warp(s.px + 0.7, s.py + 0.1, s.pz))")
+    check("one standing: the run goes on", d == ["false"] + ["true"] * len(GUESTS) and all(s.flow == 1 for s in r), (d, r))
+    for c in GUESTS: lua(c, "coop8_revive.no_revive = nil return 1")
+    for c in GUESTS:
+        x = lua("A", f"local s = coop8_friend_pos(os.clock(), {GUESTS.index(c) + 1}) if not s then return 'none' end return tostring(B.warp(s.px + 0.7, s.py + 0.1, s.pz))")
         up = till(c, "return tostring(coop8_revive.downed)", lambda r: r == "false", 12); check(f"the host gets {c} up", up == "false", (up, x[:60]))
     for c in CS: lua(c, "return B.god_on()")
 if "whole" in PARTS:
@@ -71,22 +73,22 @@ if "whole" in PARTS:
             if not check(f"into area {r[0].floor}", all(s.flow == 1 for s in r) and same(r), r): break
         else:
             time.sleep(3); t = [S(c).left for c in CS]; check("one clock", max(t) - min(t) < 1.0, t)
-            c = CS[who % 3]; who += 1; lua(c, GOAL); r = until(CS, lambda s: s.flow in (7, 12), 15)
+            c = CS[who % len(CS)]; who += 1; lua(c, GOAL); r = until(CS, lambda s: s.flow in (7, 12), 15)
             if not check(f"{c} finishes it for all", all(s.flow in (7, 12) for s in r), r): break
             time.sleep(1); t = [lua(c, TOTAL) for c in CS]; check("one score", len(set(t)) == 1, t)
             for c in CS:
                 if S(c).flow == 7: lua(c, NEXT)
             time.sleep(1.5)
-    r = until(CS, lambda s: s.flow == 12, 15); check("the stage's result for all three", all(s.flow == 12 for s in r), r)
+    r = until(CS, lambda s: s.flow == 12, 15); check("the stage's result for all", all(s.flow == 12 for s in r), r)
 if "leave" in PARTS:
     if S("A").flow == 12:
         time.sleep(5); b4 = S("A").run; menu_call("A", RESTART); boxes_ok(CS, lambda: all(S(c).flow == 17 and S(c).run != b4 for c in CS), 35)
-    r = until(CS, lambda s: s.flow == 17 and s.play, 30); check("the host restarts: all three again", all(s.flow == 17 for s in r) and same(r), r)
+    r = until(CS, lambda s: s.flow == 17 and s.play, 30); check("the host restarts: all again", all(s.flow == 17 for s in r) and same(r), r)
     time.sleep(3)
-    for c in "AB": lua(c, LEAVE)
-    time.sleep(2); lua("C", QUIT); r = until("AB", lambda s: s.flow == 1, 25)
-    check("one quits: the two at the exit go on", all(s.flow == 1 for s in r) and same(r), r)
-    check("and the third is at the mode's menu", till("C", MENU, lambda r: r == "true", 20) == "true")
-for c in "C":
-    e = lua(c, "return tostring(coop8_mercs.err)"); check("no step error in C", e == "nil", e)
+    for c in FIRST: lua(c, LEAVE)
+    time.sleep(2); lua(LAST, QUIT); r = until(FIRST, lambda s: s.flow == 1, 25)
+    check("one quits: the ones at the exit go on", all(s.flow == 1 for s in r) and same(r), r)
+    check("and that one is at the mode's menu", till(LAST, MENU, lambda r: r == "true", 20) == "true")
+for c in LAST:
+    e = lua(c, "return tostring(coop8_mercs.err)"); check("no step error in " + c, e == "nil", e)
 end("TM3")

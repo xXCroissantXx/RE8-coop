@@ -33,6 +33,10 @@ COPIES = {"A": {"dir": v8bots.TEST_GAME2, "port": 27973, "peer": 27974},
 if "C" in v8bots.COPIES:                   # three games (COOP8_THREE): A is friend 1 of both others
     COPIES["A"]["more"], COPIES["B"]["more"] = [27975], [27975]
     COPIES["C"] = {"dir": v8bots.COPIES["C"], "port": 27975, "peer": 27973, "more": [27974]}
+if "D" in v8bots.COPIES:                   # four (COOP8_FOUR)
+    for _c in "ABC":
+        COPIES[_c]["more"] = COPIES[_c]["more"] + [27976]
+    COPIES["D"] = {"dir": v8bots.COPIES["D"], "port": 27976, "peer": 27973, "more": [27974, 27975]}
 IDLE_NEEDED = 60.0
 SAVES_BEFORE = os.path.join(HERE, "saves_before.json")
 

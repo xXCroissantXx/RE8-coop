@@ -20,8 +20,10 @@ TEST_GAME = r"C:\RE8-coop-test"
 TEST_GAME2 = r"C:\RE8-coop-test2"
 # 2026-11-28: both copies are private test copies; the owner's Steam install (STEAM_GAME) is not a bot any more
 COPIES = {"A": TEST_GAME2, "B": TEST_GAME}
-if os.environ.get("COOP8_THREE"):          # a third game (2026-12-22, parties of up to 4: three.sh)
+if os.environ.get("COOP8_THREE") or os.environ.get("COOP8_FOUR"):          # a third game (2026-12-22, parties of up to 4: three.sh)
     COPIES["C"] = r"C:\RE8-coop-test3"
+if os.environ.get("COOP8_FOUR"):           # and a fourth (2026-12-23: four.sh)
+    COPIES["D"] = r"C:\RE8-coop-test4"
 STEAM_USERDATA = r"C:\Program Files (x86)\Steam\userdata"
 
 

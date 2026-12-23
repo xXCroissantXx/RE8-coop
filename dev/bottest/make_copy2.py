@@ -9,7 +9,7 @@ past runs. Nothing is written outside C:\\RE8-coop-test2; the Steam install and 
 """
 import os, shutil, sys
 
-SRC, DST = r"C:\RE8-coop-test", sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] == r"C:\RE8-coop-test3" else r"C:\RE8-coop-test2"
+SRC, DST = r"C:\RE8-coop-test", sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] in (r"C:\RE8-coop-test3", r"C:\RE8-coop-test4") else r"C:\RE8-coop-test2"
 SKIP_NAMES = {"re2_framework_log.txt", "re2_framework_log.prev.txt", "reframework_crash.dmp",
               "coop8_req.lua", "coop8_resp.txt", "coop8_run.lua", "coop8_run_out.txt", "coopnet_rx.txt",
               "coopnet_tx.txt", "coopnet_status.txt", "coopnet_ev_out.txt", "coop8_ladder_watch.txt",
