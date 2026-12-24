@@ -1,13 +1,15 @@
 """t_boss_tour.py (dev test, two bots, linked): the host stepped through a chapter's main story (its scenes skipped the game's way), the
 guest following; every boss that wakes on the way (the human and the mutated Dimitrescu, her daughters, Angie, Urias, Sturm...) is
 checked once: same place, each player's hit counts in both games.
-    python -I t_boss_tour.py <slot4|Chapter2_3|...> [minutes]        (RESUME=1: on from where both games stand)"""
-import sys
+    python -I t_boss_tour.py <slot4|Chapter2_3|Chapter10_3|...> [minutes]        (RESUME=1: on from where both games stand; FULL=1: every
+boss is beaten in normal hits of both, t_phases.py)"""
+import os, sys
 from os.path import abspath, dirname
 sys.path.insert(0, dirname(abspath(__file__)))
 from t_boss import *  # noqa: F401,F403
 
-BOSS = r"em(1000|1040|106\d|1230|126\d|130\d|1310|1320|1370|1380)"
+BOSS = os.environ.get("BOSS") or r"em(1000|1040|106\d|1230|126\d|1290|130\d|1310|1320|1370|1380|1600|1800|1900)"
+FULL = os.environ.get("FULL")
 AWAKE = """coop8_enemies.validate(os.clock()) local o = {} for id, e in pairs(coop8_enemies.tracked) do local ok, r = pcall(function()
   local p = e.go:call('get_Transform'):call('get_Position') return e.go:call('get_DrawSelf') == true and p.y > -90 and not e.dead end)
   if ok and r then o[#o + 1] = id end end return table.concat(o, ' ')"""
@@ -17,8 +19,25 @@ def awake_bosses(c):
     return [i for i in lua(c, AWAKE).split() if re.search("/" + BOSS, i)]
 
 
-def look(i):
+def there(ch):
+    """both in the chapter: the host's saved world for slot4, else each at its start (Shadows of Rose: ch10_pair.py)"""
+    if ch == "slot4":
+        return meet(ch)
+    if ch.startswith("Chapter10"):
+        import ch10_pair
+        return ch10_pair.pair(ch)
+    import main_pair
+    return main_pair.pair(ch)
+
+
+def look(i, flow=None):
     n = i.split("/")[-1]
+    if FULL and flow:
+        import t_phases
+        b = see("B", i)
+        go((b["x"], b["y"], b["z"])); time.sleep(4)
+        t_phases.play_out(n, i, flow)
+        return True
     a, b = both(i)
     go((b["x"], b["y"], b["z"])); time.sleep(4)
     far, runs = [], set()
@@ -46,11 +65,11 @@ def look(i):
 
 
 def tour(ch, minutes):
-    if not check(ch + ": both games there", bool(os.environ.get("RESUME")) or meet(ch)):
+    if not check(ch + ": both games there", bool(os.environ.get("RESUME")) or (there(ch) if FULL else meet(ch))):
         return
     for c in "AB":
         lua(c, open(join(HERE, "story_lib.lua"), encoding="utf-8").read())
-    flow = next((f.split("=")[0] for f in state("B")["flows"].split() if f.split("=")[0] == f"c0{(ch if ch != 'slot4' else 'Chapter2_2')[7:]}_Main"), None)
+    flow = next((f.split("=")[0] for f in state("B")["flows"].split() if f.split("=")[0] == (("c0" if not ch.startswith("Chapter10") else "c") + (ch if ch != "slot4" else "Chapter2_2")[7:] + "_Main")), None)
     seen, t, last, hold, stuck = {}, time.time(), None, time.time(), 0
     while time.time() - t < minutes * 60 and flow:
         if not alive_now():
@@ -69,7 +88,7 @@ def tour(ch, minutes):
         new = [i for i in here if seen.get(i) != "ok" and seen.get(i, 0) < 2]
         if new:
             print("  awake:", new[0], flush=True)
-            seen[new[0]] = "ok" if look(new[0]) else seen.get(new[0], 0) + 1
+            seen[new[0]] = "ok" if look(new[0], flow) else seen.get(new[0], 0) + 1
             continue
         if time.time() - hold > 7:
             lua("B", f'return SR.send_next("{flow}")'); stuck += 1; hold = time.time()

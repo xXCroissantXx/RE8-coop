@@ -7,6 +7,8 @@
 -- (SaveLoadManager.PreApplySaveData) its records are changed for the host's: the game builds the host's world by itself.
 --   * the guest keeps its own bag, Lei, item box, files, recipes, tutorials and play records, as they are at that moment
 --     (KEEP), and its health, weapon and upgrades (MINE); unless the host plays somebody with another bag (Chris);
+--   * with its own bag go its own pick-ups (2026-12-23): a supply, weapon or treasure only the host has taken still lies
+--     there for the guest, one the guest has taken is gone (coop8_hostworld_item). Key items are the host's;
 --   * while in the host's world (W.borrowed) no save slot of the guest is written: an autosave runs as usual but its last
 --     step, SaveLoadManager.SaveViaStart, is skipped for a game slot, and the typewriter doesn't open. The system save
 --     (options, challenges, unlocks: no world in it) goes on. It ends when the guest loads a save of its own (read from
@@ -621,6 +623,15 @@ local INVENTORY, PLAYER = "app.InventoryManager.SaveData", "app.PlayerInfo_SaveS
 local ROSE_PLAYER, MINE_ROSE = "app.Ch10PlayerInfoHolder.Ch10PlayerInfo_SaveSection", { "SaveCurrentESPEnergy", "SaveESPPowerUPItemNum" }      -- (Rose: her flasks' upgrades)
 local MINE = { "SaveEquipWpRight", "SaveHealth", "SaveEquipWpRightPl2000", "SaveHealthPl2000", "SaveHealth1Custom", "SaveHealth2Custom",
     "SaveHealth3Custom", "SaveGuard1Custom", "SaveGuard2Custom", "SaveAgility1Custom" }
+local ITEM = "app.Spawn.SaveDataSection_ItemSpawnInfo"        -- one item lying in the world: taken or not
+-- Whose record of it goes in: own = each player's own kind (coop8_items_mine); mine, hosts = picked up in that world (nil: no
+-- record, never there). -> "host", "mine", or "new" (none: it lies there as in a new game). Pure.
+function coop8_hostworld_item(own, mine, hosts)
+    if not own or mine == hosts then return "host" end
+    if mine == nil then return hosts and "new" or "host" end
+    return "mine"
+end
+local function item_key(s) return tostring(s:get_field("SaveGuid"):call("ToString()")) end
 local LOW_HEALTH = 500.0         -- not given back with less (the copy made as we went down has none)
 local function name(o) return o:get_type_definition():get_full_name() end
 local function lines_of(text)
@@ -634,7 +645,7 @@ local function capture_mine()
     local out = {}
     for _, s in ipairs(secs) do
         local n = name(s)
-        if KEEP[n] or n == PLAYER or n == ROSE_PLAYER then out[#out + 1] = s end
+        if KEEP[n] or n == PLAYER or n == ROSE_PLAYER or n == ITEM then out[#out + 1] = s end
     end
     W.mine = table.concat((coop8_hostworld_write(out)), "\n")
     pcall(list.call, list, "Clear")
@@ -719,8 +730,24 @@ local function swap(last)
     local whose = coop8_hostworld_whose_bag(mine[INVENTORY] and mine[INVENTORY]:get_field("activeInventoryHash"),
         hosts[INVENTORY] and hosts[INVENTORY]:get_field("activeInventoryHash"))
     local new, kept = {}, 0
+    local met = {}
+    local taken, theirs = nil, 0                         -- our own pick-ups, with our own bag only
+    if whose == "mine" and coop8_items_mine then
+        taken = {}
+        for _, s in ipairs(own) do if name(s) == ITEM then local k = safe(item_key, s) if k then taken[k] = s end end end
+    end
     for _, s in ipairs(secs) do
         local n = name(s)
+        if taken and n == ITEM then
+            local k = safe(item_key, s)
+            local m = k and taken[k]
+            if k then met[k] = true end
+            local use = k and coop8_hostworld_item(safe(coop8_items_mine, s:get_field("ItemIDHash")) == true, m and m:get_field("IsCompleted"),
+                s:get_field("IsCompleted")) or "host"
+            if use ~= "host" then theirs = theirs + 1 end
+            if use == "mine" then s = m elseif use == "new" then s = nil end
+        end
+        if s then
         local k = KEEP[n]
         if k and mine[n] and (whose == "mine" or not k.bag) then s, kept = mine[n], kept + 1
         elseif n == PLAYER and mine[n] and whose == "mine" then
@@ -735,6 +762,12 @@ local function swap(last)
             end
         end
         new[#new + 1] = s
+        end
+    end
+    for k, m in pairs(taken or {}) do                    -- (picked up where the host has never been: no record of theirs)
+        if not met[k] and m:get_field("IsCompleted") == true and safe(coop8_items_mine, m:get_field("ItemIDHash")) == true then
+            new[#new + 1], theirs = m, theirs + 1
+        end
     end
     for n in pairs(KEEP) do if mine[n] and not hosts[n] then new[#new + 1], kept = mine[n], kept + 1 end end
     local was = list:call("get_Count")                    -- all of it is built: only now the loaded list is touched
@@ -747,8 +780,8 @@ local function swap(last)
     else ok, lost = coop8_hostworld_refill(list, new) end
     if not ok then error(lost and "lost" or "the loaded list didn't take it", 0) end
     W.swaps = W.swaps + 1
-    log(string.format("the host's world goes in: %d records for our %d, %d kept (%s bag), %.0f ms", #new, was, kept,
-        whose == "mine" and "our" or "the host's", (os.clock() - t0) * 1000))
+    log(string.format("the host's world goes in: %d records for our %d, %d kept (%s bag), %d items by our own pick-ups, %.0f ms", #new, was, kept,
+        whose == "mine" and "our" or "the host's", theirs, (os.clock() - t0) * 1000))
 end
 -- A load of a save slot is about to be applied (its records are read, nothing is made of them yet).
 local function on_load()

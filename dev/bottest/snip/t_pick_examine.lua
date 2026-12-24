@@ -43,7 +43,8 @@ local im = sdk.get_managed_singleton("app.InventoryManager")
 local h = safe(im.call, im, "get_histories")
 local HELD = 2328275556                       -- (the truck key bundle: bot B held it once; an "ever" re-sync adds nothing)
 if not (h and safe(h.call, h, "Contains", HELD) == true) then return "SKIP this game never held " .. HELD end
-if not coop8_share_supplies then return "SKIP supplies are each player's own here" end
+local SHARE = coop8_share_supplies          -- (each player's own since 2026-12-23: shared for this test)
+coop8_share_supplies = true
 local function dispatch(text) for _, hd in ipairs(coop8_event_handlers or {}) do pcall(hd, text) end end
 local function queued()
     for _, q in ipairs(I.inv_queue or {}) do if q.item == HELD and q.why == "re-sync" then return true end end
@@ -58,6 +59,7 @@ dispatch(string.format("ipick %s %d 1", S, SITEM))
 dispatch(string.format("ikey = %d 1", HELD))
 local function finish(r)
     coop8_items_test_examining = nil
+    coop8_share_supplies = SHARE
     if RULE ~= "" then r = "FAIL " .. RULE .. "live: " .. r end
     TPX2.result = r
 end

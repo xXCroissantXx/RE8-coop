@@ -1359,9 +1359,12 @@ local function join_started(now)
 end
 -- the start waiting for a screen over the main menu: done when it closes, dropped after DEFER_MAX s, on leaving the
 -- session or once playing
-local function auto_menu_step(now)
+local function auto_menu_step()
     local A = L.auto_menu
     if not A then return end
+    -- the clock read here, as in deferred_step below: the way may have been noted later in this same frame (bots 2026-12-24: it was given
+    -- up at once then, one time in three, and the host's next start was ignored)
+    local now = os.clock()
     if coop8_session().state ~= "joined" or now - A.t > AUTO_MENU_MAX or now < A.t then
         L.auto_menu = nil
         log("the host's new game: not back at the main menu in time, given up")
@@ -1390,6 +1393,7 @@ local function auto_menu_step(now)
     if A.wait then log("back at the main menu, ready for " .. A.host .. "'s next start") return end
     follow_start(A.kind or "new", A.host, A.what .. " (back at the main menu)", A.doing or "started a new game", A.params)
 end
+L.auto_step = auto_menu_step      -- (dev test t_auto_menu_clock)
 local function deferred_step()
     local D = L.deferred
     if not D then return end
@@ -1592,7 +1596,7 @@ re.on_frame(function()
             read_menu_events()
             if insess then dropin_step(now) end
             if L.deferred then pcall(deferred_step) end
-            if L.auto_menu then pcall(auto_menu_step, now) end
+            if L.auto_menu then pcall(auto_menu_step) end
         elseif in_play() then L.menu_since, L.deferred = nil, nil end
         if now - tick_t < 0.5 and now >= tick_t then return end
         tick_t = now

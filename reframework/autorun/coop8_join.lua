@@ -94,8 +94,8 @@ function coop8_join_apart() return (J.role == "joiner" and (J.phase == "behind" 
 -- saw the joiner as Ethan for the whole join, and a host's discard came back to the host while the joiner kept it too
 -- (review).
 local ALLOW = { "^hello", "^join", "^erank ", "^goalsask$", "^gparts ", "^wequip ", "^wres ", "^wpose ", "^wsnd ", "^wshot ", "^wrkt ", "^wrke ",
-    "^wlegs ", "^wext ", "^wjack ", "^wpick ", "^wcarry ", "^wcsnd ", "^wback ", "^wparts ", "^lobbystart ", "^look ", "^merc ", "^idrop ", "^idropok ", "^hp ", "^edown ", "^worldask ", "^modver ",
-    "^down$", "^up$", "^gameover$" }       -- (audit 2026-12-18: the joiner's down / up / real death, coop8_revive.lua)
+    "^wlegs ", "^wext ", "^wjack ", "^wpick ", "^wcarry ", "^wmech ", "^wcsnd ", "^wback ", "^wparts ", "^lobbystart ", "^look ", "^merc ", "^idrop ", "^idropok ", "^hp ", "^edown ", "^worldask ", "^modver ",
+    "^down$", "^up$", "^gameover$", "^aroom " }       -- (audit 2026-12-18: the joiner's down / up / real death, coop8_revive.lua)
 function coop8_join_allows(text)
     if coop8_join_gen ~= GEN or J.role ~= "joiner" then return true end
     for _, p in ipairs(ALLOW) do if tostring(text):find(p) then return true end end
@@ -350,7 +350,7 @@ local function joiner_step(now)
             return
         end
         local waiting = coop8_story_pending_count and coop8_story_pending_count() or 0
-        local busy = waiting > 0 or (coop8_event_running and coop8_event_running(now)) or not (coop8_in_play and coop8_in_play())
+        local busy = waiting > 0 or (coop8_scene_holds and coop8_scene_holds(now)) or not (coop8_in_play and coop8_in_play())
         if busy then J.quiet_t = nil
         else J.quiet_t = J.quiet_t or now end
         -- Quiet, but still behind the host on a story flow (a step the story module dropped after 90 s, bot test
@@ -474,7 +474,7 @@ local function guest_step(now, here)
     c.play = here and (coop8_in_play and coop8_in_play()) or false
     c.settled = c.play and not (coop8_settled and not coop8_settled(now)) or false
     c.pending = c.settled and (coop8_story_pending_count and coop8_story_pending_count() or 0) or 0
-    c.event = (c.settled and c.pending == 0 and coop8_event_running and coop8_event_running(now)) or false
+    c.event = (c.settled and c.pending == 0 and coop8_scene_holds and coop8_scene_holds(now)) or false
     local reason = coop8_join_story_hold(c)
     local note = coop8_join_story_hold_note(J, now, reason)
     if note then log(note) end

@@ -11,8 +11,8 @@
 --     takes it out of my world, and what it put in their inventory comes into mine (their key-item look, "ikey");
 --     weapons, maps, upgrade parts, recipes and hints outside the ResourceItem folders stay each your own (v0.5.3,
 --     see handover below);
---   * supplies (ResourceItem folders): with "Supplies: One shared world" (F9, the default) the friend's pickup takes
---     it out of my world; with "Each your own" both of us can pick it up.
+--   * supplies (ResourceItem folders): with "Supplies: Each your own" (the default since 2026-12-23, owner) both of us can
+--     pick it up; with "One shared world" (F9) the friend's pickup takes it out of my world.
 --   * Lei and treasures (worth Lei) are always each your own (owner 2026-11-30: "make the players lei balance not
 --     shared"): the friend's pickup neither takes one out of my world nor puts it in my bag (coop8_kit.lua keeps our
 --     Lei and upgrades across worlds);
@@ -39,7 +39,7 @@ coop8_items = { done = {}, seen = {}, pending = {}, sent = 0, applied = 0, given
 local I = coop8_items
 I.inv_queue = OLD and OLD.inv_queue or nil
 I.give_pending = OLD and OLD.give_pending or {}       -- gives asked for, not yet taken out of the bag: { [item id] = n }
-if coop8_share_supplies == nil then coop8_share_supplies = true end
+if coop8_share_supplies == nil then coop8_share_supplies = false end
 
 local function find_all(tn)
     local scene = sdk.call_native_func(sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene")
@@ -170,6 +170,15 @@ local function handover(item)           -- true / false, nil when its kind can't
     return v == KEY_CAT
 end
 coop8_items_handover = handover      -- (for the tests)
+-- Is an item of this app.ItemCategory each player's own (a guest loading the host's world keeps their own pick-ups of it:
+-- coop8_hostworld_item)? own_key: one of OWN_KEYS. Key items are everyone's; ammo, healing items and materials go by the setting. Pure.
+local ALWAYS_OWN = { [1] = true, [3] = true, [5] = true, [7] = true, [8] = true, [9] = true, [10] = true, [11] = true, [12] = true }
+function coop8_items_own_kind(cat, own_key, share)
+    if own_key then return true end
+    if cat == nil or cat == KEY_CAT then return false end
+    return ALWAYS_OWN[cat] == true or share ~= true
+end
+function coop8_items_mine(item) return coop8_items_own_kind(coop8_items_category(item), OWN_KEYS[item] == true, coop8_share_supplies) end
 -- Our player examining an item (playtest 2026-12-05). The truck key (st10_ItemSet_KeyItem/
 -- SpawnInfo_VillageTrackKeyAndDriver_006) is looked at close up in its drawer before it's taken (GUIManager
 -- DetailSearch flow). Both players opened the drawer; the friend took the key while the owner still examined it, and the
@@ -189,6 +198,7 @@ local function examining_now()
 end
 I.examine = {}
 local function hands_off(now) return coop8_items_examine_busy(I.examine, now, examining_now()) end
+function coop8_items_hands_off(now) return hands_off(now) end           -- (coop8_gimmicks.lua: the drawer it lies in)
 -- (audit 2026-12-18) a placement that rolls its item (ChooseRandomItem) can hold Lei here and ammo in the friend's game:
 -- our own item is judged too, and Lei / a treasure here stays for us. mine: our placement's item; own: each_own.
 function coop8_items_keep_mine(mine, item, own)

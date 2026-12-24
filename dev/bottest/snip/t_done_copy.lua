@@ -11,6 +11,7 @@ for _, c in ipairs({
     { "awake, run here", { awake = true }, "leave" },
     { "awake, the friend's copy", { awake = true, copy = true }, "finish" },
     { "a copy already dead here (its body lies there)", { awake = true, copy = true, dead = true }, "leave" },
+    { "Heisenberg, dead here (his body never goes by itself)", { awake = true, copy = true, dead = true, staged = true }, "finish" },
     { "a copy holding our player", { awake = true, copy = true, held = true }, "wait" },
 }) do
     local got = f(c[2])

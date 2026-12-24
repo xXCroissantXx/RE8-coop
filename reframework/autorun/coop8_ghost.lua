@@ -943,7 +943,8 @@ end
 -- for the bot tests: the body's state, the legs' clip memory and when it was last placed (the frame clock's reading;
 -- t_ghost_rebuild_stance, t_ghost_load_place)
 function coop8_ghost_body_state()
-    return { state = G.state, stance = G.stance, walk_t = G.walk_t, placed_t = G.smooth and G.smooth.t, objs = #G.objs }
+    return { state = G.state, stance = G.stance, walk_t = G.walk_t, placed_t = G.smooth and G.smooth.t, objs = #G.objs,
+        held = G.fmove ~= nil and G.fmove.on == true }      -- (held: an event or a grab has their body; coop8_press.lua)
 end
 
 -- Our own character in third person (2026-11-30, owner: "even though he showed up for the bot the friend bot the
@@ -1066,7 +1067,8 @@ end
 local CLOSE = {}
 local function xyz(v) return v and { x = v.x, y = v.y, z = v.z } or nil end
 local function too_close_now(player, fx, fy, fz)
-    local tr = safe(player.call, player, "get_Transform")
+    -- (v0.6.4: with player collision on, coop8_press.lua keeps us apart, and only a body at our camera is hidden)
+    local tr = not (coop8_press_holds and coop8_press_holds()) and safe(player.call, player, "get_Transform") or nil
     local me = tr and xyz(safe(tr.call, tr, "get_Position"))
     local cam = sdk.get_primary_camera()
     local cp = cam and safe(function() return cam:call("get_GameObject"):call("get_Transform"):call("get_Position") end)
@@ -2428,7 +2430,7 @@ function coop8_ghost_friend_frame(player, now)
         end
         -- A cutscene here shows its own Ethan (handcuffed, carried...): a second, free-standing Ethan in the shot
         -- looked wrong (owner, 2026-11-27). The friend's body is hidden until the cutscene is over.
-        if coop8_cutscene_running and coop8_cutscene_running(now) then set_drawn(false) G.smooth = nil return end
+        if coop8_scene_ours and coop8_scene_ours(now) then set_drawn(false) G.smooth = nil return end
         if coop8_ghost_show == false then set_drawn(false) return end      -- co-op menu: friend's body hidden
         local dnow = coop8_draw_clock()                -- (the moment the body is drawn at: see coop8_draw_clock_step)
         local px, py, pz, qx, qy, qz, qw, flags = sample_at(dnow - offset - DELAY)

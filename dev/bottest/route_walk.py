@@ -21,6 +21,7 @@ import v8bots
 A_DIR = os.path.join(v8bots.COPIES["A"], "reframework", "data")
 QUICK = os.environ.get("QUICK") == "1"       # shorter waits in the zones (a story whose steps are pushed anyway)
 ZONE_WAIT, OWN_WAIT, SCENE_WAIT = (3, 2, 60) if QUICK else (10, 4, 150)
+SCENE_WAIT = int(os.environ.get("SCENE_WAIT", SCENE_WAIT))
 SKIP_SCENES = os.environ.get("SKIP") == "1"      # (scenes of Shadows of Rose skip without locking the other copy)
 # Steps that wait for a scripted moment (a state set when a scene, timer or fight is over) get this long to finish
 # on their own before they are pushed: pushing c02_1_Main 1450 -> 1500 six seconds into its scripted moment froze
@@ -63,6 +64,10 @@ FADE_FIX = ('local fm=sdk.get_managed_singleton("app.FadeManager") if not fm the
 
 BOSS_OUT = ('local o={} for id,e in pairs(coop8_enemies and coop8_enemies.tracked or {}) do '
             'if (id:find("Boss") or id:find("boss")) and not e.dead then o[#o+1]=id end end return table.concat(o," ")')
+if os.environ.get("WALK_BOSS"):      # (castle_fights.py: these enemies, drawn and alive; WALK_DONE: fought already)
+    BOSS_OUT = ("local o,done={},' " + os.environ.get("WALK_DONE", "") + " ' for id,e in pairs(coop8_enemies and coop8_enemies.tracked or {}) do for w in ('"
+                + os.environ["WALK_BOSS"] + "'):gmatch('%S+') do if id:find('/'..w,1,true) and not e.dead and not done:find(' '..id..' ',1,true) "
+                "and coop8_alive(e.go) and e.go:call('get_DrawSelf') == true and e.go:call('get_Transform'):call('get_Position').y > -90 then o[#o+1]=id end end end return table.concat(o,' ')")
 
 
 ENEMY_NEAR = ('local me=B.player():call("get_Transform"):call("get_Position") local o={} '
@@ -153,6 +158,22 @@ def wait_node(flow, was, seconds):
     return was
 
 
+BODY = """local now = os.clock() if not coop8_event_running(now) then return "-" end local g, shown = coop8_ghost_body()
+return (coop8_cutscene_running(now) and "skip" or "play") .. " " .. tostring(coop8_scene_ours(now)) .. " " .. tostring(g ~= nil and shown) .. " "
+    .. tostring(coop8_running_scene_names()[1])"""
+bodies = {}
+
+
+def look_bodies():
+    """Is the friend's body drawn in a scene here (not in its first second: the scene is still taking over)? -> bodies"""
+    for c in "AB":
+        w = lua(c, BODY, 6)[1].split()
+        w = w[w.index("OK") + 1:] if "OK" in w else w
+        if len(w) >= 4:
+            k = (c, w[3].split("[")[0], w[0], w[1]); b = bodies.setdefault(k, [time.time(), 0, 0])
+            if time.time() - b[0] > 1.5: b[1 if w[2] == "true" else 2] += 1
+
+
 def settle():
     """Wait until no scene runs in either game. A scene that can be skipped is skipped the game's own way, asked in
     copy A only and at most every 6 s (the mod passes a skip on to the friend's game; asking both games every 2 s
@@ -169,6 +190,7 @@ def settle():
         if SKIP_SCENES and time.time() - skip_t > 6:
             skip_t = time.time()
             lua("A", "return tostring(coop8_skip_scene and coop8_skip_scene('bot'))")
+        look_bodies()
         if time.time() - t0 > SCENE_WAIT:
             return "still in a scene after %d s" % SCENE_WAIT
         time.sleep(0.5)
@@ -424,6 +446,8 @@ def main(argv):
             if now_node == cur:
                 issues.append((f"{flow} {cur}", "didn't advance even when pushed"))
                 forced[(flow, cur)] = forced.get((flow, cur), 0) + 5
+    for (c, name, kind, ours), (_, drawn, hidden) in sorted(bodies.items(), key=lambda x: x[1][0]):
+        print(f"  BODY {'SHOWN' if drawn else 'hidden'} {c} {name} {'can be skipped' if kind == 'skip' else 'played in'} ours={ours}: drawn {drawn}, hidden {hidden}")
     print(f"\nresults: {os.path.basename(path)}\nissues: {issues or 'none'}")
     return 0
 

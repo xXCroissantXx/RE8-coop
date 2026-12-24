@@ -333,7 +333,8 @@ coop8_resync_providers[#coop8_resync_providers + 1] = function()
     if coop8_carry_gen ~= GEN then return nil end
     return { "wcarry " .. (read_mine() or "-") }
 end
-if coop8_resync_personal then coop8_resync_personal[coop8_resync_providers[#coop8_resync_providers]] = true end
+coop8_resync_personal = coop8_resync_personal or {}          -- (this file loads before coop8_ghost.lua: it was never marked, review 2026-12-24)
+coop8_resync_personal[coop8_resync_providers[#coop8_resync_providers]] = true
 
 coop8_event_handlers = coop8_event_handlers or {}
 coop8_event_handlers[#coop8_event_handlers + 1] = function(text)

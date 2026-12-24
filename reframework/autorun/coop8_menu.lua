@@ -14,7 +14,7 @@ local function safe(f, ...) local ok, r = pcall(f, ...) if ok then return r end 
 local ref_log = log
 local function log(msg) if ref_log then pcall(ref_log.info, "[coop8_menu] " .. tostring(msg)) end end
 
-local VERSION = "0.6.3"
+local VERSION = "0.6.4"
 coop8_version = VERSION      -- (for the other scripts: sent to the friend with every hello, coop8_join.lua)
 local OPEN_KEY = 0x78     -- F9
 local SETTINGS_FILE = "coop8_menu.json"
@@ -32,24 +32,34 @@ coop8_menu_state = M
 M.open = false
 
 -- Settings ---------------------------------------------------------------------------------------------------------
-local S = { show_body = true, messages = true, shared_supplies = true, look = "ethan", marker = "far", world_check = "fix", join_world = "host",
-    enemy_bars = true }
+-- (own_supplies, owner 2026-12-23: "I don't think supplies and items dropped by enemies should be shared amongst players". A new name:
+-- every settings file of v0.6.3 and before says shared_supplies = true, the default then, so that one is no longer read.)
+local DEFAULTS = { show_body = true, messages = true, own_supplies = true, look = "ethan", marker = "far", world_check = "fix", join_world = "host",
+    enemy_bars = true, collision = true }
+-- the settings a file's table gives (nil: none), the default for whatever it hasn't. Pure.
+function coop8_menu_settings_from(t)
+    local s = {}
+    for k, v in pairs(DEFAULTS) do s[k] = v end
+    if type(t) == "table" then for k, v in pairs(t) do if s[k] ~= nil and type(v) == type(s[k]) then s[k] = v end end end
+    return s
+end
+local S = coop8_menu_settings_from(nil)
 pcall(function()
     local raw = fs.read(SETTINGS_FILE)
     if not raw or not raw:find("{") then return end      -- first run: no file (or an empty one) yet; json.load_file would log an error
-    local t = json.load_file(SETTINGS_FILE)
-    if type(t) == "table" then for k, v in pairs(t) do if S[k] ~= nil and type(v) == type(S[k]) then S[k] = v end end end
+    S = coop8_menu_settings_from(json.load_file(SETTINGS_FILE))
 end)
 local function save() pcall(json.dump_file, SETTINGS_FILE, S) end
 local function apply()
     coop8_ghost_show = S.show_body
     coop8_ui_messages = S.messages
-    coop8_share_supplies = S.shared_supplies
+    coop8_share_supplies = not S.own_supplies
     coop8_my_look = S.look                    -- coop8_ghost.lua sends it to the friend
     if S.marker ~= "far" and S.marker ~= "always" and S.marker ~= "off" then S.marker = "far" end
     coop8_marker_show = S.marker ~= "off"     -- coop8_marker.lua
     coop8_marker_always = S.marker == "always"
     coop8_enemy_bars = S.enemy_bars           -- coop8_marker.lua: enemies' health over them
+    coop8_press_collide = S.collision         -- coop8_press.lua: players can't walk through each other
     if S.world_check ~= "fix" and S.world_check ~= "report" and S.world_check ~= "off" then S.world_check = "fix" end
     coop8_world_check = S.world_check         -- coop8_check.lua
     if S.join_world ~= "own" then S.join_world = "host" end
@@ -388,6 +398,10 @@ end
 local BODY = { label = function() return "Friend's body", S.show_body and "Shown" or "Hidden" end,
     hint = "Their character in your world. It's always hidden in cutscenes.",
     run = function() S.show_body = not S.show_body apply() save() end }
+local COLLISION = { label = function() return "Player collision", S.collision and "On" or "Off" end,
+    hint = "You can't walk through each other. It's off in scenes and tight spots, and lets go if you're stuck together.",
+    run = function() S.collision = not S.collision apply() save() end }
+coop8_menu_collision_item = COLLISION        -- (for the tests)
 local MARKER_NEXT = { far = "always", always = "off", off = "far" }
 local MARKER_TEXT = { far = "When far", always = "Always", off = "Off" }
 local MARKER = { label = function() return "Friend marker", MARKER_TEXT[S.marker] or "When far" end,
@@ -402,9 +416,9 @@ coop8_menu_enemy_bar_item = ENEMY_BAR        -- (for the tests)
 local MSGS = { label = function() return "Co-op messages", S.messages and "On" or "Off" end,
     hint = "Words on screen about your friend. Being down is always shown.",
     run = function() S.messages = not S.messages apply() save() end }
-local SUPPLIES = { label = function() return "Supplies", S.shared_supplies and "One shared world" or "Each your own" end,
-    hint = "Ammo, herbs, scrap: picked up once for both, or once by each of you. Key items go to both.",
-    run = function() S.shared_supplies = not S.shared_supplies apply() save() end }
+local SUPPLIES = { label = function() return "Supplies", S.own_supplies and "Each your own" or "One shared world" end,
+    hint = "Ammo, herbs, scrap: each of you finds your own, or picked up once for everyone. Key items always go to everyone.",
+    run = function() S.own_supplies = not S.own_supplies apply() save() end }
 local WORLD_NEXT = { fix = "report", report = "off", off = "fix" }
 local WORLD_TEXT = { fix = "Fix", report = "Report only", off = "Off" }
 local WORLD = { label = function() return "World check", WORLD_TEXT[S.world_check] or "Fix" end,
@@ -424,7 +438,7 @@ local ITEMS = {
     go_item(function(p) coop8_menu_open_page(p) end, function() coop8_menu_back_page() end),
     -- (F9 builds its page every frame: after "More..." the cursor goes back onto "More...", review 2026-11-30)
     give_item(coop8_menu_open_page, coop8_menu_back_page, function() M.want_label = "More..." end, 9),
-    BODY, MARKER, ENEMY_BAR, MSGS, SUPPLIES, WORLD, JOINING,
+    BODY, COLLISION, MARKER, ENEMY_BAR, MSGS, SUPPLIES, WORLD, JOINING,
     look_item(coop8_menu_open_page, coop8_menu_back_page),
     { label = function() return "Session", session_value() end, hint = "Host or find a co-op session; invites.",
       run = function() coop8_menu_open_page(session_page()) end },
@@ -473,7 +487,7 @@ function coop8_menu_pause_page()
               end }) end },
             { label = "Settings", hint = "Friend's body, friend marker, enemy health, co-op messages, supplies, your character.",
               run = function() pause_open({ title = "Settings", build = function()
-                  return { BODY, MARKER, ENEMY_BAR, MSGS, SUPPLIES, look_item(pause_open, pause_pop), pause_back() }
+                  return { BODY, COLLISION, MARKER, ENEMY_BAR, MSGS, SUPPLIES, look_item(pause_open, pause_pop), pause_back() }
               end }) end },
             linked_now() and LEAVE or { label = "Join a friend", hint = "Steam friends playing with this mod. Join any time; you go to their chapter.",
               run = function()

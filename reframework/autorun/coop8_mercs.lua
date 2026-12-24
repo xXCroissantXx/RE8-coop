@@ -313,7 +313,7 @@ function coop8_mercs_one_world(k)
     return p ~= nil and p ~= false and (p.state == "in" or p.state == "ended")
 end
 local WORLD = {}
-for w in ("espawn ebody edone ekill ehp edown eundo eaggro crate cage fsm fsmsync wpick useslot slotend prog keydoor gsuccess gbroken door doorunlock ipick"):gmatch("%S+") do WORLD[w] = true end
+for w in ("espawn ebody edone ekill ehp ehd edown estab efinal epart eundo eaggro crate cage fsm fsmsync wpick useslot slotend prog keydoor gsuccess gbroken drawer door doorunlock ipick"):gmatch("%S+") do WORLD[w] = true end
 function coop8_mercs_drops(k, text) return WORLD[text:match("^%S+") or ""] == true and not coop8_mercs_one_world(k) end
 if coop8_slot_drops then coop8_slot_drops.mercs = function(k) M.peers[k] = nil end end
 local function waited_for()                  -- whom we wait for at the exit

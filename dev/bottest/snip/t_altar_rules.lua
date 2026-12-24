@@ -40,6 +40,11 @@ want("not read", X({ stage = 1 }, nil, none), "nil")
 -- the props' own sharing leaves the masks alone, and never carries a camera or an open bag over
 local O, W = coop8_gimmicks_shared_name, coop8_gimmicks_state_own
 if not (O and W) then return "FAIL coop8_gimmicks_shared_name / _state_own is missing" end
+-- (2026-12-24, bots: the machine that cuts the cuffs, end of the chase: the friend's started ours from afar, the cutting took our player where they
+-- stood, and the machine was used up with the cuffs still on)
+if O("sm80_365_RollerTrap_00_Game") then return "FAIL the handcuff machine is shared" end
+if O("sm80_417_BossShutter_00_OpenClose") then return "FAIL the shutter behind the first player in is shared" end
+if not O("sm80_362_HungTrap_00_Game_01") then return "FAIL the hanging traps are no longer shared" end
 want("a mask on the altar", O("sm90_116_MaskA_00"), "false")
 want("another prop", O("sm82_010_Closet_04_PLOpen"), "true")
 want("no prop", O("Ch10_PurificationShardCase"), "false")
@@ -48,4 +53,24 @@ want("choosing an item", W("ItemUseCheck"), "true")
 want("a finished one", W("End"), "false")
 want("a check", W("InteractCheck"), "false")
 want("an animation", W("sm80_075_Gimmick_Open"), "false")
+-- (the floor shown in the lift's car: each game's own, like the car; the factory's, bots 2026-12-24)
+-- the altar itself is no item slot of the ordinary kind (2026-12-24: told as one, it was "opened" for the friend past the step that
+-- switches its three slots on, and they stayed shut there)
+local SL = coop8_gimmicks_is_slot
+if not SL then return "FAIL coop8_gimmicks_is_slot is missing" end
+for name, want in pairs({ Ch10_PurificationShardCase = false, sm90_117_MaskB_00 = false, sm80_390_Well_00_ItemGetLock = true, CheckTemplateGate_ItemPosB = true, Fsm_ItemUse = true }) do
+    if SL(name) ~= want then return "FAIL as an item slot: " .. name .. " " .. tostring(SL(name)) end
+end
+if coop8_gimmicks_shared_name("sm80_228_Ev_02_Set") ~= false then return "FAIL the lift's floor display is shared" end
+-- a state with a space in its name comes over with "_" for it (Moreau's windmill: "..._Windmill _Loop", never found here, bots 2026-12-24)
+do
+    local R = coop8_gimmicks_state_here
+    if not R then return "FAIL coop8_gimmicks_state_here missing" end
+    local function has(...) local t = { ... } return function(n) for _, v in ipairs(t) do if v == n then return true end end return false end end
+    for _, c in ipairs({ { "Turn_Windmill__Loop", has("Turn_Windmill _Loop", "Before"), "Turn_Windmill _Loop" }, { "Turn_PS", has("Turn_PS"), "Turn_PS" },
+        { "Open_A", has("Open A"), "Open A" }, { "Gone", has("Before"), nil }, { "A_b_c", has("A b c"), "A b c" } }) do
+        local got = R(c[1], c[2])
+        if got ~= c[3] then return "FAIL " .. c[1] .. ": " .. tostring(got) end
+    end
+end
 return #bad == 0 and "PASS " .. n or "FAIL " .. #bad .. " of " .. n .. ": " .. table.concat(bad, "; ")

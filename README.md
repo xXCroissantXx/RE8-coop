@@ -1,4 +1,4 @@
-# village-coop v0.6.3 (test build): play Resident Evil Village together
+# village-coop v0.6.4 (test build): play Resident Evil Village together
 
 An online co-op prototype for **Resident Evil Village on Steam**, over Steam (no port forwarding). You and up
 to three friends each run your own game; the mod keeps the games one world. The main story, Shadows of Rose and The
@@ -27,8 +27,14 @@ What is shared:
   breakable crates and barricades (kicked in by one of you, gone in both), hanging item cages (one shot down comes
   down in both games),
   enemies (who's out, their health, who's dead), and items lying around. Key items go to both of you. Supplies (ammo,
-  herbs, scrap) are picked up once for both by default; the co-op menu switches that to "each your own". Weapons,
-  maps, upgrade parts, Lei and treasures are always each your own: you both find every one, each in your own world.
+  herbs, scrap, and what enemies and crates drop) are there for each of you: your friend taking theirs leaves yours, also
+  in a drawer they opened. **Settings > Supplies** switches that to "one shared world", where each is picked up once for
+  everyone. Weapons, maps, upgrade parts, Lei and treasures are always each your own.
+- **You can't walk through each other** (**Settings > Player collision**). It's off in cutscenes, scripted moments, crawl
+  spaces and when one of you is down, and it lets go after two seconds if one of you is in the other's way.
+- **Heisenberg's battle in the mech**: each of you drives your own, against one Heisenberg with one health bar. When he
+  throws one of you out of the mech, the other gets out too and you finish the fight together on foot.
+  A beaten mech goes down instead of ending the game: your friend drives up close for three seconds to get it running again.
 - **Your Lei, weapons and upgrades stay yours**: each of you has your own Lei and buys your own upgrades. The mod keeps
   a record of your Lei, your weapons and each weapon's upgrades and attachments, and puts it back whenever you load a
   game (Continue or Load Game): joining your friend's chapter, going back to your own save, or an older one. A New
@@ -125,8 +131,8 @@ on the story.
 
 **Shadows of Rose together** (needs the Winters' Expansion, for everyone): the host sets **What to play** to **Shadows of
 Rose**. Everyone plays as Rose. A new story starts for all of you in the same chapter and difficulty; when the host continues a
-save, the guests come into the host's world with a copy of the host's bag. Enemies, supplies, key items and doors are shared;
-flasks, weapons and weapon parts are each your own. The masks can be shared out between you, and two of you in the lift ride it
+save, the guests come into the host's world with a copy of the host's bag. Enemies, key items and doors are shared;
+supplies, flasks, weapons and weapon parts are each your own. The masks can be shared out between you, and two of you in the lift ride it
 together. The altar takes the masks from whoever carries them. Not checked in co-op yet: her fights played by real people.
 
 **The Mercenaries together** (needs the Winters' Expansion, for everyone): in the lobby the host sets
@@ -144,7 +150,7 @@ session ends it. While you host (or are in) a session, only the players in it ar
 the installer joins through the session too (Invite a friend).
 
 In play, the game's **pause menu** has a **Co-op** line too (under Options): **Go to my friend**, **Give an item**,
-**Session** (the same session lines), **Settings** (show or hide your friend's body, the friend marker, co-op
+**Session** (the same session lines), **Settings** (show or hide your friend's body, player collision, the friend marker, co-op
 messages, supplies, your character) and **Join a friend** (**Leave co-op** in its place while you're linked), with
 the mouse, keyboard or controller; Esc, the pad's B or a right click goes back a page.
 **F9** still opens the same co-op menu as before (on a controller or Steam Deck: press **both sticks in**, L3 + R3).
@@ -188,9 +194,9 @@ can play together: the connection goes through Steam either way.
 ## Install or update on Windows
 
 1. Close the game.
-2. Download **village-coop-v0.6.3.zip** from the release page, right-click it > **Extract All...** > Extract.
+2. Download **village-coop-v0.6.4.zip** from the release page, right-click it > **Extract All...** > Extract.
    (Install.cmd doesn't work from inside the zip: it says so if you try.)
-3. In the window that opens, open the **village-coop-v0.6.3** folder and double-click **Install.cmd**. It:
+3. In the window that opens, open the **village-coop-v0.6.4** folder and double-click **Install.cmd**. It:
    - finds Resident Evil Village in your Steam libraries;
    - installs **REFramework** (the tested nightly-01480 build, in the zip's `bundled` folder; each file's SHA-256 is
      checked before use);
@@ -206,7 +212,7 @@ can play together: the connection goes through Steam either way.
 4. Start the game from Steam. **The first start takes a few minutes longer** while REFramework sets itself up.
 
 **Updating:** download the new version's zip and do the same (Extract All, then Install.cmd). It shows
-"Updating village-coop v0.6.2 -> v0.6.3", replaces the old files and keeps your settings. You both need the same
+"Updating village-coop v0.6.3 -> v0.6.4", replaces the old files and keeps your settings. You both need the same
 version.
 
 ## Install or update on Linux / SteamOS (Steam Deck)
@@ -214,7 +220,7 @@ version.
 1. Close the game. On a Steam Deck, switch to **Desktop Mode** (Steam button > Power > Switch to Desktop).
 2. Start the game once from Steam and quit at the title screen if you never played it on this machine (this makes
    the game's Proton folder).
-3. Download **village-coop-v0.6.3-linux.tar.gz** from the release page, extract it anywhere (on the Deck:
+3. Download **village-coop-v0.6.4-linux.tar.gz** from the release page, extract it anywhere (on the Deck:
    right-click > Extract > Extract archive here), open a terminal in the extracted folder (Konsole: right-click in
    the folder > Open Terminal Here) and run:
 

@@ -44,8 +44,34 @@ local REPLAY_WATCHDOG = 120
 -- counts from there, SCENE_STORY_MAX at most (review M6, 2026-11-29: 6 s in all was short for a catch-up of several
 -- steps, and the people the scene needs could still be missing). nil: the same as age.
 local SCENE_MIN_WAIT, SCENE_STORY_WAIT, SCENE_LOAD_WAIT, SCENE_STORY_MAX = 0.3, 6, 10, 20
-function coop8_story_scene_action(age, loaded, steps_waiting, pulled, other_chapter, hop_age)
+-- far, near (2026-12-24, the first house, seen by the owner on the test games): the scene itself is loaded everywhere, the place it plays in is
+-- not. Started while our player was far off it never got hold of that place's curtain, table and roof, and they stood still here. So our player
+-- goes to a far friend first, and the scene waits till they stand there (near; false: not yet, nil: they weren't moved).
+local SCENE_FAR, SCENE_FAR_GIVE_UP = 15, 4            -- m; s (they fall, or something else keeps us here: played as it was before)
+function coop8_story_scene_near(ago, ground) return ago >= 8 or (ago >= 1 and ground == true) end       -- (187 m took over 4 s, 2026-12-24)
+--   only while that friend is in the scene (they walk on: a scene held here for a minute pulled our player after them, into whatever they do
+--   now), and never out of a mech or a boat or while down (bound); review 2026-12-24
+function coop8_story_scene_far(dist, in_scene, bound) return dist ~= nil and dist > SCENE_FAR and in_scene == true and not bound end
+--   s since our story moved last, for coop8_story_scene_action: counted from when we stand there at the earliest, so the step goes first
+function coop8_story_scene_hop(p, now, near, story_t)
+    if near and not p.near_t then p.near_t = now end
+    return now - math.max(p.t, story_t, p.near_t or p.t)
+end
+--   a friend's scene can be played here now: not in the handcuffs (their chase is each player's own; we would be taken out of ours)
+function coop8_story_scene_ready(playing, settled, holds, cuffed) return playing == true and settled == true and not holds and not cuffed end
+--   never sent: Rose asleep in her crib, two scenes in turns for good (asked by name they say they could be skipped)
+local OWN_SCENES = { c10e050_01 = true, c10e050_02 = true }
+function coop8_story_scene_mine(name) return OWN_SCENES[name] == true end
+--   the friend's story step starts such a scene here by itself: it waits a moment for word of one, and then for our player to stand there.
+--   scene: a scene of theirs that waits here, true: we're there, false: not yet, nil: none
+function coop8_story_step_scene_wait(age, far, scene)
+    if scene == false then return age < 11 end
+    return scene == nil and far == true and age < 1.0
+end
+function coop8_story_scene_action(age, loaded, steps_waiting, pulled, other_chapter, hop_age, far, near)
     if age < SCENE_MIN_WAIT then return "wait" end
+    if loaded and far and not pulled and not other_chapter and age < SCENE_FAR_GIVE_UP then return "pull" end
+    if loaded and pulled and near == false then return "wait" end
     if not loaded then
         if other_chapter then return "drop" end      -- never pulled into another chapter: its map wouldn't load
         if not pulled then return "pull" end
@@ -69,6 +95,43 @@ function coop8_story_scene_hold(p, now, ready)
     end
     return false
 end
+-- A friend's scene held here for so long that it is of another part of the story by now isn't played any more (2026-12-24, the
+-- cult house: two of its scenes played 11 and 8 minutes late, in the next place, out of order). got: when it came, newer: a
+-- later scene of the friend waits behind it (they are past this one). Pure.
+local SCENE_LATE, SCENE_LATE_MAX = 60, 180
+function coop8_story_scene_stale(got, now, newer)
+    return now - got > (newer and SCENE_LATE or SCENE_LATE_MAX)
+end
+-- The friend's story step comes while a scene of ours runs: how long (s) does it wait for it? A cutscene is skipped after a moment and waited for
+-- (SCENE_WAIT_JOIN for a joiner catching up: one that won't skip took 2 minutes each, bots 2026-11-28). One you play in ends by what its player
+-- does, and the step it belongs to is what listens: moved on, it can't be ended any more. PLAYED: seen to be so. The truck out of the burning
+-- barn (bots 2026-12-24): the friend drove out first, 20 s later ours didn't take the pedal any more and we sat there for good. Pure.
+local PLAYED = { c21e400_01 = true }
+local SCENE_WAIT, SCENE_WAIT_JOIN = 120, 45
+function coop8_story_scene_wait(names, skippable, joiner)
+    for _, n in ipairs(names) do if PLAYED[tostring(n):match("^%S+")] then return math.huge end end
+    return joiner and SCENE_WAIT_JOIN or SCENE_WAIT
+end
+-- A scene that can't be skipped and leaves our player free holds nothing here: Rose asleep in her crib (c10e050_01/02, in turns, for good) kept
+-- the friend's dinner scene, their story and the way to the village from the guest (bots 2026-12-24, t_crib.py); the Duke talking is another.
+-- Only once the same scenes have run FREE_AFTER s with our player out of them: at a scene's start the body isn't in it yet. w: { names, t, seen }.
+-- skippable: any of them is a cutscene, ours: it has our player. Pure but for w.
+local FREE_AFTER, FREE_GAP = 3, 10
+function coop8_story_scene_free(w, now, names, skippable, ours)
+    local held, key = skippable == true or ours == true, table.concat(names, " ")
+    for _, n in ipairs(names) do if PLAYED[tostring(n):match("^%S+")] then held = true end end
+    if held or key ~= w.names or now - (w.seen or -100) > FREE_GAP then w.names, w.t = key, now end
+    w.seen = now
+    return not held and now - w.t > FREE_AFTER
+end
+-- Since when does the friend's story wait for this scene? Counted by the scene, not by the step: three steps that came during one long scene
+-- waited 2 minutes each (review 2026-12-24). w: { name, t, seen }, forgotten when no step asked for a while. Pure but for w.
+function coop8_story_scene_since(w, name, now)
+    if w.name ~= name or now - (w.seen or -100) > 10 then w.name, w.t = name, now end
+    w.seen = now
+    return w.t
+end
+local scene_waited = {}
 -- Is a replayed scene stuck? Not by its length (a scene of 130 s was skipped after 120 s, for BOTH players: the skip is
 -- shared), but when it stays on one cut for REPLAY_WATCHDOG s. cut: the scene's name and cut number, nil = can't be read
 -- (then from its start). Pure but for w.
@@ -111,6 +174,37 @@ local RESEND_GUARD = 30     -- s: a scene we just played or applied isn't sent /
 local recent = {}           -- scene name -> os.clock() when we last started it (ours or the friend's)
 local applying = nil        -- the friend's scene we are starting right now (its own request must not be sent back)
 local pending = {}          -- friend's scenes waiting for a moment we can play them
+-- m from our player to that friend (nil: one of the two not to be seen), and whether there is ground under ours
+local function friend_far(from)
+    local f = coop8_friend_pos and coop8_friend_pos(os.clock(), from)
+    local pm = sdk.get_managed_singleton("app.PropsManager")
+    local go = pm and safe(pm.get_field, pm, "<Player>k__BackingField")
+    local v = go and safe(function() return go:call("get_Transform"):call("get_Position") end)
+    if not f or not v then return nil end
+    return ((v.x - f.px) ^ 2 + (v.y - f.py) ^ 2 + (v.z - f.pz) ^ 2) ^ 0.5
+end
+local function on_ground()
+    local pm = sdk.get_managed_singleton("app.PropsManager")
+    local go = pm and safe(pm.get_field, pm, "<Player>k__BackingField")
+    local mc = go and safe(go.call, go, "getComponent(System.Type)", sdk.typeof("app.MoveController"))
+    return mc ~= nil and safe(mc.get_field, mc, "<IsFoundGround>k__BackingField") == true
+end
+-- their scene now (see coop8_story_scene_far)
+local function far_scene(from, dist)
+    local f = coop8_friend_pos and coop8_friend_pos(os.clock(), from)
+    local bound = (coop8_mech and (coop8_mech.riding or coop8_mech.boat)) or (coop8_revive and coop8_revive.downed)
+    return coop8_story_scene_far(dist, f ~= nil and coop8_ghost_hide_for_scene ~= nil and coop8_ghost_hide_for_scene(f.flags, false), bound)
+end
+-- that friend's scene that waits here: is our player there for it (see coop8_story_step_scene_wait)
+local function scene_there(from, now)
+    for _, q in ipairs(pending) do
+        if q.from == from then
+            if q.pulled_t then return coop8_story_scene_near(now - q.pulled_t, on_ground()) end
+            return not far_scene(from, friend_far(from))
+        end
+    end
+    return nil
+end
 
 local function is_story_scene(name) return type(name) == "string" and name:match("^c%d+e%d+") ~= nil end
 local function event_managers()
@@ -465,6 +559,30 @@ local function skip_here(why)
 end
 -- A cutscene (a scene that can be skipped), as opposed to a scene you play in (carrying the baby).
 function coop8_cutscene_running(now) return coop8_event_running(now) and can_skip() end
+-- Does a scene here hide the friend's body? Any that can be skipped, and one that can't (the truck, the machine that cuts the cuffs) once it has
+-- our own player: before 2026-12-24 the friend stood in those. One that leaves our player free (the Duke talking) doesn't: they'd just vanish.
+--   coop8_story_scene_hides(running, skippable, has_us)      pure
+function coop8_story_scene_hides(running, skippable, has_us) return running == true and (skippable == true or has_us == true) end
+function coop8_scene_ours(now)
+    if coop8_event_running(now) ~= true then return false end
+    local skippable = can_skip()
+    if skippable then return coop8_story_scene_hides(true, true, false) end
+    local pm = sdk.get_managed_singleton("app.PropsManager")
+    local me = pm and safe(pm.get_field, pm, "<Player>k__BackingField")
+    local mo = me and safe(me.call, me, "getComponent(System.Type)", sdk.typeof("via.motion.Motion"))
+    local l = mo and safe(mo.call, mo, "getLayer", 0)
+    return coop8_story_scene_hides(true, skippable, l ~= nil and safe(l.call, l, "get_Jacked") == true)
+end
+-- Does what runs here hold the friend's story back (their steps, their scenes, the way to their chapter)?
+local free_w = {}
+local holds_t, holds = -100, false           -- (reading the scenes' names searches the scene: 5 times a second)
+function coop8_scene_holds(now)
+    if coop8_event_running(now) ~= true then free_w.names, holds_t = nil, -100 return false end
+    if now - holds_t < 0.2 and now >= holds_t then return holds end
+    -- (can_skip, not can_skip_scene: by name the crib's loop answers that it could be skipped, only the game's own answer says it can't)
+    holds_t, holds = now, not coop8_story_scene_free(free_w, now, coop8_running_scene_names() or {}, can_skip(), coop8_scene_ours(now))
+    return holds
+end
 -- our scenes to the friend once we know they are cutscenes (to_share, above): judged once that very scene has
 -- started here (scene_started), 5 times a second
 local share_look_t = -100
@@ -475,7 +593,7 @@ re.on_frame(function()
     share_look_t = now
     for name, t in pairs(to_share) do
         local running = now - t >= SHARE_AFTER and scene_started(name)
-        local d = coop8_story_share_decision(now - t, running, running and can_skip_scene(name))
+        local d = coop8_story_share_decision(now - t, running, running and not coop8_story_scene_mine(name) and can_skip_scene(name))
         if d == "send" then
             to_share[name] = nil
             if coop8_send_event then coop8_send_event("scene " .. name) end
@@ -715,19 +833,20 @@ local function poll_flow(now)
         -- (2026-11-28, drop-in bot test: catching up c02_1_Main 550 -> 1800 walked ~15 nodes and scenes, and the
         -- step was dropped at 1400 although it was still moving).
         if p.last_node ~= f.node then p.last_node, p.t = f.node, now story_hop_t = now end
-        -- Not in the middle of our own scene: the friend's scene may have ended a moment before ours. After 20 s of
-        -- waiting it is a scene you play in (carrying the baby), and we go on.
-        if coop8_event_running(now) then
-            p.scene_t = p.scene_t or now
-            p.t = now                -- time spent in a scene of ours doesn't count against the 90 s below
-            -- A game catching up as the joiner (coop8_join.lua) gives a scene that won't skip 45 s, not 120 s
-            -- (2026-11-28 bot test: each such scene in c02_1_Main 1300-1500 took 2 min, ~22 skips each "ok").
-            local wait = (coop8_join_role and coop8_join_role() == "joiner") and 45 or 120
-            if can_skip() then
+        -- Not in the middle of our own scene: the friend's scene may have ended a moment before ours (coop8_story_scene_wait).
+        if coop8_scene_holds(now) then
+            p.t, p.free_t = now, nil -- time spent in a scene of ours doesn't count against the 90 s below
+            local skippable, names = can_skip(), coop8_running_scene_names()
+            p.scene_t = coop8_story_scene_since(scene_waited, table.concat(names, " "), now)
+            local wait = coop8_story_scene_wait(names, skippable, coop8_join_role ~= nil and coop8_join_role() == "joiner")
+            if wait == math.huge and not p.played_said then
+                p.played_said = true log("flow " .. p.name .. " " .. p.node .. " waits: our player is in " .. table.concat(names, ", ") .. ", which only they can end")
+            end
+            if skippable and wait ~= math.huge then
                 -- the friend is past this scene (watched it faster, or skipped it): skip ours, then go on
                 if now - p.scene_t > 3 and now - (p.skip_t or -100) > 5 then p.skip_t = now skip_here("the friend's story is ahead") end
-                if now - p.scene_t < wait then return end
-            elseif now - p.scene_t < 20 then return end
+            end
+            if now - p.scene_t < wait then return end
         end
         -- Only once this game has settled after a load (coop8_settled: 6 s in play). Playtest 2026-11-30: the friend
         -- pressed F after loading into the barn siege and got three story steps in 0.5 s, with 14 props and a lycan's
@@ -735,9 +854,12 @@ local function poll_flow(now)
         if not coop8_settled(now) then return end
         if not coop8_story_push_ok(coop8_weapons_holding_prop and coop8_weapons_holding_prop() == true) then
             if not p.prop_said then p.prop_said = true log("flow " .. p.name .. ": our player holds a story prop, the friend's " .. p.node .. " waits") end
-            p.t = now                -- (its 90 s don't run out while we play our own sequence)
+            p.t, p.free_t = now, nil -- (its 90 s don't run out while we play our own sequence)
             return
         end
+        -- (counted from when nothing of ours is in the way any more: a step that came during a scene of ours had its wait used up, review 2026-12-24)
+        p.free_t = p.free_t or now
+        if now - p.free_t < 11 and coop8_story_step_scene_wait(now - p.free_t, (friend_far(p.from) or 0) > SCENE_FAR, scene_there(p.from, now)) then return end
         if p.at_node ~= f.node then p.at_node, p.at_t = f.node, now end
         if coop8_story_warp_wait(now - p.at_t, warp_trees(p.name, f.node)) then
             if p.warp_said ~= f.node then p.warp_said = f.node log("flow " .. p.name .. " " .. f.node .. " is carrying our player: the friend's " .. p.node .. " waits") end
@@ -751,7 +873,7 @@ local function poll_flow(now)
             log("flow " .. p.name .. " " .. f.node .. " -> " .. tostring(flow_applying[p.name]) .. " (friend is on " .. p.node .. "), ok=" .. tostring(ok))
         end
         -- (a scene of ours gets its own wait above first: the budget starts again when it is over)
-        if p.scene_t and not coop8_event_running(now) then p.scene_t = nil end
+        if p.scene_t and not coop8_scene_holds(now) then p.scene_t = nil end
         if now - p.t > 90 then table.remove(flow_pending, 1) log("flow " .. p.name .. ": couldn't reach " .. p.node .. " in 90 s (stuck at " .. f.node .. "), dropped") end
         return
     end
@@ -856,9 +978,9 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text, from)
         return
     end
     local fnm, fnode = text:match("^flow (%S+) (%S+)$")
-    if fnm then flow_pending[#flow_pending + 1] = { name = fnm, node = fnode, t = os.clock(), t0 = os.clock() } return end
+    if fnm then flow_pending[#flow_pending + 1] = { name = fnm, node = fnode, t = os.clock(), t0 = os.clock(), from = from } return end
     local snm, snode = text:match("^flowsync (%S+) (%S+)$")
-    if snm then flow_pending[#flow_pending + 1] = { name = snm, node = snode, t = os.clock(), t0 = os.clock(), ahead_only = true } return end
+    if snm then flow_pending[#flow_pending + 1] = { name = snm, node = snode, t = os.clock(), t0 = os.clock(), ahead_only = true, from = from } return end
     local name = text:match("^scene (%S+)$")
     if not name then return end
     -- Since story steps are shared (flow ...), each game starts a step's scenes itself. Playing the friend's scene
@@ -945,7 +1067,7 @@ re.on_frame(function()
             pc.wait_logged = true
             log("the friend went to " .. pc.to .. "; our own story moved " .. string.format("%.0f", os.clock() - own_step_t) .. " s ago: waiting for our own chapter change (it loads the map)")
         end
-        if decision == "follow" and cfc and not coop8_event_running(os.clock())
+        if decision == "follow" and cfc and not coop8_scene_holds(os.clock())
             and not safe(cfc.call, cfc, "get_isRunningInGameChapterJump")
             and in_play() and chapter_settled(os.clock()) and coop8_settled(os.clock()) then
             pending_chapter = nil
@@ -999,17 +1121,24 @@ re.on_frame(function()
     if recent[p.name] and now - recent[p.name] < RESEND_GUARD then
         log(p.name .. ": already played here just now, not played again") table.remove(pending, 1) return
     end
+    if coop8_story_scene_stale(p.got or p.t, now, pending[2] ~= nil) then
+        log(string.format("%s: waited %.0f s here, the friend is past it, not played", p.name, now - (p.got or p.t))) table.remove(pending, 1) return
+    end
     local gem = event_manager()
     if not gem then return end
     -- wait for our load or our current scene, and let our own story start this one itself
-    if coop8_story_scene_hold(p, now, in_play() and coop8_settled(now) and not coop8_event_running(now)) then return end
+    if coop8_story_scene_hold(p, now, coop8_story_scene_ready(in_play() == true, coop8_settled(now) == true, coop8_scene_holds(now),
+        coop8_weapons_holding_prop ~= nil and coop8_weapons_holding_prop() == true)) then return end
     local a, b = tostring(p.name):match("^c(%d)(%d)e")           -- c22e201_00 = a Chapter2_2 scene
     if not a then a, b = tostring(p.name):match("^c(10)(%d+)e") end
     local scene_ch = a and ("Chapter" .. a .. "_" .. b) or nil
     local mine = coop8_current_chapter and coop8_current_chapter()
     local other = coop8_story_scene_other_chapter(p.name, mine)
-    local act = coop8_story_scene_action(now - p.t, scene_loaded(p.name), #flow_pending, p.pulled == true, other,
-        now - math.max(p.t, story_hop_t))
+    local loaded, d = scene_loaded(p.name), not p.pulled and friend_far(p.from) or nil
+    local near = nil
+    if p.pulled_t then near = coop8_story_scene_near(now - p.pulled_t, on_ground()) end
+    local act = coop8_story_scene_action(now - p.t, loaded, #flow_pending, p.pulled == true, other,
+        coop8_story_scene_hop(p, now, near, story_hop_t), far_scene(p.from, d), near)
     if act == "wait" then return end
     if act == "drop" then log(p.name .. (other and ": a scene of " .. tostring(scene_ch) .. " (we are in " .. tostring(mine) .. "), not played here" or (": not loaded here " .. SCENE_LOAD_WAIT .. " s after moving to the friend, dropped"))) table.remove(pending, 1) return end
     if act == "pull" then
@@ -1019,8 +1148,8 @@ re.on_frame(function()
         local ok = not block and coop8_go_to_friend ~= nil and pcall(coop8_go_to_friend, now)
         if was then coop8_use(was) end
         if block then return end
-        p.pulled = true
-        log(p.name .. ": not loaded where we are: moved to the friend for it, ok=" .. tostring(ok))
+        p.pulled, p.pulled_t = true, now
+        log(string.format("%s: %s (%.0f m away): moved to the friend for it, ok=%s", p.name, loaded and "far off" or "not loaded where we are", d or -1, tostring(ok)))
         return
     end
     table.remove(pending, 1)

@@ -19,6 +19,7 @@ BOSSES = {  # chapter, spawn id, (a spot to stand, else its spawn point)
     "miranda": ("Chapter3_2", "c03_2_EnemySet_Miranda/em1320_SpawnInfo", None),
 }
 NODE = {"heisenberg": 200, "armour": 800, "miranda": 300}        # the main story's step the fight is in (as far as known)
+START_AT = {"armour": "10.9,-66.5,80.5"}
 STAGE_S = int(os.environ.get("STAGE_S", "240"))
 QUIET = "BOT_WALK = BOT_WALK or {} BOT_WALK.follow2, BOT_WALK.on = false, false if BOT_FIGHT then BOT_FIGHT.on = false end return B.god_on()"
 
@@ -92,7 +93,8 @@ def go(spot):
         lua(c, f"return B.warp({spot[0] + dx}, {spot[1] + 0.3}, {spot[2]})")
 
 
-def fight(name):
+def stage(name):
+    """the story stepped to the fight, the boss awake in both games and both players by it -> its story flow, or None"""
     ch, i, spot = BOSSES[name]
     flow = {"slot4": "c02_2_Main", "Chapter2_3": "c02_3_Main", "Chapter2_7": "c02_7_Main", "Chapter3_1": "c03_1_Main", "Chapter3_2": "c03_2_Main"}[ch]
     for c in "AB":
@@ -129,7 +131,17 @@ def fight(name):
             go((b["x"], b["y"], b["z"])); time.sleep(3)
         print(f"  the players were {d:.0f} m off: both put 3 m from it")
         time.sleep(10)
+    if name in START_AT:                # (his fight starts as a player walks into the hall, in each game for its own; A first, B 15 s behind)
+        for c in "AB":
+            lua(c, "return tostring(B.warp(%s))" % START_AT[name]); time.sleep(15)
     time.sleep(3)
+    return flow
+
+
+def fight(name):
+    i, flow = BOSSES[name][1], stage(name)
+    if not flow:
+        return
     far, clips, runs, n = [], 0, set(), 0
     for _ in range(30):
         a, b = both(i)

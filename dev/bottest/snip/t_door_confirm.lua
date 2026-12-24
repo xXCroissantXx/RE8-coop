@@ -9,10 +9,11 @@ local function door(id, there)
     function c:get_address() return 1 end
     return { id = id, c = c, a = 1, last = {}, sent_t = 0 }
 end
-if not W.confirm(-1) then return "SKIP t_door_confirm: the scene can't be read now" end
+local now = os.clock()                      -- one time for both: a scan that falls due in between is no fault (failed once, 2026-12-24)
+if not W.confirm(now) then return "SKIP t_door_confirm: the scene can't be read now" end
 local real, n0 = W.doors, W.scans
 W.doors = { here = door("here", true), gone = door("gone", false) }
-local ok, r = pcall(W.confirm, os.clock() + 0.01)
+local ok, r = pcall(W.confirm, now)
 local here, gone = W.doors.here ~= nil, W.doors.gone ~= nil
 W.doors = real
 local bad = {}

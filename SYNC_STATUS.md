@@ -590,11 +590,11 @@ Not fixed: the friend's crash in the first lycan siege (its dump hasn't arrived)
 | Friend's hit reactions | hit clips (600-981) play on the legs layer and are sent as `wlegs` | bot-tested 2026-11-28: a hit on the bot played clip 644 on its own Ethan and on its body in the other game |
 | Enemies that move and attack (lycans chasing) | sharing works for spawn/health/death; the copies follow the real ones through a fight (bots, the barn 2026-12-01: no copy over 3 m off for more than 0.2 s, `t_barn_follow.py`); not checked by eye in a playtest yet. The friend's finished spawn points and its other marks (`coop8_enemies.friend_done`, pending...) are forgotten when the friend loads or starts a New Game (`eworld load` / `new`). After the friend's Restart (game over or pause menu: back to their last checkpoint, `eworld retry`) their kills and finishes still waiting for an enemy to come out here are kept, and their game takes back the ones its Restart undid (`eundo <id>`: once its story has caught up with yours and the point stayed unfinished 10 s). Bots 2026-12-02: `t_eworld_load.py`, `t_eworld_retry.py` (a real game over and Restart), `t_eworld_forget`, `t_eworld_kind`, `t_enemy_recheck_rules`. Before, a lycan could go missing in one game after a reload, and a Restart went out as a load (the game's Restart calls its load 0.04 s later), so kills from before the checkpoint were forgotten |
 | A lycan in the body of a dead one | the game keeps lycan bodies and uses them again. One that died as a copy kept its AI off, and in that game no hit hurt the next lycan in it (found by bots 2026-12-16; every version up to v0.5.10). Its AI goes back on when the body comes out again (`wake_body`). `t_reuse_e2e.py` (failed before, passes both ways), `t_kill_e2e.py` |
-| Bosses (other than Moreau) | bot-tested 2026-12-16 (`t_boss.py`, `t_boss_tour.py`), reached by stepping the story, damage put in by script, nobody played them. Place, each player's damage and death match in both: Heisenberg (Chapter2_7), the armoured Urias (3_1), Miranda (3_2). Place and damage only: Lady Dimitrescu and two daughters' fights (2_2), Sturm (2_5). A boss only its weak points hurt stayed alive in the other game: the friend's kill is now made with its health half a second later if the hit did nothing (`coop8_enemies_kill_step`, `t_enemy_kill_lands`). Not reached: the mutated Dimitrescu, Angie. Not tested: real weapons, the cold on the daughters, the vehicle fights, the end scenes |
+| Bosses | bot-tested to the end by two players 2026-12-23/24 (see the boss sections below): Heisenberg, Miranda, Urias, Angie, Moreau, Lady Dimitrescu's last form, the cellar daughter, the Executioner, Rose's last boss. Damage and aim put in by script. Not fought: the daughter of the concert hall / library (the walk never brings her out), the armoury daughter only in part, the boss of Chapter10_2_5 only walked past |
 | Merchant (Duke), shop, crafting, upgrades | each player's own by design (owner 2026-11-30); your Lei, weapons and upgrades are kept across worlds and loads (`coop8_kit.lua`, see above); supplies can be handed over (Give an item). The shop itself isn't shared |
 | Saving / loading in co-op | saving is blocked in test copies; real saves not planned yet |
 | Climbing DOWN a ladder (bot only) | `Ladder.DownStartEvent(player)` gets the bot on from the top (real climb-on motion); the input that moves it down isn't found (walk + force always climbs up; stick values don't change it; answering the stick-direction vec2 crashed the copy). A real friend's climb down shows on their body through the pose stream |
-| Handcuffed section (castle start) | the bots can't reach it: the scene only forms after the cult house is played for real (its steps are player checks; forcing them leaves the scenes out of order and both games stuck in the truck moment). The owner's castle save (slot 4, 2026-11-29) is just past it (c02_2_Sub_BedRoomHandCuffs 300), so it still needs a real run |
+| Handcuffed section (chase before the castle) | played by the bots 2026-12-24 (`truck.sh` gets there with real keys at the truck): each player's own chase and machine; the story waits for whoever still wears cuffs |
 | Castle Dimitrescu (the owner's slot 4: Chapter2_2, the safe room and the Duke, c02_2_Main 500) | 2026-11-30, both bots in the castle (A third person, B first): the in-game suite in B 47 pass, 10 skip, 7 fail - all seven tied to the village save (its doors, gate, barricade, cages, a hard-coded next chapter) or a weapon in hand (`t_fp_live` now skips without one); characters, drops (an herb out on the castle's ground), the kit, give, marker and the Duke pass. A castle door (sm81_078 at -83.9, -11.9, -20.3) opened in B opened in A 0.8 s later, and both shut by themselves 3 s later. Found: the Duke was taken over by the enemy sync (fixed, see above). Not reached in the save: the daughters, Lady Dimitrescu's chase, the moroaicas |
 | Third-person-only cutscenes for a first-person player | not possible safely: the third-person world (`DLCRoot_GE/DLC05/.../ChapterTPS`) isn't loaded in a first-person game |
 
@@ -662,6 +662,27 @@ fresh games (a second profile in the same game counts A's callbacks twice: the f
 * **Tests:** snip/t_enemy_confirm, t_door_confirm, t_look_turns, t_ev_in_place, t_ev_spread; t_ev_reload.py; cstest ev_out_in_place.
 * Run for v0.6.3: both suites 219 of 246, 27 skipped, 0 failed; altar, masks, marks; m_all.sh (11 of 11); three players: fight, and a whole
   stage (28/28); four: the fight. A stage by four stopped twice as its next area loaded ("Present failed", three different games), as before.
+
+### After the story and boss work (2026-12-24, not released)
+v0.6.3 and this version turn by turn on fresh games (`perf_ab.sh <unpacked v0.6.3> <results>`): the PC itself measured slower than the day before
+(v0.6.3: 1.52 then, 2.3-2.6 now), so only numbers from one run may be compared.
+
+| whole mod, ms per frame | v0.6.3 | now |
+|---|---|---|
+| quiet, bot A (two runs each) | 2.57, 2.32 | 2.59, 2.44 |
+| 7 lycans, A / B | 2.97 / 3.03 | 3.15 / 3.23 |
+
+New: collision 0.05, areas and mech under 0.01 each. Dearest left: the gimmicks' scene searches, 0.3 (about 18 a second, one a frame).
+
+**Found by the full run of 2026-12-24, all fixed (failing test first):**
+- Rose's altar opened for the friend with its three slots shut (from the item slots' new `slotend`, never released): it told the altar as a slot too,
+  and set it past the step that switches the slots on, before `altar` came. `coop8_gimmicks_is_slot`: the altar is coop8_rose.lua's alone.
+- Heisenberg's finale began again in the other game when "ekill" and "edone" came together (about one fight of two): the kill gave him back to
+  himself, and "edone" then left him alone as awake. A friend's kill now takes him away at once (`take_away`); `t_mech_gone.py`.
+- The Mercenaries: the host leaves a stage and starts the next while a guest's game is on its way to the main menu: the guest stayed at the
+  title (5 of 14 runs; in v0.6.0 to v0.6.3 too). The way was noted with `os.clock()` and looked at with the frame's older time in the same
+  frame, "now < t" read as too long. `auto_menu_step` reads the clock itself; `t_auto_menu_clock`.
+- `t_door_confirm` read the clock twice (a scan falling due in between failed it); `t_marks.py` needs a fresh load (not after `t_press_off.py`).
 
 ## Performance (2026-12-22, in v0.5.20)
 
@@ -1013,6 +1034,147 @@ other at spot 017: both players are in the dark place far away by then, and the 
   connected either (it stops at the same state, 308_01).
 - `em4490_SpawnInfo_02` in 10_3 is a story character: each game's own.
 - A door ajar in one game and shut in the other, insight markers: looks only.
+
+## Places that take a key item: soft locks (2026-12-23, after v0.6.3)
+A key item is in every bag and leaves all of them at one player's use. Where the other game's slot didn't take the use over, that player could
+never finish it. Every `app.ItemUseCheckParam` slot of the story was listed (`dev/bottest/slot_list.py`) and used by one of two linked players
+through the game's own bag (`t_slot.py`; batches `slots_2_2.sh` .. `slots_2_6.sh`).
+* **Broken in v0.6.3:** the four-flask pedestal (one player placing them quickly: "changes by itself", the rest never shared, the friend at 2 of
+  4 for good), the fuse of Beneviento's lift, the castle's four mask statues (door open in both, statues not), projector, music box, corpse,
+  wash stand, duct. The wells' crank and the windmill's crank door took the friend along into the scene, from wherever they stood.
+* **Now** (coop8_gimmicks.lua): a slot's tree names its own ends for the save (`PropsSaveStateMarkerAction`); the end our own player reached, read
+  from what the game would save, goes over as `slotend <id> [state]` and is set and marked there. Never backwards, never for a slot nobody
+  used; it waits while the friend is in that slot's scene, puzzle or bag, while the area isn't loaded, or their story hasn't switched it on.
+  Steps with the game's own player in them (`InteractEventSet`, `InteractStart`) aren't shared. v0.6.3 takes `slotend <id>` (no state) only.
+* **The factory's molding machine** makes its part from one of four trees beside it, and waits until the part is taken: the word names the tree
+  (`slotend <id> MoldCreateWait+Fsm_ItemGet_00`), both machines make it, either player takes it, both are free again (`t_mold.py`, `mold_run.sh`).
+* Rules: `snip/t_slot_event_rules.lua`.
+
+## Supplies are each player's own (2026-12-23, after v0.6.3; the owner's choice)
+One world, everybody their own pick-ups: ammo, herbs, scrap and what enemies or crates drop stay in the others' games when one takes theirs
+(`own_supplies` in coop8_items.lua, on by default; Settings > Supplies switches back to "one shared world"). Key items still go to all. A guest who
+loads the host's world keeps the pick-ups they hadn't taken yet (coop8_hostworld.lua). Drawers and cupboards: one opens it, it is open for all,
+each with their own things in it (`drawer` event, coop8_gimmicks.lua; the items come out through `app.ItemSpawnMarker` once it is open).
+Tests: `t_own_items.py`, `t_drawer_ammo.py`, `t_drawer_open.py`; rules `t_own_items_rules`, `t_drawer_rules`.
+
+## Enemy hits of two players at once (2026-12-23)
+`ehd <id> <damage>` goes just before each `ehp`: what the sender's own player did. The health alone lost one of two hits landing within the way
+there and back. Older versions don't know the word and keep the old rule. Rules: `t_hit_sum`, `t_hit_ours`, `t_hurt_rules`.
+An enemy taken back from being a copy could stand frozen for good, in a move of its own whose clip had been played over: that move is ended
+(`coop8_enemies_move_stale`; one whose own clip was played out: `coop8_enemies_move_over`, a second at its last frame). Each hit of ours is told once,
+also while a friend's is still landing, and one that landed just before the friend's word came is told first (`coop8_enemies_tell`). Damage neither
+player made (a hazard, a script) goes over as the health alone. An enemy its own game holds alive isn't ended by adding up. Damage the game can't work in is taken off again after 0.4 s (`coop8_enemies_hit_stuck`).
+
+## Heisenberg's fight in the mech (Chapter2_7, 2026-12-23)
+Each player drives their own mech against one Heisenberg. Before: the friend's mech wasn't drawn, he froze, one of two cannon hits was lost, and
+whoever he didn't throw out sat in their mech for good while the story went on. `coop8_mech.lua`: the friend's mech is drawn under them; at story step
+300 the player still in theirs gets out (the game's own order) and stands beside the friend.
+* **His health stops** at 9000 (he throws a player out, the fight goes on on foot) and at 1 (his finale kills him); his own code sees to it, damage put on
+  by the mod went past it and ended the fight in the middle of it. `coop8_enemies_stop_at` / `_kill_ok` keep to the same stops.
+* **His form** (0 mech, 1 on foot, 2 finale) goes by his health only in his own damage code: health set by the mod left it behind and the finale never
+  came (`coop8_enemies_form_due` calls his own `FormChange` a second later). He takes no kill: after the finale he is switched off in the other game.
+* **Going down in the mech** (owner's question 2026-12-23): the mech has its own health (1500; the first fatal hit leaves it on 1, it heals after 10 s).
+  Beaten, it was dead while the game over was refused: the friend got you up in a dead mech, for good. Now the mech is what goes down
+  (`coop8_mech_own`, `body()` in coop8_revive.lua): held on 1, guns off, the friend within 9 m for 3 s starts it again with 35 %. Both down: game over
+  for both, as everywhere. Test `mech_down.sh`. Moreau's boat has its own health too: sunk, the game over stands (`coop8_mech_boat_lost`).
+
+  **A grab cut off at the hand-over (2026-12-23), any enemy:** an enemy is "in its grab" from the moment it asks for one, before anybody is held.
+  Handed to the friend's game right then, its grab here never went on and its AI stayed off for good (Heisenberg stood still, his finale never
+  came). Now it isn't handed over once its grab has begun, and one that was, with nobody held for a second, has its grab ended
+  (`coop8_enemies_grab_cut`, rules in `t_hurt_rules`). The same without a hand-over, after two seconds: the friend's hit in the middle of the
+  blade-lock broke it off for the player only.
+* A move ended by the mod: the enemy's goals start afresh with it. A "go there" goal asks for its walk once, as it begins; its walk ended, it
+  waited for good. Only `app.ThinkBase`'s own restart: an enemy's also wipes the order and the state its story gave it.
+* **Who runs him changes seldom** (`coop8_enemies_may_change`): at most every 20 s, never near his turning point (9000) nor after it; a runner
+  who is down or gone still loses him. Each change cut into a move, a grab or an order of his: he stood still for good in 6 of 9 fights.
+* **Any other boss changes sides at most every 10 s** (`coop8_enemies_is_boss`: its model, or 8000 health and more). Two players shooting
+  Miranda moved her over every 2 s, and each time her attack was cut off. Rose's power still claims at once.
+* **Miranda's end is one player's** (`c32e390`, parts 00-06, a paired scene in the game that ran her): she charges a ball of energy and that
+  player has to shoot it within 33 s. Missed: they go down, the friend gets them up, and her end (`c32e400`) plays in both games all the
+  same. `t_miranda_end.py [miss] [hit]`. (A bot never shoots, and in god mode it stood in part 01 for good: a test's fault, not a soft lock.)
+* **Angie** (Chapter2_3, hide and seek at main 1700; `em1370_SpawnInfo_Event_00`): beaten by three stabs through her own prompt, never by
+  damage. Each game counted only its own player's stabs (`Em1370Core.<stabbedStatus>`, 1..4), so two players' never added up, and her prompt is up only in
+  the game that runs her. Now `estab <id> <count>` goes to the friend and into the re-sync (`coop8_enemies_stab_rule`: only upwards), and she is no "boss"
+  for the 10 s side rule, so the nearer player has her, and the prompt, in about 2 s. Test `t_angie.py` 10/10 from fresh games (A, B, A stab; dead in both).
+* **Urias in armour** (Chapter3_1): his fight starts as a player walks into the hall (10.9,-66.5,80.5), in each game for its own player; the friend has to
+  come through there anyway. Beaten by two players in 61 s, story 800 -> 900 in both (`t_boss.START_AT`).
+* **The Executioner** (Rose, `em1600`, Chapter10_1 steps 1120 and 1330): his own health never falls, he is beaten by breaking his three cores
+  (`Em1600CoreController.CoreList`). Each game knew only its own player's hits on them, and they opened only where he runs. `coop8_cores.lua`: `ecore` / `eopen`,
+  the friend's core opens too, a core broken in one game breaks in the other. Rules `t_core_rules`; test `t_exec.py [1120|1330]`.
+* **Rose's last boss** (`em1900`, Chapter10_4): the hit that would kill her starts her finale in the game it lands in, and only that game's Rose gets the
+  power to answer it. The other game could take her over in the middle: nobody could answer, a soft lock. Now the finale stays where it began (`efinal`,
+  `coop8_enemies_finale_side`). To answer: the big pillar as she charges, then, once she is down, the power aimed and held on her; her end plays in both
+  and main goes 100 -> 200. Not answered in about 16 s: game over for both (`coop8_revive_final`, `coop8_revive_ask_over`). Test `t_eveline.py [miss] [A|B]`.
+* Where the Executioner fights: at 1120 and 1330 he only hunts (`em1600_SpawnInfo_00`, `_01#3`), breaking his cores there moves no story. His real fight is
+  `c10_1_EnemySet_08/em1600_SpawnInfo_Boss` (main 2100, own flow `c10_1_Boss` 100 to 500, then 2200): there a broken core sends the story on. His arena
+  loads only on the way through the escape: jumped to by script, both players fall through the world and he is judged out of reach (`exec_boss.sh` walks there).
+* Only a height of about -100 is the parked enemies' place (`coop8_enemies_pool`); the Executioner's arena lies at -179 and counted as parked, so each game
+  ran an Executioner of its own (bots 2026-12-24).
+* With one game running him, a broken core sent the story on twice (the friend's step, then our own core): a step was left out and the fight had no end. A
+  second send for the same core is skipped (`coop8_cores_step`). `exec_boss4.sh`: 8/8, steps 100-500 in both, main 2200, nothing pushed by the test.
+* An enemy left "in a grab" (`PlayingGrappleSelfList` never emptied; `forceEndGrapple` throws) stood frozen for good: after two tries the list is cleared
+  (`coop8_enemies_cut_forget`).
+* Parts of the map the story loads (`coop8_areas.lua`, event `afold`): asked for by zones only a player's own walk sets off; the friend's request is
+  followed at once, an unload only when our player is no longer near that friend. Rules: `t_area_rules.lua`. Live (`area_story.sh`, 4 stretches of Chapter 2_1): the same parts loaded in both games each time.
+* The room beside a friend (`coop8_areas.lua`, event `aroom`): "Go to my friend" or joining somebody far away could leave the player in an empty white room for good. The game takes the room from the ground under the player (`app.EnvSceneManager` follows `app.MoveController.GroundObject`): in a place that isn't loaded there is no ground, so the old room's name stays and nothing loads. A friend standing on ground says their room; a player with no ground within 8 m of them asks for it (`requestOverrideCurrentRoom`) and hands back 1 s after it is there. `t_goto_far.py`: 5/8 before (12 s in the void), 9/9 after (there within 2 s; the friend's own room untouched).
+* **Lady Dimitrescu's last form (em1230) couldn't be beaten by two players** (2026-12-24, `dragon_run.sh`, `dragon_fight.py`): her fight goes by zones on the
+  tower (Em1230Battle1Zone..5Zone: the stairs, the walk round, the top), each heard only by its own game. Run by the game of the player still on the stairs,
+  she did nothing to the one already up: now the player who is furthest has her ("epart"). Round the tower she has a count of her own (corridorHealth, twice
+  2000) and each step lifts her health (setHealthLimit: 7000 as she flies up, 3350 as she climbs): each game counted for itself, so a change of sides put
+  her back and she was at 0 health before she broke the tower; both games took her for dead there and fought on apart. Her step, count and health now go
+  along, from the flight on she stays where she is, and the mod's damage leaves her 1 till she may die (isEnableDie). The shutter behind the first player in
+  is each player's own. Fought to the end by the bots: corridor, tower, climb, top, death, the same scene in both.
+* **A review of that (2026-12-24)** found, fixed (rules in t_hurt_rules, t_part_restart; replayed: `results/night/n1`): level in the tower, the game where she
+  broke it runs her (`part_rank`); a word from a friend further back (their Restart, a fight begun again) isn't taken over (`coop8_enemies_part_behind`), and
+  "eworld" takes back how far they were; "epart" also carries `isEnableDie` (else the copy's player could never land the last hit); a game on its game over
+  screen says nothing of her any more, so whoever stands gets her; a hit of ours not told yet isn't healed away.
+* **The friend's body in scenes**: hidden in any scene that has our own player, also one that can't be skipped (the truck, the handcuff machine):
+  `coop8_scene_ours` (`t_truck.py` 7/7, `t_press_off.py scenes`). The story steps waiting for one scene share one wait (`coop8_story_scene_since`).
+* **Walked with two bots, nothing stuck** (2026-12-24, `results/soft/walk_*`, `results/night/rose`): Chapter2_2 (to the handcuffs), 2_3, 2_4, 2_5, 2_6; Rose's
+  10_1, 10_2_1..5, 10_3, 10_4 (the walk moves the story on itself where a step waits for hands; 10_5 is the epilogue, nothing to walk). The Duke is each
+  game's own: out for a player as soon as they are near his place. Bosses again after the review: Eveline answered 7/7 and missed 5/5, Executioner 12/12.
+* **The rest of the main story walked** (2026-12-24, day): Chapter1, 2_1, 2_7, 3_1 and 3_2 to the epilogue in both games. A walk must not push the story on in
+  the middle of a scene (`WALK_ARGS=--no-push-in-scene SCENE_WAIT=300`): one such push hung a game for good in the engine's own scene code (handcuff chase, 9 s
+  after the push; the same step passes without it), another left one game behind at the ending. Each walk starts from fresh games.
+* **Not walked: Chapter2_8, the stronghold** (between the reservoir and the factory): a chapter jump there gives Chapter1, its way in is the hub's doorway.
+* **The prologue held the friend's story by Rose's crib**: her sleep (`c10e050_01/02`, in turns for good) runs as a scene but leaves the player free, and the
+  host's steps waited for its end: no dinner, no village for a friend standing there. A scene that can't be skipped and hasn't our player in it holds nothing
+  after 3 s (`coop8_story_scene_free`; only the running scene's own `canEventSkip` is right, asked by name it says the wrong thing). `t_crib.py` 6/6.
+* **A cutscene started while the friend is far off** (the first house, seen by the owner): the scene is loaded everywhere, the place it plays in is not; the
+  friend's curtain, table and roof stood still and nothing broke. Over 15 m away our player now goes to the friend first and the scene (and the story step that
+  starts it) waits till they stand there: ground under them and 1 s, 8 s at most (a story step 11 s; `coop8_story_scene_near`, `coop8_story_step_scene_wait`). `house_look.sh <folder> 40 far`.
+  After a review: only while the friend is still in that scene, never out of the mech or a boat or while down (`coop8_story_scene_far`); no friend's scene while our
+  own cuffs are on (`coop8_story_scene_ready`); the wait counts from when we stand there and are free; the prologue's crib scenes are each player's own
+  (`coop8_story_scene_mine`). `t_scene_rule`.
+* **Checked on the final code** (2026-12-24, 16:06-17:20): suites A 232 / B 230 of 257, no failures (the rest skipped); mech, supplies, marks, host's world, altar, masks,
+  The Mercenaries and three players pass; the house with the friend 40 m off (both), `t_crib.py` 6/6, the truck driven out by both. `t_marks.py` failed 4/5 in all three
+  full runs of that day by its own fault: a slid stone stands half a metre off in the other game and was looked for by its exact place (now within 2 m: 5/5).
+* **Moreau's windmill**: a state with a space in its name was never found in the other game (`coop8_gimmicks_state_here`). The floor display in the factory's
+  lift (`sm80_228_Ev_02_Set`) is each game's own, like the car.
+* **The end of the handcuff chase** (castle side, 2026-12-24): the machine that cuts the cuffs (`sm80_365_RollerTrap_00_Game`) was shared like a prop: the friend's
+  started ours while we were still in the tunnels, the cutting took our player where they stood, and the machine was used up. Each player's own now. Played by
+  itself in one game (cuffs off, story caught up), then the other in the same corner with the friend standing in it: no pushing (`snip/_trap.lua`).
+* **The truck out of the burning barn was a soft lock for the slower player** (`c21e400_01`, a scene you play in): 20 s after the friend had driven out, our
+  story was moved on to theirs, and with its step gone the truck didn't take the pedal any more. The friend's step now waits till our player has driven out
+  (`coop8_story_scene_wait`); any other scene that can't be skipped gets 120 s, not 20. `truck.sh` / `t_truck.py` (real keys).
+* A friend's scene that had to wait here for minutes played in the wrong place, out of order (two of the cult house's 11 and 8 minutes late): not played any
+  more after 60 s if a later one waits too, or after 180 s (`coop8_story_scene_stale`).
+* Second review of 2026-12-24 (the shared areas and rooms), fixed: the chapter in their messages was never known in a game that had loaded a save, so nothing
+  was shared; what our own story asked for was remembered over a Restart; a part put away on the friend's word still counted as ours; messages from the first
+  player in a new chapter were lost for the second (kept now); with 3-4 players a guest wasn't told another guest's room (nor who carries Rose: never since that was
+  written, `coop8_carry.lua` loads before the table it writes to). Also: whoever waited over 10 s on Rose's last game over screen counted as back in the fight, and
+  one enemy's cut-off grab could take the place of another's.
+* Review of 2026-12-24, fixed: a game over after both were down was asked for a second time right after the Restart (it now belongs to the body that was to
+  die: `coop8_revive_death_over`); the first game's word on whose finale it is stands while it is repeated (`coop8_enemies_finale_heard`, `_holds`), and a game
+  on its game over screen says nothing more of the old fight (`E.over_here`); with 3-4 players only the death of the one whose finale it is ends it for those
+  watching (`coop8_revive_final_told`), and a boss handed from one guest to another counts as a change of sides too.
+* Review of 2026-12-23, fixed: the friend's damage waits while the bag or the pause menu is open (`coop8_enemies_hold_times`; it landed twice);
+  only a player, their mech or weapon counts as our hit (`coop8_enemies_hit_ours`; a hazard goes off in both games); a friend who comes back on
+  foot says so (`coop8_mech_hello`); a real death in the mech is made sure of, or its guns come back (`coop8_revive_kill_again`); no push by a
+  friend while a menu is open; a friend's key use waits for its place for as long as the world lasts (was 30 minutes); own pick-ups from places
+  the host has never been stay taken. Known, rare, left: with 3-4 players one hit can count twice if words arrive in another order.
+* A move is ended half a second after an enemy is taken back, never at that moment: its AI, just switched on, missed it (`coop8_enemies_move_grace`).
+* Test: `mech_all.sh` (fresh games, `mech_run.py out`, `t_mech.py`, `t_mech_end.py`: his finale, the story at 350 in both); rules `t_mech_rules`, `t_hit_sum`.
 
 ## The Mercenaries together (v0.6.0)
 `coop8_mercs.lua`, design in docs/superpowers/specs/2026-12-22-mercenaries-design.md. One shared run for up to 4: started from the lobby,

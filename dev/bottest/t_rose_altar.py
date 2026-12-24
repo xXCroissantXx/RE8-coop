@@ -1,6 +1,7 @@
 """t_rose_altar.py (dev test, two linked games in Rose's castle, its main hall loaded: ch10_pair.py Chapter10_1): the altar with the three
 masks, shared out: A opens it and places one, B places the next, A the last, B takes the crystal. Each is there in both games, the masks leave
-both bags, and nobody's camera or bag opens for the other's press. Puts the altar and the masks back first, so it can run again.
+both bags, and nobody's camera or bag opens for the other's press. Fresh games each time: the altar and the masks are put back
+first, but not what the save record says of them (a second run in the same games fails at the hall loaded again: 2026-12-24).
     python -I t_rose_altar.py"""
 import sys, time
 from os.path import abspath, dirname

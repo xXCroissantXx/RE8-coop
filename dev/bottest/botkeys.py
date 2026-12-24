@@ -43,6 +43,16 @@ def usable(hwnd):
     return (not user32.IsIconic(hwnd)) and r.right >= 200 and r.bottom >= 150 and user32.GetForegroundWindow() == hwnd
 
 
+def pointer_over(hwnd):
+    """The pointer is over that very window: a click where it is goes there, not into another program (2026-12-24: the truck test's
+    clicks went into the owner's browser)."""
+    user32.WindowFromPoint.argtypes, user32.WindowFromPoint.restype = [wt.POINT], wt.HWND
+    user32.GetAncestor.argtypes, user32.GetAncestor.restype = [wt.HWND, wt.UINT], wt.HWND
+    p = wt.POINT(); user32.GetCursorPos(ctypes.byref(p))
+    at = user32.WindowFromPoint(p)
+    return bool(at) and user32.GetAncestor(at, 2) == hwnd
+
+
 def spot(w, h, fx, fy):
     """where in a window of w x h: fx, fy are fractions of the game's 16:9 picture, which has black bars in a window of another shape
     (2026-12-22: the copies' windows were 640x480, and every click landed about a line too low)"""
@@ -118,6 +128,8 @@ def send(c, action, args, deadline=None):
                             for sc, ext in reversed(ks[:-1]):
                                 user32.keybd_event(0, sc, 8 | (1 if ext else 0) | 2, 0)
                         time.sleep(0.3)
+                    elif k in ("clickhere", "dclickhere") and not pointer_over(hwnd):
+                        print(f"copy {c}: stopped before {step} (the pointer isn't over its window)"); return False
                     elif k == "clickhere":                           # a click where the pointer already is
                         user32.mouse_event(0x0002, 0, 0, 0, 0); time.sleep(0.08)
                         user32.mouse_event(0x0004, 0, 0, 0, 0); time.sleep(0.5)

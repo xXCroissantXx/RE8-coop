@@ -120,6 +120,8 @@ end
 -- own sequence, which the story and the inventory hold are left to (coop8_story_push_ok, coop8_items_hold_letgo_ok)
 function coop8_weapons_held_prop(path) return type(path) == "string" and path:find("/it06/") ~= nil end
 function coop8_weapons_holding_prop() return coop8_weapons_gen == GEN and coop8_weapons_held_prop(my.path) end
+-- (the friend's: what their hands hold in our game)
+function coop8_weapons_friend_prop() local f = coop8_weapons_gen == GEN and W and W.F return f and f.info ~= nil and coop8_weapons_held_prop(f.info.path) or false end
 local equip_t = 0
 local function poll_equip(now)
     if now - equip_t < 0.3 then return end

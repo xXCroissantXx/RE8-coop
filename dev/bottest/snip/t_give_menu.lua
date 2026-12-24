@@ -2,7 +2,7 @@
 -- stood in for (coop8_items_giveable / coop8_items_give replaced while it runs; nothing is given).
 --   F9: "Give an item" right under "Go to my friend".
 --   Pause menu's Co-op page: Go to my friend, Give an item, Session, Settings, then Leave co-op while a friend is linked
---   (Join a friend otherwise), Back; its Settings page: Friend's body, Friend marker, Enemy health, Co-op messages, Supplies, Your
+--   (Join a friend otherwise), Back; its Settings page: Friend's body, Player collision, Friend marker, Enemy health, Co-op messages, Supplies, Your
 --   character, Back. Every page fits the pause menu's 6 rows.
 --   The give page with 9 items in 6 rows: 4 items, More... (1-4 of 9), Back; More... goes 5-8, 9-9, then 1-4 again.
 --   How many: 12 -> One x1, Half x6, All x12; 3 -> One, All x3; 1 -> One. Picking Half asks for 6 and goes back a page.
@@ -33,7 +33,7 @@ local ok, err = pcall(function()
     local captured = nil
     coop8_pausemenu_open = function(p) captured = p return true end
     for _, l in ipairs(coop8_menu_pause_page().build()) do if lab(l) == "Settings" then l.run() end end
-    want = "Friend's body,Friend marker,Enemy health,Co-op messages,Supplies,Your character,Back"
+    want = "Friend's body,Player collision,Friend marker,Enemy health,Co-op messages,Supplies,Your character,Back"
     if not captured or labels(captured.build()) ~= want then bad[#bad + 1] = "Settings page: " .. (captured and labels(captured.build()) or "none") end
     -- the give page in 6 rows, 9 items
     coop8_friend_pos = function() return { px = 0, py = 0, pz = 0 } end

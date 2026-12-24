@@ -67,6 +67,14 @@ local function player_dc()
     return dc_cached
 end
 
+-- What dies when we do: the mech while we ride one (coop8_mech.lua), else our player -> object, damage controller, the mech or nil
+local function body()
+    local m = coop8_mech_own and coop8_mech_own() or nil
+    if m then return m.go, m.dc, m end
+    return player(), player_dc(), nil
+end
+-- How near the friend has to come: mechs are too wide to stand 2.8 m apart. Pure.
+function coop8_revive_reach(in_mech) return in_mech and 9.0 or REVIVE_DIST end
 local function player_status()
     local go = player()
     local comps = go and safe(go.call, go, "get_Components")
@@ -143,6 +151,7 @@ local function should_go_down(now)
     if coop8_revive_off then return false end       -- dev switch (the bots' god mode sets it)
     if R.allow_death then return false end
     if R.downed then return true end                -- already down: no dying while we wait
+    if coop8_mech_boat_lost and coop8_mech_boat_lost() then return false end
     return friend_up(now)                           -- nobody up: the game's own death
 end
 
@@ -177,7 +186,8 @@ local function go_down(now)
     R.downed, R.down_t, R.near_t, R.up_seen, R.party = true, now, nil, now, nil
     R.frame_t, R.held, R.said_t = nil, nil, nil
     R.down_action = active_action()
-    local go = player()
+    local go, _, mech = body()
+    if mech then coop8_mech_guns(false) end
     local p = go and safe(function() return go:call("get_Transform"):call("get_Position") end)
     R.pos = p and Vector3f.new(p.x, p.y, p.z) or nil
     R.downs = R.downs + 1
@@ -187,18 +197,31 @@ end
 local function get_up(why)
     R.downed, R.near_t = false, nil
     R.end_action, R.down_action = R.down_action, nil        -- ended on the game's update (below)
-    local dc = player_dc()
+    local _, dc, mech = body()
     local mx = dc and safe(dc.call, dc, "get_maxHealth") or 1000
     if dc then pcall(dc.call, dc, "setHealth(System.Single, System.Single)", mx * REVIVE_HEALTH, mx + 0.0) end
+    if mech then coop8_mech_guns(true) end
     R.ups = R.ups + 1
     pcall(clear_game_over_flag)
     send("up")
     note(why)
 end
+-- Is another blow needed (looked at each second): a mech stays on 1 at its first fatal hit. Pure.
+function coop8_revive_kill_again(dead, since) return dead ~= true and since > 1.0 end
+-- And a real death the game doesn't let happen: in Rose's last fight our own blow leaves her at 1 health (bots 2026-12-23). Then its game
+-- over is asked for, once. Pure.
+function coop8_revive_ask_over(dead, since, asked) return dead ~= true and asked ~= true and since > 3.0 end
+-- Both are for the body that was to die: it died, is gone (a load) or is another one (after a Restart) - nothing more is asked for. Without
+-- this the first frame after Restart, alive and long past the 3 s, got a second game over (review 2026-12-24). Pure.
+function coop8_revive_death_over(dead, body_now, body_then) return dead == true or body_now == nil or body_now ~= body_then end
+-- It didn't come after all: the revive is on again after 10 s. Not under the game over screen: in Rose's last fight she isn't dead on it, and
+-- whoever waits there longer isn't back in the fight (review 2026-12-24). same: still the body that was to die. Pure.
+function coop8_revive_rearm(dead, since, over, same) return dead ~= true and since > 10 and not (over == true and same == true) end
 local function die_for_real(why, now)
-    R.downed, R.allow_death, R.allow_t = false, true, now
+    R.downed, R.allow_death, R.allow_t, R.blow_t, R.asked = false, true, now, now, false
     log("real death: " .. why)
-    local go, dc = player(), player_dc()
+    local go, dc = body()
+    R.blow_at = go and safe(go.get_address, go)
     if go and dc then
         local mx = safe(dc.call, dc, "get_maxHealth") or 1000
         pcall(dc.call, dc, "setHealth(System.Single, System.Single)", 1.0, mx + 0.0)
@@ -217,10 +240,13 @@ if not coop8_revive_hooked then
             mine = false
             pcall(function()
                 local h = coop8_revive_on_can_die
-                if h then mine = h(args) == true end
+                if h then mine = h(args) end
             end)
         end, function(ret)
-            if mine then mine = false return sdk.to_ptr(0) end
+            local w = mine
+            mine = false
+            if w == "mech" then return coop8_revive_mech_dies and coop8_revive_mech_dies(ret) or ret end
+            if w == true then return sdk.to_ptr(0) end
             return ret
         end)
     end
@@ -257,16 +283,40 @@ if not coop8_revive_hooked_eval then
             mine = false
             pcall(function()
                 local h = coop8_revive_on_evaluate
-                if h then mine = h(args) == true end
+                if h then mine = h(args) end
             end)
         end, function(ret)
-            if mine then mine = false return sdk.to_ptr(0) end
+            local w = mine
+            mine = false
+            if w == "mech" then return coop8_revive_mech_dies and coop8_revive_mech_dies(ret) or ret end
+            if w == true then return sdk.to_ptr(0) end
             return ret
         end)
     end
     log("hook on DamageController.checkEvaluationList: " .. tostring(m ~= nil))
 end
+-- Our mech is asked about as well. The game leaves it on 1 health the first time by itself (and says so in its answer), so only a "yes, it
+-- dies" is ours to change. -> the answer to give instead, or nil
+local function is_mech(args)
+    local m = coop8_mech_own and coop8_mech_own() or nil
+    return m ~= nil and sdk.to_int64(args[2]) == m.dc:get_address() and m or nil
+end
+coop8_revive_mech_dies = function(ret)
+    local ok, r = pcall(function()
+        if (sdk.to_int64(ret) & 1) == 0 then return nil end
+        local now = os.clock()
+        if not should_go_down(now) then return nil end
+        go_down(now)
+        return sdk.to_ptr(0)
+    end)
+    return ok and r or nil
+end
 coop8_revive_on_evaluate = function(args)
+    local m = is_mech(args)
+    if m then
+        local list = safe(m.dc.get_field, m.dc, "CanDieEvaluatorList")
+        return list ~= nil and sdk.to_int64(args[4]) == list:get_address() and "mech" or false
+    end
     if not mercs() then return false end
     local dc = player_dc()
     if not dc or sdk.to_int64(args[2]) ~= dc:get_address() then return false end
@@ -285,8 +335,26 @@ function coop8_revive_fresh()
     R.allow_death, R.death_told = false, nil
     each_friend(function() R.friend_down, R.friend_dead_t = false, -1000 end)
 end
+-- Rose's last boss (coop8_enemies_finale_side): her last attack is answered in time or lost, and it comes only once. The game over that
+-- follows is a real one, for everybody (they start again together, as one player does); refused, our player was got up again before a boss
+-- that did nothing any more (bots 2026-12-23).
+--   whose: "ours" / "theirs" / nil, missed: our player didn't answer it, told: the friend's word that they died for real   -> "die" or nil
+function coop8_revive_final(whose, missed, told)
+    if whose == "ours" and missed or whose == "theirs" and told then return "die" end
+    return nil
+end
+-- told by friend `from` (nil: the only one): is it the one whose finale it is (slot `owner`)? Pure.
+function coop8_revive_final_told(from, owner) return owner ~= nil and (from or 1) == owner end
+local function finale() if coop8_enemies and coop8_enemies.finale_now then return coop8_enemies.finale_now() end return nil, false end
 coop8_revive_on_game_over = function()
     local now = os.clock()
+    local whose, missed = finale()
+    if not coop8_revive_off and coop8_revive_final(whose, missed, false) and not R.allow_death then
+        R.downed, R.allow_death, R.allow_t, R.blow_t, R.asked = false, true, now, now, true
+        log("her last attack wasn't answered: a real game over")
+        send("gameover")
+        return false
+    end
     if not should_go_down(now) then return false end
     R.gameover_refused = (R.gameover_refused or 0) + 1
     go_down(now)
@@ -294,6 +362,7 @@ coop8_revive_on_game_over = function()
 end
 -- (the hook is installed once per game run; what it does can be reloaded)
 coop8_revive_on_can_die = function(args)
+    if is_mech(args) then return "mech" end
     local dc = player_dc()
     if not dc or sdk.to_int64(args[2]) ~= dc:get_address() then return false end
     local now = os.clock()
@@ -303,7 +372,7 @@ coop8_revive_on_can_die = function(args)
 end
 
 coop8_event_handlers = coop8_event_handlers or {}
-coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
+coop8_event_handlers[#coop8_event_handlers + 1] = function(text, from)
     if coop8_revive_gen ~= GEN then return end
     local now = os.clock()
     if text == "down" then
@@ -315,7 +384,11 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
         R.friend_down = false
     elseif text == "gameover" then
         R.friend_down, R.friend_dead_t = false, now
-        if R.downed and not friend_up(now) then die_for_real("the friend died for real", now) end
+        if R.downed and not friend_up(now) then die_for_real("the friend died for real", now)
+        elseif not coop8_revive_off and not R.allow_death then
+            local whose, _, owner = finale()
+            if coop8_revive_final(whose, false, coop8_revive_final_told(from, owner)) then die_for_real("the finale is lost", now) end
+        end
     else
         -- where the friend is (see coop8_revive_friend_can_come)
         local to = text:match("^chapter %S+ (%S+)$") or text:match("^chapternow (%S+)$")
@@ -334,7 +407,7 @@ end
 local HP_EVERY, HP_STEP, HP_AGAIN = 0.5, 0.02, 10.0
 R.hp_sent, R.hp_sent_t, R.hp_look_t = R.hp_sent, R.hp_sent_t or -100, -100
 local function our_health()
-    local dc = player_dc()
+    local _, dc = body()
     local mx = dc and safe(dc.call, dc, "get_maxHealth")
     local h = dc and safe(dc.call, dc, "get_health")
     if not (mx and h) or mx <= 0 then return nil end
@@ -381,7 +454,7 @@ local function tell_death(now)
             if now - R.no_friend_t > 30 then R.friend_ch = nil end
         end
     end)
-    local dc = player_dc()
+    local _, dc = body()
     local dead = dc ~= nil and safe(dc.call, dc, "get_isDead") == true
     local act = coop8_revive_tell_death(dead, R.death_told == true, R.allow_death, R.downed)
     if act == "tell" then
@@ -393,15 +466,31 @@ local function frame(now)
     tell_death(now)
     if R.allow_death then
         -- the real death is under way; re-arm once the player is alive again (retry / load)
-        local dc = player_dc()
-        if dc and safe(dc.call, dc, "get_isDead") ~= true and now - (R.allow_t or now) > 10 then R.allow_death = false end
+        local go, dc, mech = body()
+        local dead = dc ~= nil and safe(dc.call, dc, "get_isDead") == true
+        if coop8_revive_death_over(dead, dc and go and safe(go.get_address, go), R.blow_at) then R.asked, R.blow_t = true, nil end
+        if mech and go and dc and R.blow_t and coop8_revive_kill_again(dead, now - R.blow_t) then
+            R.blow_t = now
+            pcall(dc.call, dc, "addManualDamage(via.GameObject, System.Single)", go, 100000.0)
+        end
+        if dc and coop8_revive_ask_over(dead, now - (R.allow_t or now), R.asked) then
+            R.asked = true
+            local gm = sdk.get_managed_singleton("app.GameOverManager")
+            log("still alive: the game over is asked for: " .. tostring(gm ~= nil and pcall(gm.call, gm, "requestGameOver")))
+        end
+        local st = player_status()
+        if dc and coop8_revive_rearm(dead, now - (R.allow_t or now), st ~= nil and safe(st.call, st, "get_isGameOver") == true,
+            go ~= nil and safe(go.get_address, go) == R.blow_at) then
+            R.allow_death, R.blow_t = false, nil
+            if mech then coop8_mech_guns(true) end      -- (it lives on: never with its guns off)
+        end
         return
     end
     if not R.downed then return end
     -- A refused game over leaves app.PlayerStatus.isGameOver true (bots, 2026-11-27: that game then never made
     -- its next chapter change). Put back to false while down and when getting up.
     clear_game_over_flag()
-    local go, dc = player(), player_dc()
+    local go, dc, mech = body()
     if not go or not dc then player_gone() return end          -- the player is gone (a load): not down any more
     -- held in place on 1 health
     local mx = safe(dc.call, dc, "get_maxHealth") or 1000
@@ -435,7 +524,7 @@ local function frame(now)
         local s = one_up(now) and friend_sample(now) or nil
         if not s then return false end
         local dx, dy, dz = s.px - R.pos.x, s.py - R.pos.y, s.pz - R.pos.z
-        return dx * dx + dy * dy + dz * dz <= REVIVE_DIST * REVIVE_DIST
+        return dx * dx + dy * dy + dz * dz <= coop8_revive_reach(mech ~= nil) ^ 2
     end)
     if near then
         R.near_t = R.near_t or now
@@ -460,7 +549,7 @@ R.sit_frame = R.sit_frame or 3         -- the held frame of clip 305: sitting ba
 local DOWN_LOOP = DOWN_SIT
 local function friend_pose(now)
     if not coop8_ghost_legs then return end
-    if R.friend_down then
+    if R.friend_down and not (coop8_mech and coop8_mech.F and coop8_mech.F.on) then        -- (down in a mech: they stay seated)
         if not R.fpose_t then R.fpose_t, R.fpose = now, DOWN_FALL end
         if R.fpose == DOWN_FALL and now - R.fpose_t > FALL_S then R.fpose = DOWN_LOOP end
         if now - (R.fpose_ask or 0) > 1.0 then
@@ -489,7 +578,7 @@ local function own_pose(now)
     local mo = go and safe(go.call, go, "getComponent(System.Type)", sdk.typeof("via.motion.Motion"))
     local l = mo and safe(mo.call, mo, "getLayer", 0)
     if not l or not change_m then return end
-    if R.downed and R.held then return end          -- (a scene drives our body: see frame)
+    if R.downed and (R.held or coop8_mech_own and coop8_mech_own()) then return end          -- (a scene drives our body: see frame; or we sit in the mech)
     if R.downed then
         R.own_t = R.own_t or now
         local clip, hold = DOWN_FALL, nil

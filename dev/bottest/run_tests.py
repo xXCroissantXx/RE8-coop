@@ -156,7 +156,8 @@ TESTS = [
     # the guest keeps up with the host's story: a button, and asking on its own (owner 2026-12-05)
     ("t_catch_up", None, 0, None),
     # the host's world for the guest (2026-12-15): the decisions, the copier, the menus; live: t_hostworld_play / _menu / _link.py
-    ("t_hostworld_rules", None, 0, None), ("t_hostworld_copy", "THC", 60, None), ("t_hostworld_join", None, 0, None),
+    ("t_own_items_rules", None, 0, None), ("t_drawer_rules", None, 0, None), ("t_hit_ours", None, 0, None), ("t_hurt_rules", None, 0, None), ("t_area_rules", None, 0, None), ("t_hit_sum", None, 0, None), ("t_mech_rules", None, 0, None), ("t_core_rules", None, 0, None), ("t_press_rules", None, 0, None), ("t_hostworld_rules", None, 0, None), ("t_hostworld_copy", "THC", 60, None), ("t_hostworld_join", None, 0, None),
+    ("t_auto_menu_clock", None, 0, None), ("t_scene_free", None, 0, None),
     # the guest's co-op save in a real slot (2026-12-16): which slots may be written
     ("t_coopsave_rules", None, 0, None), ("t_coopsave_rose", None, 0, None), ("t_rose_start", None, 0, None), ("t_altar_rules", None, 0, None), ("t_altar_kept", None, 0, None), ("t_mark_rules", None, 0, None), ("t_mercs_rules", None, 0, None), ("t_hostworld_way", None, 0, None), ("t_menu_slot", None, 0, None), ("t_rose_items", None, 0, None), ("t_kit_rose", None, 0, None), ("t_coopsave_state", None, 0, None), ("t_coopsave_menu", None, 0, None),
     ("t_elements", None, 0, None),
