@@ -1,4 +1,4 @@
-# village-coop v0.6.4 (test build): play Resident Evil Village together
+# village-coop v0.6.5 (test build): play Resident Evil Village together
 
 An online co-op prototype for **Resident Evil Village on Steam**, over Steam (no port forwarding). You and up
 to three friends each run your own game; the mod keeps the games one world. The main story, Shadows of Rose and The
@@ -194,9 +194,9 @@ can play together: the connection goes through Steam either way.
 ## Install or update on Windows
 
 1. Close the game.
-2. Download **village-coop-v0.6.4.zip** from the release page, right-click it > **Extract All...** > Extract.
+2. Download **village-coop-v0.6.5.zip** from the release page, right-click it > **Extract All...** > Extract.
    (Install.cmd doesn't work from inside the zip: it says so if you try.)
-3. In the window that opens, open the **village-coop-v0.6.4** folder and double-click **Install.cmd**. It:
+3. In the window that opens, open the **village-coop-v0.6.5** folder and double-click **Install.cmd**. It:
    - finds Resident Evil Village in your Steam libraries;
    - installs **REFramework** (the tested nightly-01480 build, in the zip's `bundled` folder; each file's SHA-256 is
      checked before use);
@@ -212,7 +212,7 @@ can play together: the connection goes through Steam either way.
 4. Start the game from Steam. **The first start takes a few minutes longer** while REFramework sets itself up.
 
 **Updating:** download the new version's zip and do the same (Extract All, then Install.cmd). It shows
-"Updating village-coop v0.6.3 -> v0.6.4", replaces the old files and keeps your settings. You both need the same
+"Updating village-coop v0.6.4 -> v0.6.5", replaces the old files and keeps your settings. You both need the same
 version.
 
 ## Install or update on Linux / SteamOS (Steam Deck)
@@ -220,7 +220,7 @@ version.
 1. Close the game. On a Steam Deck, switch to **Desktop Mode** (Steam button > Power > Switch to Desktop).
 2. Start the game once from Steam and quit at the title screen if you never played it on this machine (this makes
    the game's Proton folder).
-3. Download **village-coop-v0.6.4-linux.tar.gz** from the release page, extract it anywhere (on the Deck:
+3. Download **village-coop-v0.6.5-linux.tar.gz** from the release page, extract it anywhere (on the Deck:
    right-click > Extract > Extract archive here), open a terminal in the extracted folder (Konsole: right-click in
    the folder > Open Terminal Here) and run:
 

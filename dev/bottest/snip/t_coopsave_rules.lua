@@ -82,21 +82,21 @@ check("the save's chapter not in the list: by number", behind({ chapter = "Chapt
 check("Chapter 3-122's own flow", behind({ chapter = "Chapter3_2", step = 0, steps = { c03_122_Main = 300 } }, { host = "h1", stamp = 63, chapter = "Chapter3_122", step = 300 }), false)
 check("a finished game, whatever the list says", behind({ chapter = "Chapter2_6", step = 900, steps = { c02_6_Main = 900 } }, { host = "h1", stamp = 64, chapter = "TheEnd", step = 0 }), true)
 -- audit 2026-12-18 ---------------------------------------------------------------------------------------------------------
--- When the progress list says nothing about the save's chapter (the world made no step there; the stronghold, 2-8, has no main
+-- When the progress list says nothing about the save's chapter (the world made no step there; 2-8 has no main
 -- flow at all: read on bot B, 73 flows, never-entered ones at 0), the chapters' NUMBERS decided: the hub (2_6) counted as later
--- than 2-3 / 2-4 / 2-5 and the stronghold as later than 2-5 / 2-7, so a checkpoint could go over a later co-op save, and a save
--- made in the stronghold refused every checkpoint in the factory and after. Now the order the story first enters them.
+-- than 2-3 / 2-4 / 2-5 and 2-8 as later than 2-5 / 2-7, so a checkpoint could go over a later co-op save, and a save
+-- made in 2-8 refused every checkpoint in the factory and after. Now the order the story first enters them.
 local function S(ch, step) return { host = "h1", stamp = 70, chapter = ch, step = step } end
 check("the hub's first visit, the side area's save at its first step", behind({ chapter = "Chapter2_6", step = 200, steps = { c02_6_Main = 200, c02_3_Main = 0 } }, S("Chapter2_3", 0)), true)
 check("the hub, the factory's flow missing from the list", behind({ chapter = "Chapter2_6", step = 300, steps = { c02_6_Main = 300 } }, S("Chapter2_5", 2200)), true)
 check("the hub, no list at all", behind({ chapter = "Chapter2_6", step = 300 }, S("Chapter2_5", 2200)), true)
-check("the stronghold before the factory's save", behind({ chapter = "Chapter2_8", step = 0, steps = { c02_5_Main = 0, c02_6_Main = 1200 } }, S("Chapter2_5", 0)), true)
-check("the stronghold before the last village part's save", behind({ chapter = "Chapter2_8", step = 0, steps = { c02_7_Main = 0 } }, S("Chapter2_7", 0)), true)
-check("the stronghold after the reservoir's save", behind({ chapter = "Chapter2_8", step = 0, steps = { c02_4_Main = 1500 } }, S("Chapter2_4", 1200)), false)
-check("the factory after the stronghold's save", behind({ chapter = "Chapter2_5", step = 100, steps = { c02_5_Main = 100, c02_6_Main = 1300 } }, S("Chapter2_8", 0)), false)
-check("the last village part after the stronghold's save", behind({ chapter = "Chapter2_7", step = 0, steps = { c02_7_Main = 0 } }, S("Chapter2_8", 0)), false)
-check("the hub after the stronghold's save: not known, so behind", behind({ chapter = "Chapter2_6", step = 1400, steps = { c02_6_Main = 1400 } }, S("Chapter2_8", 0)), true)
-check("the reservoir before the stronghold's save", behind({ chapter = "Chapter2_4", step = 900, steps = { c02_4_Main = 900 } }, S("Chapter2_8", 0)), true)
+check("2-8 before the factory's save", behind({ chapter = "Chapter2_8", step = 0, steps = { c02_5_Main = 0, c02_6_Main = 1200 } }, S("Chapter2_5", 0)), true)
+check("2-8 before the last village part's save", behind({ chapter = "Chapter2_8", step = 0, steps = { c02_7_Main = 0 } }, S("Chapter2_7", 0)), true)
+check("2-8 after the reservoir's save", behind({ chapter = "Chapter2_8", step = 0, steps = { c02_4_Main = 1500 } }, S("Chapter2_4", 1200)), false)
+check("the factory after 2-8's save", behind({ chapter = "Chapter2_5", step = 100, steps = { c02_5_Main = 100, c02_6_Main = 1300 } }, S("Chapter2_8", 0)), false)
+check("the last village part after 2-8's save", behind({ chapter = "Chapter2_7", step = 0, steps = { c02_7_Main = 0 } }, S("Chapter2_8", 0)), false)
+check("the hub after 2-8's save: not known, so behind", behind({ chapter = "Chapter2_6", step = 1400, steps = { c02_6_Main = 1400 } }, S("Chapter2_8", 0)), true)
+check("the reservoir before 2-8's save", behind({ chapter = "Chapter2_4", step = 900, steps = { c02_4_Main = 900 } }, S("Chapter2_8", 0)), true)
 check("Chris after the village's last save", behind({ chapter = "Chapter3_1", step = 0, steps = { c03_1_Main = 0, c02_7_Main = 0 } }, S("Chapter2_7", 0)), false)
 check("the village before Chris's save", behind({ chapter = "Chapter2_7", step = 500, steps = { c03_1_Main = 0, c02_7_Main = 500 } }, S("Chapter3_1", 0)), true)
 check("Chapter 3-2 after the scene's save at its first step", behind({ chapter = "Chapter3_2", step = 0, steps = { c03_122_Main = 0 } }, S("Chapter3_122", 0)), false)

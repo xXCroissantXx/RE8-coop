@@ -54,6 +54,7 @@ def play_out(name, i, flow):
             strike(("A", "B", "AB")[k % 3], i, float(a["max"]) * HIT); k += 1
         time.sleep(1.2)
     print("  end: %.0f s, %d rounds, story %s -> %s\n  A %s\n  B %s" % (time.time() - t0, k, n0, node(), look("A", i), look("B", i)))
+    check(name + ": it was there and was fought", k > 0, "%d rounds" % k)
     check(name + ": health and phase agree (apart at most 5 s)", worst < 5, "%.1f s" % worst)
     check(name + ": run by one game", two <= 3, two)
     check(name + ": never stands still", still < 12, "%.1f s" % still)

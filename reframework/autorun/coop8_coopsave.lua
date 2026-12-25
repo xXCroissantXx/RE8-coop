@@ -103,11 +103,11 @@ end
 -- The village goes back and forth (2-2 -> 2-6 -> 2-3 -> 2-6 -> 2-4 -> 2-6 -> 2-8 -> 2-6 -> 2-5 -> 2-7): a chapter's number isn't its place
 -- in the story. steps (the game's progress list: every flow's step, kept for the chapters the world isn't in) says how far the
 -- world went in the save's chapter; the numbers decide only when that says nothing.
--- When the list says nothing - the world made no step in the save's chapter, or that chapter has no main flow (the stronghold,
+-- When the list says nothing - the world made no step in the save's chapter, or that chapter has no main flow (Chapter2_8,
 -- 2-8: bot B's list, 2026-12-18, 73 flows, the never-entered ones at 0) - the order the story FIRST enters the chapters decides
--- (PLACE). It was their numbers: the hub (2_6) passed for later than 2-3 / 2-4 / 2-5 and the stronghold for later than 2-5 / 2-7,
--- so a checkpoint could go over a later co-op save; and a save made in the stronghold refused every checkpoint in the factory.
--- (The hub after a save in the stronghold can't be told from the hub before it: behind. A typewriter still saves.)
+-- (PLACE). It was their numbers: the hub (2_6) passed for later than 2-3 / 2-4 / 2-5 and 2-8 for later than 2-5 / 2-7,
+-- so a checkpoint could go over a later co-op save; and a save made in 2-8 refused every checkpoint in the factory.
+-- (The hub after a save in 2-8 can't be told from the hub before it: behind. A typewriter still saves.)
 local PLACE = { Chapter2_1 = 201, Chapter2_2 = 202, Chapter2_6 = 203, Chapter2_3 = 204, Chapter2_4 = 205, Chapter2_8 = 206, Chapter2_5 = 207,
     Chapter2_7 = 208, Chapter3_122 = 301.5 }
 local function place(chapter) return PLACE[chapter] or coop8_chapter_rank(chapter) end

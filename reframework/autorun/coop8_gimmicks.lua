@@ -537,6 +537,16 @@ local function mark_saved(bt, id, state, names)
     local name = coop8_gimmicks_mark(names or saved_names(bt, tostring(safe(go.call, go, "get_Name"))), state)
     if name and not pcall(c.call, c, "AddPropsBehaviorTreeMarker", name, 0) then log(id .. ": " .. name .. " not marked for the save") end
 end
+-- a tree standing at `state` stays there until something else moves it (no way on from it). false when it can't be told
+local function leads_nowhere(bt, state)
+    local found, on = false, false
+    local ok = pcall(function()
+        for _, nd in ipairs(bt:get_tree(0):get_tree_object():get_nodes()) do
+            if tostring(nd:get_name()) == state then found, on = true, on or #nd:get_states() > 0 end
+        end
+    end)
+    return ok and found and not on
+end
 local function set_state(p, id, state, why)
     if coop8_gimmicks_state_own(state) then return end                     -- (an older game still sends them)
     if id:sub(-2) ~= "#P" then
@@ -544,7 +554,7 @@ local function set_state(p, id, state, why)
         if own then return end
         if over then G.slotend_pending[id .. "/-"] = { t = os.clock(), state = state } return end      -- (set by poll_slots, once it may)
     end
-    if id:sub(-2) == "#P" and not coop8_gimmicks_p_carry(state, p.state) then return end     -- (forward only, no events)
+    if id:sub(-2) == "#P" and not coop8_gimmicks_p_carry(state, p.state, state == "End" and leads_nowhere(p.bt, p.state)) then return end     -- (forward only, no events)
     if p.lic then                    -- a prop's logic tree ("<id>#L", see tree_kind): at rest only, never mid-way here
         local acc = coop8_gimmicks_logic_accept(p.state, state)
         if acc == "same" then mark_saved(p.bt, id, state) return end
@@ -919,12 +929,17 @@ local function p_untouched(st)
     st = tostring(st)
     return untouched(st) or st == "Closed" or st == "Close" or st:find("Check$") ~= nil
 end
-function coop8_gimmicks_p_carry(friend, ours)
+-- rests: ours leads nowhere by itself (leads_nowhere). Then the friend's End is taken too, whatever ours is called: the TV in the
+-- stronghold's cell stayed lit at MessageStart in the other game (bots 2026-12-24). One that moves on (a gate still opening) is left
+-- to get there.
+function coop8_gimmicks_p_carry(friend, ours, rests)
     friend = tostring(friend or "")
     if friend == "" or p_untouched(friend) then return false end
     if friend:find("Event") or friend:find("Jack") then return false end
     if ours == nil then return true end
-    return ours ~= friend and p_untouched(ours) and true or false
+    if ours == friend then return false end
+    if p_untouched(ours) then return true end
+    return rests == true and friend == "End" and not (tostring(ours):find("Event") or tostring(ours):find("Jack")) and true or false
 end
 coop8_resync_providers[#coop8_resync_providers + 1] = function()
     if coop8_gimmicks_gen ~= GEN then return nil end

@@ -1136,7 +1136,13 @@ whoever he didn't throw out sat in their mech for good while the story went on. 
 * **The rest of the main story walked** (2026-12-24, day): Chapter1, 2_1, 2_7, 3_1 and 3_2 to the epilogue in both games. A walk must not push the story on in
   the middle of a scene (`WALK_ARGS=--no-push-in-scene SCENE_WAIT=300`): one such push hung a game for good in the engine's own scene code (handcuff chase, 9 s
   after the push; the same step passes without it), another left one game behind at the ending. Each walk starts from fresh games.
-* **Not walked: Chapter2_8, the stronghold** (between the reservoir and the factory): a chapter jump there gives Chapter1, its way in is the hub's doorway.
+* **The stronghold** (v0.6.5, 2026-12-24, evening; it is no chapter of its own: the hub's strand `c02_6_SideAdvBranchCastle` in Chapter2_6, not Chapter2_8 as written here
+  before; what 2_8 is isn't known, a jump there ends at the main menu with no story). Gone through by two bots from its gate to its end: a lever each, the double
+  door (its event takes the player through: each opens it for themselves, the friend sees it swing only at the end), the lycans, the zip line, the way down, Urias
+  beaten by both, one player alone setting the last steps off with the friend 77 m away (brought to the scene), the flask, Heisenberg's TV, the gate, the last step.
+  **Found and fixed:** the friend's TV stayed lit at `MessageStart` for good. A "#P" state now takes the friend's `End` also when ours leads nowhere by itself
+  (`coop8_gimmicks_p_carry`'s third, `leads_nowhere`; `t_tree_key`). `fort_all.sh <folder>` runs it all (~9 min), `x 500 fight under` its second half.
+  Seen only in part: the hall's waves A-G (the bots go from trigger to trigger). `t_phases.play_out` passed a boss that wasn't there (0 rounds); it fails now.
 * **The prologue held the friend's story by Rose's crib**: her sleep (`c10e050_01/02`, in turns for good) runs as a scene but leaves the player free, and the
   host's steps waited for its end: no dinner, no village for a friend standing there. A scene that can't be skipped and hasn't our player in it holds nothing
   after 3 s (`coop8_story_scene_free`; only the running scene's own `canEventSkip` is right, asked by name it says the wrong thing). `t_crib.py` 6/6.

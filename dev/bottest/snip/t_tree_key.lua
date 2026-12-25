@@ -21,7 +21,7 @@ for i, c in ipairs(cases) do
 end
 -- what "#P" carries: finished-looking states only, never an event (set here, an event plays on this game's player:
 -- the album, 2026-11-30), and only onto a copy that still looks untouched (forward only)
---   coop8_gimmicks_p_carry(friend's state, ours or nil) -> true / false
+--   coop8_gimmicks_p_carry(friend's state, ours or nil, ours leads nowhere by itself) -> true / false
 if not coop8_gimmicks_p_carry then bad[#bad + 1] = "no coop8_gimmicks_p_carry"
 else
     local pc = {
@@ -31,9 +31,14 @@ else
         { "Open", "Open", false },         -- the same
         { "Closed", "Open", false },       -- never back
         { "End", "Open", false },          -- ours already done: left alone
+        -- the TV in the stronghold's cell (sm80_076_VillageTV_00_Event2, bots 2026-12-24): the friend's went MessageStart -> End, ours
+        -- stayed lit at MessageStart for good. Third: ours leads nowhere by itself, so only an End from outside can end it
+        { "End", "MessageStart", true, true }, { "End", "MessageStart", false, false },
+        { "End", "Open", true, true }, { "End", "Event_Open", false, true }, { "End", "PlayerJack", false, true },
+        { "End", "End", false, true }, { "Open", "MessageStart", false, true }, { "MessageStart", "End", false, true },
     }
     for i, c in ipairs(pc) do
-        local got = coop8_gimmicks_p_carry(c[1], c[2]) == true
+        local got = coop8_gimmicks_p_carry(c[1], c[2], c[4]) == true
         if got ~= c[3] then bad[#bad + 1] = string.format("carry %s onto %s: %s", c[1], tostring(c[2]), tostring(got)) end
     end
     cases[#cases + 1] = true
