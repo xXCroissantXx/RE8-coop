@@ -494,11 +494,13 @@ public class CoopNet
         public static ulong CreateLobby(int type, int max) => SteamAPI_ISteamMatchmaking_CreateLobby(s_mm, type, max);
         public static ulong JoinLobby(ulong lobby) => SteamAPI_ISteamMatchmaking_JoinLobby(s_mm, lobby);
         public static void LeaveLobby(ulong lobby) => SteamAPI_ISteamMatchmaking_LeaveLobby(s_mm, lobby);
-        public static ulong RequestLobbyList(string version)
+        // code: only the sessions with that code ("Join with a code"), full ones too, so we can say so
+        public static ulong RequestLobbyList(string version, string code)
         {
-            SteamAPI_ISteamMatchmaking_AddRequestLobbyListStringFilter(s_mm, Utf8z("coop8"), Utf8z("1"), 0);   // 0 = equal
+            SteamAPI_ISteamMatchmaking_AddRequestLobbyListStringFilter(s_mm, Utf8z("coop8"), Utf8z(code == null ? "1" : "code"), 0);   // 0 = equal
             SteamAPI_ISteamMatchmaking_AddRequestLobbyListStringFilter(s_mm, Utf8z("ver"), Utf8z(version), 0);
-            SteamAPI_ISteamMatchmaking_AddRequestLobbyListFilterSlotsAvailable(s_mm, 1);
+            if (code != null) SteamAPI_ISteamMatchmaking_AddRequestLobbyListStringFilter(s_mm, Utf8z("code"), Utf8z(code), 0);
+            else SteamAPI_ISteamMatchmaking_AddRequestLobbyListFilterSlotsAvailable(s_mm, 1);
             SteamAPI_ISteamMatchmaking_AddRequestLobbyListDistanceFilter(s_mm, 3);                             // worldwide
             SteamAPI_ISteamMatchmaking_AddRequestLobbyListResultCountFilter(s_mm, 20);
             return SteamAPI_ISteamMatchmaking_RequestLobbyList(s_mm);
@@ -2926,7 +2928,7 @@ public class CoopNet
         public ulong CreateLobby(int type, int maxMembers) => Steam.CreateLobby(type, maxMembers);
         public ulong JoinLobby(ulong lobby) => Steam.JoinLobby(lobby);
         public void LeaveLobby(ulong lobby) => Steam.LeaveLobby(lobby);
-        public ulong RequestLobbyList(string version) => Steam.RequestLobbyList(version);
+        public ulong RequestLobbyList(string version, string code) => Steam.RequestLobbyList(version, code);
         public ulong GetLobbyByIndex(int index) => Steam.GetLobbyByIndex(index);
         public string GetLobbyData(ulong lobby, string key) => Steam.GetLobbyData(lobby, key);
         public bool SetLobbyData(ulong lobby, string key, string value) => Steam.SetLobbyData(lobby, key, value);
@@ -3537,7 +3539,7 @@ internal interface ILobbySteam
     ulong CreateLobby(int type, int maxMembers);      // a SteamAPICall_t; 0 = refused
     ulong JoinLobby(ulong lobby);
     void LeaveLobby(ulong lobby);
-    ulong RequestLobbyList(string version);           // with the filters: coop8 = 1, ver, a free slot, worldwide
+    ulong RequestLobbyList(string version, string code);   // with the filters: coop8 = 1, ver, a free slot, worldwide; a code: coop8 = code, ver, code
     ulong GetLobbyByIndex(int index);
     string GetLobbyData(ulong lobby, string key);
     bool SetLobbyData(ulong lobby, string key, string value);
@@ -3588,13 +3590,16 @@ internal sealed class CoopSession
     const double OrphanFor = 120;              // s to watch a call we gave up on (its lobby is left if it comes)
     const double LostAfter = 5;                // s without our own place in the lobby: the session is over
     const int CbLobbyEnter = 504, CbLobbyMatchList = 510, CbLobbyCreated = 513;   // Steam callback ids
-    static readonly string[] TypeNames = { "invite", "friends", "public" };       // = Steam lobby types 0 / 1 / 2
+    // = Steam lobby types 0 / 1 / 2 / 3. "code" (2026-12-26): Steam's invisible lobby, found by searches only. It says coop8 = "code", not
+    // "1", so no plain search finds it (nor an older version's): only one for its four digits, which the host gives to whom they like.
+    static readonly string[] TypeNames = { "invite", "friends", "public", "code" };
+    static bool IsCode(string s) => s != null && s.Length == 4 && int.TryParse(s, NumberStyles.None, CultureInfo.InvariantCulture, out int n) && n >= 1000;
     static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
     readonly ILobbySteam _s;
     readonly string _ver;
     readonly Func<double> _now;
-    string _state = "none", _type = "-", _error = "-";
+    string _state = "none", _type = "-", _error = "-", _code = "-", _findCode;
     ulong _lobby, _owner;
     readonly List<ulong> _others = new List<ulong>();      // the lobby's members but us
     int _members;
@@ -3615,6 +3620,7 @@ internal sealed class CoopSession
     static readonly string[] MeKeys = { "look", "view", "ready", "diff", "ver" };
     readonly Dictionary<string, string> _me = new Dictionary<string, string>();
     string _hostChapter = "-";        // the lobby's "chapter": where its host plays ("-": at the menu)
+    string _place = "-";              // the lobby's "place", its host's word: the picture and chapter they play, or played last
     string _game = "-";               // the lobby's "game", its host's word: "story", "rose", "merc <stage>"
     readonly List<string> _memberRows = new List<string>();
 
@@ -3678,7 +3684,7 @@ internal sealed class CoopSession
         {
             case "host": return Host(rest);
             case "leave": End("none", null); return "session: left";
-            case "find": return Find();
+            case "find": return Find(rest);
             case "join": return Join(rest);
             case "invite": return Invite(rest);
             case "data": return Data(rest);
@@ -3703,7 +3709,7 @@ internal sealed class CoopSession
     string Host(string type)
     {
         int t = Array.IndexOf(TypeNames, type);
-        if (t < 0) return "session: host public|friends|invite";
+        if (t < 0) return "session: host public|friends|invite|code";
         if (Active) End("none", null);
         if (!_s.Ready) { End("failed", "Steam isn't running"); return "session: " + _error; }
         ulong call = _s.CreateLobby(t, MaxMembers);
@@ -3733,10 +3739,13 @@ internal sealed class CoopSession
         return "session: joining " + lobby.ToString(Inv);
     }
 
-    string Find()
+    // "find": friends' and public sessions; "find 4821": the one with that code
+    string Find(string code)
     {
+        if (code != "" && !IsCode(code)) return "session: find [four digits]";
+        _findCode = code == "" ? null : code;
         _found.Clear(); _findRaw = 0; _findTime = UnixNow();
-        _findCall = _s.Ready ? _s.RequestLobbyList(_ver) : 0;
+        _findCall = _s.Ready ? _s.RequestLobbyList(_ver, _findCode) : 0;
         _find = _findCall != 0 ? "searching" : "failed";
         _findAt = _now();
         FindChanges++;
@@ -3759,8 +3768,8 @@ internal sealed class CoopSession
         string key = sp < 0 ? rest : rest.Substring(0, sp), val = Clean(sp < 0 ? "" : rest.Substring(sp + 1));
         if (key == "chapter") _chapter = val;
         else if (key == "mode") _mode = val;
-        else if (key == "game") val = Short(val, 24);
-        else return "session: data chapter|mode|game <value>";
+        else if (key == "game" || key == "place") val = Short(val, 24);
+        else return "session: data chapter|mode|game|place <value>";
         if (_state == "hosting") { _s.SetLobbyData(_lobby, key, val); Presence(); }
         return "session: " + key + " " + val;
     }
@@ -3781,8 +3790,9 @@ internal sealed class CoopSession
         _members = 0;
         _memberRows.Clear();
         _me.Remove("ready");          // (it belongs to that session: put on again at the next one's entry, its host saw us ready)
-        _hostChapter = _game = "-";
+        _hostChapter = _game = _place = "-";
         _goneSince = -1;
+        _code = "-";
         _state = state; _type = "-"; _error = error ?? "-";
         Changes++;
     }
@@ -3840,7 +3850,8 @@ internal sealed class CoopSession
         ulong lobby = BitConverter.ToUInt64(data, 8);
         if (result != 1 || lobby == 0) { End("failed", "Steam said no (" + result.ToString(Inv) + ")"); return; }
         _lobby = lobby; _owner = _s.SelfId; _others.Clear();
-        _s.SetLobbyData(lobby, "coop8", "1");
+        if (_type == "code") { _code = new Random().Next(1000, 10000).ToString(Inv); _s.SetLobbyData(lobby, "code", _code); }
+        _s.SetLobbyData(lobby, "coop8", _type == "code" ? "code" : "1");
         _s.SetLobbyData(lobby, "ver", _ver);
         _s.SetLobbyData(lobby, "host", Clean(_s.SelfName));
         _s.SetLobbyData(lobby, "hostid", _s.SelfId.ToString(Inv));
@@ -3868,7 +3879,8 @@ internal sealed class CoopSession
             return;
         }
         if (lobby != 0) _lobby = lobby;
-        if (_s.GetLobbyData(_lobby, "coop8") != "1" || _s.GetLobbyData(_lobby, "ver") != _ver)
+        string coop = _s.GetLobbyData(_lobby, "coop8");
+        if ((coop != "1" && coop != "code") || _s.GetLobbyData(_lobby, "ver") != _ver)
         {
             _s.LeaveLobby(_lobby);
             _lobby = 0;
@@ -3878,6 +3890,8 @@ internal sealed class CoopSession
         _owner = _s.GetLobbyOwner(_lobby);
         var t = _s.GetLobbyData(_lobby, "type");
         _type = Array.IndexOf(TypeNames, t) >= 0 ? t : "-";
+        var code = _s.GetLobbyData(_lobby, "code");
+        _code = _type == "code" && IsCode(code) ? code : "-";
         _state = "joined";
         ApplyMe();
         _membersAt = _now();
@@ -3913,6 +3927,8 @@ internal sealed class CoopSession
         if (ch != _hostChapter) { _hostChapter = ch; rowsChanged = true; }
         string game = Short(_s.GetLobbyData(_lobby, "game"), 24);
         if (game != _game) { _game = game; rowsChanged = true; }
+        string place = Short(_s.GetLobbyData(_lobby, "place"), 24);
+        if (place != _place) { _place = place; rowsChanged = true; }
         if (n == _members && sameOthers) { if (rowsChanged) Changes++; return; }
         _members = n; _others.Clear(); _others.AddRange(others);
         if (_state == "hosting") Presence();
@@ -3946,10 +3962,11 @@ internal sealed class CoopSession
         {
             ulong l = _s.GetLobbyByIndex(i);
             if (l == 0 || l == _lobby) continue;
-            if (_s.GetLobbyData(l, "coop8") != "1" || _s.GetLobbyData(l, "ver") != _ver) continue;
+            if (_findCode != null && _s.GetLobbyData(l, "code") != _findCode) continue;
+            if (_s.GetLobbyData(l, "coop8") != (_findCode == null ? "1" : "code") || _s.GetLobbyData(l, "ver") != _ver) continue;
             string host = _s.GetLobbyData(l, "hostid");
             if (host == self) continue;                               // our own (two copies on one Steam account)
-            _found.Add((l, $"{l.ToString(Inv)}\tpublic\t{IdText(host)}\t{Math.Max(1, Math.Min(MaxMembers, _s.GetNumLobbyMembers(l)))}/{MaxMembers}\t" +
+            _found.Add((l, $"{l.ToString(Inv)}\t{(_findCode == null ? "public" : "code")}\t{IdText(host)}\t{Math.Max(1, Math.Min(MaxMembers, _s.GetNumLobbyMembers(l)))}/{MaxMembers}\t" +
                 $"{ModeText(_s.GetLobbyData(l, "mode"))}\t{Short(_s.GetLobbyData(l, "chapter"), 24)}\t{Short(_s.GetLobbyData(l, "host"), 32)}\n"));
         }
     }
@@ -3973,10 +3990,10 @@ internal sealed class CoopSession
         string ownerName = _owner == 0 ? "-" : _owner == _s.SelfId ? _s.SelfName : _s.PersonaName(_owner);
         ulong peer = LinkPeer;
         string peerName = peer == 0 ? "-" : _s.PersonaName(peer);
-        return $"state={_state}\ntype={_type}\nlobby={(_lobby == 0 ? "-" : _lobby.ToString(Inv))}\n" +
+        return $"state={_state}\ntype={_type}\ncode={_code}\nlobby={(_lobby == 0 ? "-" : _lobby.ToString(Inv))}\n" +
                $"owner={(_owner == 0 ? "-" : _owner.ToString(Inv))}\nownerName={Short(ownerName, 32)}\n" +
                $"peer={(peer == 0 ? "-" : peer.ToString(Inv))}\npeerName={Short(peerName, 32)}\nmembers={_members.ToString(Inv)}\nmax={MaxMembers.ToString(Inv)}\nerror={Clean(_error)}\n" +
-               $"chapter={_hostChapter}\ngame={_game}\nself={_s.SelfId.ToString(Inv)}\n" + MemberLines();
+               $"chapter={_hostChapter}\ngame={_game}\nplace={_place}\nself={_s.SelfId.ToString(Inv)}\n" + MemberLines();
     }
     string MemberLines()
     {
@@ -3985,17 +4002,17 @@ internal sealed class CoopSession
         return sb.ToString();
     }
 
-    // Friends' sessions first (from their presence; Invite only ones only through "Invites"), then public ones.
+    // Friends' sessions first (from their presence; Invite only ones and ones with a code only through "Invites"), then public ones.
     public string SessionsText()
     {
         var sb = new StringBuilder();
         sb.Append($"find={_find} {_findTime.ToString(Inv)} raw={_findRaw.ToString(Inv)}\n");
         if (_find == "none" || _find == "failed") return sb.ToString();
         var listed = new HashSet<ulong>();
-        foreach (var f in _s.Friends())
+        if (_findCode == null) foreach (var f in _s.Friends())
         {
             if (f.Version != _ver || !TryParsePresence(f.Lobby, out ulong l, out string type, out string members, out string mode, out string chapter)) continue;
-            if (type == "invite" || l == _lobby || !listed.Add(l)) continue;
+            if (type == "invite" || type == "code" || l == _lobby || !listed.Add(l)) continue;
             sb.Append($"{l.ToString(Inv)}\tfriend\t{f.Id.ToString(Inv)}\t{members}/{MaxMembers}\t{mode}\t{chapter}\t{Short(f.Name, 32)}\n");
         }
         foreach (var row in _found) if (listed.Add(row.lobby)) sb.Append(row.row);

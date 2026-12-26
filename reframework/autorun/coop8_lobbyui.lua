@@ -37,6 +37,7 @@ local LIST_Y, LIST_STEP, LIST_ROWS = 462, 50, 7     -- the game's list while the
 local CARD_Y, CARD_H = 806, 178
 local TAGS = 4
 local ICON = 30
+local PIC_X, PIC_Y, PIC_W, PIC_H = 1576, 36, 284, 160   -- the chapter's picture, over the players' names in the corner
 local ICON_HOT = 38                    -- our own under the pointer: a click changes our view
 local FADE_IN, FADE_FLASH = 0.45, 0.40
 local PRI_FRONT, PRI_FADE = 3, 9
@@ -192,6 +193,16 @@ local function text(B, parent, o)
     show(t, true)
     return { t = t, msg = "", col = o.col or WHITE, fs = o.fs }
 end
+-- a text's glow and shadow, read off it for text()
+local function style_of(t)
+    local out = {}
+    for _, k in ipairs({ "GlowColor", "GlowStrength", "GlowBlurSize", "GlowInner", "GlowKnockout", "GlowEnable",
+        "ShadowColor", "ShadowStrength", "ShadowBlurSize", "ShadowDistance", "ShadowDistanceZ", "ShadowRotation", "ShadowEnable" }) do
+        local v = safe(t.call, t, "get_" .. k)
+        if v ~= nil then out[#out + 1] = { "set_" .. k, v } end
+    end
+    return out
+end
 local function font_size(e, fs)
     if e and e.fs ~= fs then e.fs = fs pcall(e.t.call, e.t, "set_FontSize", size(fs, fs)) end
 end
@@ -211,6 +222,9 @@ local function say(e, msg, col)
     if col and e.col ~= col then e.col = col pcall(e.t.call, e.t, "set_Color", color(col)) end
 end
 
+-- for the mod's other parts of the game's screens (coop8_results.lua)
+coop8_ui_kit = { child = child, donors = donors, text = text, say = say, clean = clean, keep = keep, style_of = style_of }
+
 -- the picture for a view, made once from its file (nil if the file is missing)
 local function png_texture(view)
     if PNG[view] ~= nil then return PNG[view] or nil end
@@ -228,6 +242,29 @@ local function png_texture(view)
     if kept then PNG[view] = kept return kept end
     return nil
 end
+
+-- The chapter's picture: the game's own loading screens, from the player's own game ("017": the story's, "r005": Shadows of Rose's)
+function coop8_lobbyui_pic_path(id)
+    local r, d = tostring(id or ""):match("^(r?)(%d%d%d)$")
+    local n = tonumber(d)
+    if not n or n < 1 then return nil end
+    if r == "" and n <= 20 then return "GUI/ui0220/tex/ui0220_" .. d .. "_IM.tex" end
+    return r == "r" and n <= 12 and "_GE/GUI/ui18220/tex/ui18220_" .. d .. "_IM.tex" or nil
+end
+local function game_texture(id)
+    if id:sub(1, 1) == "r" and not (coop8_rose_owned and safe(coop8_rose_owned) == true) then return nil end    -- (the DLC's)
+    local key = "pic " .. id
+    if PNG[key] ~= nil then return PNG[key] or nil end
+    PNG[key] = false
+    local path = coop8_lobbyui_pic_path(id)
+    local res = path and safe(sdk.create_resource, "via.render.TextureResource", path)
+    if not res then log("no picture " .. id) return nil end
+    res = res:add_ref()
+    local h = safe(res.create_holder, res, "via.render.TextureResourceHolder")
+    PNG[key] = h and safe(h.add_ref_permanent, h) or false
+    return PNG[key] or nil
+end
+coop8_lobbyui_picture = game_texture
 
 -- Taking it off: only while the panel it hangs in is still the one shown and still holds it (a GUI gone with the menu
 -- took everything along).
@@ -282,12 +319,7 @@ local function build(main)
     for _, row in ipairs(children(sl)) do       -- (a row drawn as the menu draws them: shadow and glow on)
         local t = child(row, "m_name")
         if t and safe(t.call, t, "get_GlowEnable") == true and safe(t.call, t, "get_ShadowEnable") == true then
-            B.style = {}
-            for _, k in ipairs({ "GlowColor", "GlowStrength", "GlowBlurSize", "GlowInner", "GlowKnockout", "GlowEnable",
-                "ShadowColor", "ShadowStrength", "ShadowBlurSize", "ShadowDistance", "ShadowDistanceZ", "ShadowRotation", "ShadowEnable" }) do
-                local v = safe(t.call, t, "get_" .. k)
-                if v ~= nil then B.style[#B.style + 1] = { "set_" .. k, v } end
-            end
+            B.style = style_of(t)
             break
         end
     end
@@ -336,6 +368,28 @@ local function build(main)
     u.cap = T({ x = X0, y = CARD_Y + 18, w = COLW, h = 28, fs = 18, col = GOLD, space = 2 })
     u.head = T({ x = X0, y = CARD_Y + 50, w = COLW + 20, h = 56, fs = 40, col = WHITE })
     u.sub = T({ x = X0, y = CARD_Y + 110, w = COLW, h = 56, fs = 20, col = DIM, slot = FONT_TEXT })
+    local pg, wp = make(B, "via.gui.Control", u.fg)
+    if not pg then return fail("picture: " .. tostring(wp)) end
+    u.pic = { g = pg }
+    pos(pg, PIC_X, PIC_Y)
+    -- (a new element goes in front of its panel's list, and that is drawn first: what lies over another needs a Priority)
+    local function over(e, n) if e then pcall(e.call, e, "set_Priority", n) end return e end
+    if not rect(B, pg, -2, -2, PIC_W + 4, PIC_H + 4, 0x60FAF5F0) then why = "picture frame" end
+    u.pic.t, wp = make(B, "via.gui.Texture", pg)
+    if u.pic.t then
+        pcall(u.pic.t.call, u.pic.t, "set_ControlPoint", 0)
+        pcall(u.pic.t.call, u.pic.t, "set_Size", size(PIC_W, PIC_H))
+        pos(u.pic.t, 0, 0)
+        over(u.pic.t, 1)
+        pcall(u.pic.t.call, u.pic.t, "set_UVType", 1)             -- (all of the picture: a new element shows none of it)
+        for k, v in pairs({ UVU = 0.0, UVV = 0.0, UVW = 1.0, UVH = 1.0 }) do pcall(u.pic.t.call, u.pic.t, "set_" .. k, v) end
+        show(u.pic.t, true)
+    else why = wp end
+    if not over(rect(B, pg, 0, PIC_H - 84, PIC_W, 84, 0x00000000, 0xE0000000, "v"), 2) then why = "picture foot" end
+    u.pic.cap, wp = text(B, pg, { x = 14, y = PIC_H - 38, w = PIC_W - 28, h = 32, fs = 22, col = WHITE, space = 1 }) why = why or wp
+    u.pic.note, wp = text(B, pg, { x = 14, y = PIC_H - 60, w = PIC_W - 28, h = 24, fs = 15, col = GOLD, space = 1 }) why = why or wp
+    over(u.pic.cap and u.pic.cap.t, 3) over(u.pic.note and u.pic.note.t, 3)
+    show(pg, false)
     if why then return fail("column: " .. tostring(why)) end
     for i = 1, TAGS do
         local g, w = make(B, "via.gui.Control", u.fg)
@@ -368,7 +422,18 @@ local function model()
     local info = coop8_lobby_info and safe(coop8_lobby_info)
     return type(info) == "table" and info or {}
 end
+local function fill_pic(u, p)
+    local P = u.pic
+    if p and P.id ~= p.id then
+        local h = game_texture(p.id)
+        P.id = h and pcall(P.t.call, P.t, "setTexture", h) and p.id or nil
+    end
+    local on = p ~= nil and P.id == p.id
+    if P.on ~= on then P.on = on show(P.g, on) end
+    if on then say(P.cap, string.upper(tostring(p.cap or ""))) say(P.note, string.upper(tostring(p.note or ""))) end
+end
 local function fill(u, m, list_rows)
+    fill_pic(u, m.pic)
     say(u.title, string.upper(tostring(m.title or "Co-op lobby")))
     local rows = m.rows or {}
     for i = 1, ROWS do
@@ -527,6 +592,7 @@ function coop8_lobbyui_state()
     if not U then return out end
     out.title = U.title.msg
     for i = 1, ROWS do if U.lab[i].msg ~= "" or U.val[i].msg ~= "" then out.rows[#out.rows + 1] = { label = U.lab[i].msg, value = U.val[i].msg } end end
+    out.pic = U.pic.on and { x = PIC_X, y = PIC_Y, w = PIC_W, h = PIC_H, id = U.pic.id, cap = U.pic.cap.msg, note = U.pic.note.msg } or nil
     out.card = { cap = U.cap.msg, head = U.head.msg, sub = U.sub.msg }
     for i = 1, TAGS do
         local tag = U.tag[i]

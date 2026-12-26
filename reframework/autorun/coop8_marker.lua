@@ -93,6 +93,13 @@ local function friend_name(now)
     if c and c.name then return c.name end
     return "Your friend"
 end
+-- friend k's own name as far as it's known, for a list of the players
+function coop8_friend_full_name(k)
+    local was = coop8_use and coop8_use(k or coop8_slot)
+    local ok, n = pcall(friend_name, os.clock())
+    if was then coop8_use(was) end
+    return ok and n or "Your friend"
+end
 -- friend k's name, for the other scripts' words (one friend: "your friend", as they always said)
 function coop8_friend_name(k)
     if not (coop8_many_friends and coop8_many_friends()) then return "your friend" end

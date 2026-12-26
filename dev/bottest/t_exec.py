@@ -1,5 +1,6 @@
 """t_exec.py (two bots, fresh.sh first): the Executioner (em1600, Rose's castle): hurt only at his cores (front, back, leg), each with its own
-health. A's shots on one and B's on another must count in both games.    python -I -X utf8 t_exec.py [step to reach, 1120]   RESUME=1: as they stand"""
+health. A's shots on one and B's on another must count in both games.    python -I -X utf8 t_exec.py [step to reach, 1120]   RESUME=1: as they stand
+TOUGH=1: with "Much tougher" enemies: every shot does half in both games (2 players)"""
 import os, re, sys, time
 from os.path import abspath, dirname
 sys.path.insert(0, dirname(abspath(__file__)))
@@ -31,19 +32,25 @@ if __name__ == "__main__":
     check("a core open there is open for the friend", cores(copy)[0][1], [cores(c)[0] for c in "AB"])
     lua(runs, DO % (0, "closeCore")); time.sleep(2.5)
     check("and closed again", not cores(copy)[0][1], [cores(c)[0] for c in "AB"])
+    F = 0.5 if os.environ.get("TOUGH") else 1.0
+    if F != 1:
+        for c in "AB": lua(c, "coop8_tough_set('much') return 1")
+        time.sleep(3); check("half damage in both games", all(lua(c, "return tostring(coop8_tough.give)") == "0.5" for c in "AB"))
     was = {c: [q[0] for q in cores(c)] for c in "AB"}
     look("A", "{0,200}"); time.sleep(1.5); look("B", "{1,300}"); time.sleep(1.5)
     now = {c: [q[0] for q in cores(c)] for c in "AB"}; low = [min(was[c][i] for c in "AB") for i in range(3)]
-    check("each one's shot counts in both", all(abs(now[c][0] - (low[0] - 200)) < 1 and abs(now[c][1] - (low[1] - 300)) < 1 for c in "AB"), (was, now))
+    check("each one's shot counts in both", all(abs(now[c][0] - (low[0] - 200 * F)) < 1 and abs(now[c][1] - (low[1] - 300 * F)) < 1 for c in "AB"), (was, now))
     for i in range(3):                  # (both at the same moment, on the same core)
         for c in "AB": lua(c, "EX_HIT={0,100} return 1")
         for c in "AB": lua(c, snip("_exec.lua"))
     time.sleep(2); then = {c: cores(c)[0][0] for c in "AB"}
-    check("six shots at once: each counts once", all(abs(then[c] - (now[c][0] - 600)) < 1 for c in "AB"), (now, then))
+    check("six shots at once: each counts once", all(abs(then[c] - (now[c][0] - 600 * F)) < 1 for c in "AB"), (now, then))
     for n, who in ((1, copy), (0, runs), (2, copy)):         # (shot by shot, as a player does: the last one breaks it)
         for c in "AB": print("  ", c, cores(c))
-        look(who, "{%d,5000}" % n); time.sleep(1.5); look(who, "{%d,50}" % n); time.sleep(3)
+        for _ in range(int(1 / F)): look(who, "{%d,5000}" % n); time.sleep(1.5)
+        look(who, "{%d,50}" % n); time.sleep(3)
         check(f"{'the friend' if who == copy else 'who runs him'} breaks core {n}: broken in both", all(cores(c)[n][2] for c in "AB"), [cores(c)[n] for c in "AB"])
+    for c in "AB": lua(c, "coop8_tough_set('normal') return 1")
     t, last = time.time(), None
     while time.time() - t < 40:
         now = (step("A"), step("B"), [lua(c, "return tostring(coop8_last_event and coop8_last_event() or coop8_event_running(os.clock()))") for c in "AB"])

@@ -2,7 +2,8 @@
 -- (coop8_sessions_fake) and a recorder for the commands (nothing goes to Steam). Any copy; uses the F9 menu's page
 -- stack (opened for the test, put back after). Answers "running", then TQJ.result:
 --   the no-session lines start: Quick join, Search sessions, Host a session, Invites
---   Search sessions shows 8 found sessions 4 at a time (More... 1-4 of 8, 5-8 of 8, then 1-4 again); 5 fit without More
+--   Search sessions shows 8 found sessions 3 at a time (More... 1-3 of 8, 4-6, 7-8, then 1-3 again; Join with a
+--     code has a line since 2026-12-26); 4 fit without More
 --   Quick join: "Looking for a session..." while searching; then it joins the first open session (a full friend's one
 --     skipped) and leaves its page; none open: "No open sessions right now" and nothing joined; its page left before
 --     the results: nothing joined; already in a session: nothing joined
@@ -47,28 +48,31 @@ if not (t[1] == "Quick join" and t[2] == "Search sessions" and t[3] == "Host a s
     bad[#bad + 1] = "lines: " .. table.concat(t, ", ")
 end
 
--- Search sessions: pages of 4 with More..., 5 without
+-- Search sessions: pages of 3 with More..., 4 without
 local eight = {}
 for i = 1, 8 do eight[i] = sess(i, i <= 2 and "friend" or "public", "1/2") end
 coop8_sessions_fake = { state = "done", raw = 8, list = eight }
 local fp = coop8_lobby_pages.find("pause", 7)
 fp.on_show()
 t = labels(fp.build())
-if not (#t == 7 and t[1] == "Host1 - Chapter 1=friend" and t[4] == "Host4 - Chapter 4=public" and t[5] == "More...=1-4 of 8"
-        and t[6] == "Search again" and t[7] == "Back") then bad[#bad + 1] = "page 1: " .. table.concat(t, ", ") end
-fp.build()[5].run(os.clock())
+if not (#t == 7 and t[1] == "Host1 - Chapter 1=friend" and t[3] == "Host3 - Chapter 3=public" and t[4] == "More...=1-3 of 8"
+        and t[5] == "Join with a code" and t[6] == "Search again" and t[7] == "Back") then bad[#bad + 1] = "page 1: " .. table.concat(t, ", ") end
+fp.build()[4].run(os.clock())
 t = labels(fp.build())
-if not (t[1] == "Host5 - Chapter 5=public" and t[4] == "Host8 - Chapter 8=public" and t[5] == "More...=5-8 of 8") then
+if not (t[1] == "Host4 - Chapter 4=public" and t[3] == "Host6 - Chapter 6=public" and t[4] == "More...=4-6 of 8") then
     bad[#bad + 1] = "page 2: " .. table.concat(t, ", ")
 end
-fp.build()[5].run(os.clock())
+fp.build()[4].run(os.clock())
+t = labels(fp.build())
+if not (#t == 6 and t[2] == "Host8 - Chapter 8=public" and t[3] == "More...=7-8 of 8") then bad[#bad + 1] = "page 3: " .. table.concat(t, ", ") end
+fp.build()[3].run(os.clock())
 t = labels(fp.build())
 if t[1] ~= "Host1 - Chapter 1=friend" then bad[#bad + 1] = "More after the last page: " .. t[1] end
-coop8_sessions_fake = { state = "done", raw = 5, list = { sess(1, "friend", "1/2"), sess(2, "public", "1/2"),
-    sess(3, "public", "1/2"), sess(4, "public", "2/2"), sess(5, "public", "1/2") } }
+coop8_sessions_fake = { state = "done", raw = 4, list = { sess(1, "friend", "1/2"), sess(2, "public", "1/2"),
+    sess(3, "public", "1/2"), sess(4, "public", "2/2") } }
 t = labels(fp.build())
-if not (#t == 7 and t[4] == "Host4 - Chapter 4=full" and t[5] == "Host5 - Chapter 5=public" and t[6] == "Search again") then
-    bad[#bad + 1] = "five: " .. table.concat(t, ", ")
+if not (#t == 7 and t[4] == "Host4 - Chapter 4=full" and t[5] == "Join with a code" and t[6] == "Search again") then
+    bad[#bad + 1] = "four: " .. table.concat(t, ", ")
 end
 
 -- friends' sessions while the search runs: the note, then sessions, Back still the last of seven at most
@@ -81,7 +85,7 @@ if not (#t <= 7 and t[1] == "Searching..." and t[#t] == "Back") then bad[#bad + 
 -- on page 2, then only three found: from the first
 coop8_sessions_fake = { state = "done", raw = 8, list = eight }
 fp.on_show()
-fp.build()[5].run(os.clock())                       -- More...: page 2
+fp.build()[4].run(os.clock())                       -- More...: page 2
 coop8_sessions_fake = { state = "done", raw = 3, list = { sess(1, "friend", "1/2"), sess(2, "public", "1/2"), sess(3, "public", "1/2") } }
 t = labels(fp.build())
 if t[1] ~= "Host1 - Chapter 1=friend" then bad[#bad + 1] = "fewer on page 2: " .. table.concat(t, ", ") end

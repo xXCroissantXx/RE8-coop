@@ -23,6 +23,6 @@ for _ = 1, 5 do                              -- (the component list reads empty 
     end
 end
 return string.format("drawn=%s state=%s top=%s front=%s coop_at=%s count=%s sel=%s body=%s dialogs=%d scroll=%s cursor=%s data=%s",
-    tostring(go:call("get_DrawSelf")), coop8_pausemenu_state(), tostring(coop8_pausemenu_top() and coop8_pausemenu_top().title),
+    tostring(go:call("get_DrawSelf")), coop8_pausemenu_state(), (tostring(coop8_pausemenu_top() and coop8_pausemenu_top().title):gsub(" ", "_")),
     tostring(front), tostring(D.coop_at), tostring(sl:call("get_ItemCount")), tostring(sl:call("get_SelectedIndex")),
     tostring(coop8_ghost_show), dlg, tostring(sl:call("get_ScrollIndex")), tostring(sl:call("get_CursorIndex")), table.concat(t, ","))

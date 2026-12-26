@@ -268,6 +268,13 @@ local function learn(now)
     save_known()
     log("unlocked: characters " .. coop8_mercs_bits(K.chars, 1, #CHARS) .. ", stages " .. coop8_mercs_bits(K.stages, 0, STAGES - 1))
 end
+-- the character we play as now: name, number in the list
+function coop8_mercs_playing_char()
+    local hash = fld(mgr("CharacterSettings"), "PlayerID")
+    for i, c in ipairs(CHARS) do if c.hash == hash then return c.name, i end end
+    return nil
+end
+function coop8_mercs_at_result() return stage_flow() == FLOW_END end
 -- the character the next load takes (the mode's own character screen sets the same): only an open one -> set?
 local function be(key)
     local K = unlocked()

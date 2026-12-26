@@ -23,7 +23,7 @@ local function safe(f, ...) local ok, r = pcall(f, ...) if ok then return r end 
 local ref_log = log
 local function log(msg) if ref_log then pcall(ref_log.info, "[coop8_lobby] " .. tostring(msg)) end end
 
-local TYPE_NAME = { public = "Public", friends = "Friends only", invite = "Invite only" }
+local TYPE_NAME = { public = "Public", friends = "Friends only", invite = "Invite only", code = "With a code" }
 local MSG_FOR = 10                    -- s a failure / "the host left" stays on the page
 local L = coop8_lobby_data or {}
 coop8_lobby_data = L
@@ -117,9 +117,9 @@ function coop8_session()
         end
         L.session_read, L.session_missed = true, 0
         local t = kv(text)
-        L.session = { state = t.state or "none", type = t.type or "-", lobby = t.lobby or "-", owner = t.owner or "-",
+        L.session = { state = t.state or "none", type = t.type or "-", code = t.code or "-", lobby = t.lobby or "-", owner = t.owner or "-",
             owner_name = t.ownerName or "-", peer = t.peer or "-", peer_name = t.peerName or "-",
-            members = tonumber(t.members) or 0, max = tonumber(t.max) or 2, error = t.error or "-", self = t.self or "-", chapter = t.chapter or "-", game = t.game or "-",
+            members = tonumber(t.members) or 0, max = tonumber(t.max) or 2, error = t.error or "-", self = t.self or "-", chapter = t.chapter or "-", game = t.game or "-", place = t.place or "-",
             members_list = coop8_lobby_members_parse(t) }
     end
     return L.session
@@ -288,11 +288,59 @@ function coop8_lobby_look()
     return coop8_my_look or "ethan"
 end
 
+-- The lobby's picture (2026-12-26): where the host plays, or played last, as the game's own loading screen shows it (its save points
+-- name one of some thirty pictures: SaveDetailData.Unit.AsyncName, "Loading017"). "<picture> <chapter>": "017 Chapter2_6", "r005 Chapter10_2_3".
+function coop8_lobby_place_word(async, chapter)
+    local r, d = tostring(async or ""):match("^(C?h?1?0?)Loading(%d%d%d)$")
+    if not d or (r ~= "" and r ~= "Ch10") or not chapter then return nil end
+    local w = (r == "Ch10" and "r" or "") .. d .. " " .. chapter
+    return coop8_lobby_place_take(w) and w or nil
+end
+function coop8_lobby_place_take(text)
+    local pic, chapter = tostring(text or ""):match("^(r?%d%d%d) (Chapter[%d_]+)$")
+    if not pic or not coop8_lobbyui_pic_path or not coop8_lobbyui_pic_path(pic) then return nil end
+    return pic, chapter
+end
+local PLACE_FILE = "coop8_place.json"          -- { story =, rose = }: the last of each
+local function places()
+    if not L.places then
+        local raw = safe(fs.read, PLACE_FILE)
+        local t = raw and raw:find("{") and safe(json.load_file, PLACE_FILE)
+        L.places = type(t) == "table" and t or {}
+    end
+    return L.places
+end
+function coop8_lobby_place_own(kind) return (kind == "story" or kind == "rose") and places()[kind] or nil end
+local place_t = -100
+local function place_step(now)                 -- (while playing: the save point the game is at)
+    if now - place_t < 3 and now >= place_t then return end
+    place_t = now
+    if not (coop8_in_play and coop8_in_play()) then return end
+    local slm = sdk.get_managed_singleton("app.SaveLoadManager")
+    local at = slm and slm:get_field("SaveCurrentDetail")
+    -- (the chapter only when the save point changes: it costs a search of the scene, and between the two the old picture would go
+    -- under the new chapter's name; review 2026-12-26)
+    if not at or at == 0 or at == L.place_at then return end
+    local ch = coop8_current_chapter and coop8_current_chapter()
+    if not ch then return end
+    L.place_at = at
+    for _, d in ipairs(coop8_elements(slm:get_field("SaveDetailDataList"):call("ToArray"))) do
+        for _, u in ipairs(coop8_elements(d:get_field("Units"):call("ToArray"))) do
+            if sdk.find_type_definition("app.DefineID"):get_field("Hash"):get_data(u:get_field("SaveID")) == at then
+                local w, kind = coop8_lobby_place_word(u:get_field("AsyncName"), ch), coop8_rose_chapter(ch) and "rose" or "story"
+                if w and places()[kind] ~= w then places()[kind] = w pcall(json.dump_file, PLACE_FILE, L.places) log("place: " .. w) end
+                return
+            end
+        end
+    end
+end
 local function host_data()
-    if coop8_session().state ~= "hosting" then L.sent_chapter, L.sent_mode, L.sent_game = nil, nil, nil return end
+    if coop8_session().state ~= "hosting" then L.sent_chapter, L.sent_mode, L.sent_game, L.sent_place = nil, nil, nil, nil return end
     local game = coop8_lobby_game_text(coop8_lobby_game())
     if game ~= L.sent_game then L.sent_game = game coop8_net_command("session data game " .. game) end
     local ch, md = chapter_text(), mode_text()
+    local pl = coop8_lobby_place_own(coop8_lobby_game().kind) or "-"
+    if pl ~= L.sent_place then L.sent_place = pl coop8_net_command("session data place " .. pl) end
     if ch ~= L.sent_chapter then L.sent_chapter = ch coop8_net_command("session data chapter " .. ch) end
     if md ~= L.sent_mode then L.sent_mode = md coop8_net_command("session data mode " .. md) end
 end
@@ -341,11 +389,20 @@ local function join(menu, lobby, who, chapter)
     coop8_net_command("session join " .. lobby)
     say("Joining " .. (who or "the session") .. "...")
 end
-local function start_find()
+-- out of the code page and the search it was opened from, so that the lobby opens. (Coming back to the search looks again and
+-- calls the last thing done a search: not then)
+local function leave_code(menu)
+    L.leaving = true
+    pcall(back, menu)
+    if L.find_page and showing(menu, L.find_page) then pcall(back, menu) end
+    L.leaving = nil
+end
+function coop8_lobby_last() return L.last end
+local function start_find(code)
     L.last = "find"
     L.find_sent = os.time()
     L.found, L.found_t = { state = "searching", raw = 0, list = {} }, os.clock()
-    coop8_net_command("session find")
+    coop8_net_command(code and "session find " .. code or "session find")
 end
 local function invite_from(id)
     for _, v in ipairs(coop8_invites()) do if v.id == id then return v end end
@@ -357,6 +414,7 @@ local function host_page(menu)
             { label = "Public", hint = "Anyone with the mod can find your session and join.", run = function() host(menu, "public") end },
             { label = "Friends only", hint = "Your Steam friends can find your session and join.", run = function() host(menu, "friends") end },
             { label = "Invite only", hint = "Nobody can find it: you invite friends from the co-op page.", run = function() host(menu, "invite") end },
+            { label = "With a code", hint = "You get four digits: whoever you give them to can join (Search sessions, Join with a code).", run = function() host(menu, "code") end },
             back_line(menu),
         }
     end }
@@ -386,11 +444,96 @@ local function add_paged(menu, lines, rows, key, room)
             if menu == "pmenu" and coop8_pausemenu_refresh then coop8_pausemenu_refresh() end
         end }
 end
+-- Join with a code (2026-12-26): the four digits the host reads in their lobby, typed, or stepped through line by line (a pad). L.code: the
+-- digits so far; L.code_said: what the last search said; L.code_ask: one under way.
+local DIGIT = { "First", "Second", "Third", "Fourth" }
+local function code_text(gap) local o = {} for i = 1, 4 do o[i] = L.code[i] and tostring(L.code[i]) or "_" end return table.concat(o, gap) end
+function coop8_lobby_code_digit(d)          -- (typed; also for the tests)
+    if L.code_ask then return end
+    if #L.code >= 4 then L.code = {} end
+    if #L.code == 0 and d == 0 then return end        -- (none starts with 0)
+    L.code[#L.code + 1], L.code_said = d, nil
+end
+-- "wait" / "failed" / "none" / "full" / "join", the session / "pick" (two hosts with the same digits: by name)
+function coop8_lobby_code_found()
+    local found = coop8_sessions_found()
+    if found.state == "searching" or found.state == "none" then return "wait" end
+    if found.state ~= "done" then return "failed" end
+    local list = {}
+    for _, f in ipairs(found.list) do if f.kind == "code" then list[#list + 1] = f end end
+    if #list == 0 then return "none" end
+    if #list > 1 then return "pick", list end
+    return is_full(list[1]) and "full" or "join", list[1]
+end
+local function code_page(menu)
+    local page
+    page = { title = "Join with a code",
+        on_show = function() L.code, L.code_said, L.code_ask, L.code_pick, L.code_shown = {}, nil, nil, nil, { menu = menu, page = page } end,
+        build = function()
+            if L.code_pick and L.code_pick.page == page then
+                local lines = {}
+                for i = 1, math.min(5, #L.code_pick.list) do
+                    local f = L.code_pick.list[i]
+                    lines[i] = { label = f.host_name, value = is_full(f) and "full" or f.members, hint = "Two sessions have this code: pick your friend's.",
+                        run = function() if not is_full(f) then L.code_pick = nil join(menu, f.lobby, f.host_name, f.chapter) leave_code(menu) end end }
+                end
+                lines[#lines + 1] = back_line(menu)
+                return lines
+            end
+            local lines = { { label = L.code_said or "Join", value = function() return code_text(" ") end,
+                hint = "Type the four digits your host reads in their lobby, or step through them below.",
+                run = function()
+                    if L.code_ask or #L.code < 4 then return end
+                    start_find(code_text(""))
+                    L.code_said, L.code_ask = "Looking...", { menu = menu, page = page, t = os.clock() }
+                end } }
+            for i = 1, 4 do
+                lines[#lines + 1] = { label = DIGIT[i] .. " digit", value = function() return L.code[i] and tostring(L.code[i]) or "_" end,
+                    hint = "Each press: the next digit.",
+                    run = function()
+                        if L.code_ask or i > #L.code + 1 then return end          -- (in order)
+                        local d = L.code[i]
+                        L.code[i], L.code_said = d == nil and (i == 1 and 1 or 0) or d == 9 and (i == 1 and 1 or 0) or d + 1, nil
+                    end }
+            end
+            lines[#lines + 1] = back_line(menu)
+            return lines
+        end }
+    return page
+end
+local digit_was = {}
+local SAID = { failed = "Steam didn't answer", none = "No session has it", full = "That session is full" }
+local function code_step()
+    local Q = L.code_ask
+    if Q then
+        if not showing(Q.menu, Q.page) then L.code_ask = nil return end        -- (the page was left: nothing joined)
+        local what, f = coop8_lobby_code_found()
+        if what == "wait" then
+            if os.clock() - Q.t > 30 or os.clock() < Q.t then L.code_ask, L.code_said = nil, SAID.failed end
+            return
+        end
+        L.code_ask, L.code_said = nil, SAID[what]
+        if what == "pick" then L.code_pick = { page = Q.page, list = f }
+        elseif what == "join" then join(Q.menu, f.lobby, f.host_name, f.chapter) leave_code(Q.menu) end
+        if Q.menu == "main" and coop8_gamemenu_refresh then coop8_gamemenu_refresh("main") end
+        if Q.menu == "pmenu" and coop8_pausemenu_refresh then coop8_pausemenu_refresh() end
+        return
+    end
+    local P = L.code_shown
+    if not P or not showing(P.menu, P.page) then return end
+    for d = 0, 9 do
+        local now = safe(reframework.is_key_down, reframework, 0x30 + d) == true or safe(reframework.is_key_down, reframework, 0x60 + d) == true
+        if now and not digit_was[d] then coop8_lobby_code_digit(d) end
+        digit_was[d] = now
+    end
+end
+coop8_lobby_code_step = code_step             -- (for the tests)
 -- Search sessions: every session found (friends' first, then public ones), as many as the page holds, "More..." for
 -- the next ones; pick one to join it.
 local function find_page(menu, max)
-    return { title = "Search sessions",
-        on_show = function() start_find() L.page_from.find = 1 end,
+    local page
+    page = { title = "Search sessions",
+        on_show = function() L.find_page = page if not L.leaving then start_find() L.page_from.find = 1 end end,
         build = function()
             local found = coop8_sessions_found()
             local lines = {}
@@ -415,11 +558,14 @@ local function find_page(menu, max)
                         back(menu)
                     end }
             end
-            add_paged(menu, lines, rows, "find", max - 2 - #lines)       -- (Search again, Back, the note)
+            add_paged(menu, lines, rows, "find", max - 3 - #lines)       -- (the code, Search again, Back, the note)
+            lines[#lines + 1] = { label = "Join with a code", hint = "Your host has a session with a code: four digits.",
+                run = function() open(menu, code_page(menu)) end }
             lines[#lines + 1] = { label = "Search again", hint = "", run = function() start_find() L.page_from.find = 1 end }
             lines[#lines + 1] = back_line(menu)
             return lines
         end }
+    return page
 end
 -- Quick join: a search, then the first open session it finds (the list's order: friends' first, then public ones),
 -- only while its page still shows (Back or Cancel first: nothing joined).
@@ -626,7 +772,8 @@ function coop8_lobby_info()
     local s = coop8_session()
     local type_name = TYPE_NAME[s.type] or (s.type ~= "-" and s.type) or nil
     local parts, rows = { type_name }, {}
-    if type_name then rows[#rows + 1] = { label = "Session", value = type_name } end
+    if s.type == "code" and known(s.code) then parts[1] = "Code " .. s.code rows[#rows + 1] = { label = "Code", value = s.code, gold = true }
+    elseif type_name then rows[#rows + 1] = { label = "Session", value = type_name } end
     local h = host_member(s)
     local host = h and known(h.name) or known(s.owner_name)
     if host then rows[#rows + 1] = { label = "Host", value = host, gold = true } end
@@ -645,11 +792,20 @@ function coop8_lobby_info()
     if g.kind == "story" and h and h.diff then parts[#parts + 1] = h.diff rows[#rows + 1] = { label = "Difficulty", value = h.diff } end
     local players = math.max(1, #(s.members_list or {}), tonumber(s.members) or 0)
     rows[#rows + 1] = { label = "Players", value = players .. "/" .. (s.max or 2) }
+    local pic
+    local at, there = coop8_lobby_place_take(s.state == "hosting" and coop8_lobby_place_own(g.kind) or s.place)
+    if at and g.kind ~= "merc" and (g.kind == "rose") == coop8_rose_chapter(there) then
+        local playing = s.state == "joined" and known(s.chapter) ~= nil
+        -- (a New Game before its first save point: the place is still the one before)
+        if not playing or s.chapter == coop8_chapter_label(there) then
+            pic = { id = at, cap = coop8_chapter_label(there), note = playing and "Playing now" or "Last played" }
+        end
+    end
     local card
     if s.state == "hosting" then
         local waiting = coop8_lobby_not_ready()
         if players < 2 then
-            card = { cap = "Your session", head = "Waiting for players", sub = "Invite a friend, or start alone: they join you later." }
+            card = { cap = "Your session", head = "Waiting for players", sub = (s.type == "code" and known(s.code) and "Give your friends the code " .. s.code or "Invite a friend") .. ", or start alone: they join you later." }
         elseif #waiting > 0 then
             card = { cap = "Your session", head = "Waiting for " .. table.concat(waiting, ", "), sub = "Start when everyone is ready, or start anyway." }
         else
@@ -670,7 +826,7 @@ function coop8_lobby_info()
             card = { cap = who .. "'s session", head = "Not ready", sub = "Pick Ready when you're set." }
         end
     end
-    return { title = GAME_NAME[g.kind] or "Co-op lobby", lines = { table.concat(parts, " - "), "Players " .. players .. "/" .. (s.max or 2) }, rows = rows, card = card }
+    return { title = GAME_NAME[g.kind] or "Co-op lobby", lines = { table.concat(parts, " - "), "Players " .. players .. "/" .. (s.max or 2) }, rows = rows, card = card, pic = pic }
 end
 
 function coop8_lobby_session_lines(menu)
@@ -690,7 +846,7 @@ function coop8_lobby_session_lines(menu)
         end
         lines[#lines + 1] = { label = "Quick join", hint = "Joins the first open session found: a friend's first, then a public one.",
             run = function() open(menu, quick_page(menu, max)) end }
-        lines[#lines + 1] = { label = "Search sessions", hint = "Every open session found, friends' first: pick the one to join.",
+        lines[#lines + 1] = { label = "Search sessions", hint = "Every open session found, friends' first: pick the one to join. Or join with a code.",
             run = function() open(menu, find_page(menu, max)) end }
         lines[#lines + 1] = { label = "Host a session", hint = "You're the host and start the game. While you host, only the player in your session is linked (invite your friend).",
             run = function() open(menu, host_page(menu)) end }
@@ -733,7 +889,7 @@ function coop8_lobby_session_lines(menu)
             run = function() coop8_net_command("session leave") say("You left the session") end }
     elseif s.state == "hosting" then
         local who = s.peer ~= "-" and (name_of(s.peer) or (s.peer_name ~= "-" and s.peer_name) or "Someone") or nil
-        lines[#lines + 1] = note("Session: " .. (TYPE_NAME[s.type] or s.type) .. " - " .. math.max(1, s.members) .. "/" .. (s.max or 2),
+        lines[#lines + 1] = note("Session: " .. (s.type == "code" and s.code ~= "-" and s.code and "code " .. s.code or TYPE_NAME[s.type] or s.type) .. " - " .. math.max(1, s.members) .. "/" .. (s.max or 2),
             who and (who .. " is in your session.") or "Waiting for someone to join. You can start alone: they join you later.")
         for _, l in ipairs(start_lines(menu)) do lines[#lines + 1] = l end
         lines[#lines + 1] = { label = "Invite a friend", hint = "Friends with the mod who are online.",
@@ -748,7 +904,8 @@ function coop8_lobby_session_lines(menu)
     end
     -- the world check's line (coop8_check.lua) while linked, if the page has a row for it
     local wl = coop8_check_session_line and coop8_check_session_line()
-    if wl and #lines < max - 1 then
+    local after = menu == "main" and (s.state == "none" or s.state == "failed") and 2 or 1       -- (Back; the main menu's Join a friend too)
+    if wl and #lines < max - after then
         lines[#lines + 1] = note(wl, "Doors, crates and items that differ between your two worlds are found and fixed (F9: World check).")
     end
     -- a guest in play: "Catch up to the host" first (coop8_menu.lua), the page still within the list's rows (a failure's
@@ -793,7 +950,7 @@ function coop8_lobby_root_page()
     end }
     return page
 end
-coop8_lobby_pages = { host = host_page, find = find_page, quick = quick_page, invites = invites_page,
+coop8_lobby_pages = { host = host_page, find = find_page, code = code_page, quick = quick_page, invites = invites_page,
     invite_friend = invite_friend_page, join_friend = join_friend_page }
 
 -- Starting together: the host (plan Task 7) ---------------------------------------------------------------------
@@ -1572,6 +1729,9 @@ re.on_frame(function()
         pump_commands(now)
         guest_step(now)
         pcall(quick_step)
+        pcall(code_step)
+        local okp, errp = pcall(place_step, now)
+        if not okp and errp ~= L.place_err then L.place_err = errp log("place error: " .. tostring(errp)) end
         if (now - rx_t >= 0.2 or now < rx_t) and not in_play() then
             rx_t = now
             local mm = main_menu()

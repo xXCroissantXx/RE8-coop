@@ -110,3 +110,17 @@ player's record health, weapon and upgrades (place and camera are the host's).
 - Version or DLC mismatch, a host in a cutscene or boss fight, a host playing as Chris, a guest with no save at all.
 - The guest's kept inventory against a story that is further on or back (key items).
 - Only Chapter 2 was tried.
+
+## claybtv's RE4 mod 1.1 (2026-12-26, nexusmods residentevil42023/mods/8619)
+
+From its public page, changelog, comments and pictures; not downloaded, its Discord not read. Closed: its permissions forbid
+converting it to other games and need the author's yes for changes or assets, so ideas only.
+
+- Two players. Main story, Separate Ways, The Mercenaries (bonus bosses, endless, leaderboards); a versus mode announced.
+  Room list, room code, Steam invite; voice and text chat; own save files; a small server for rooms, chat, bans, versions.
+- 1.1 fixed: saving in co-op, voting to skip cutscenes, crashes, an invite restarting the game.
+- Players' comments: cutscenes couldn't be skipped (1.0, the most common), co-op too easy, difficulty mods don't work with it,
+  a chapter that doesn't move on, a lift at the end of chapter 9, bosses that stand still, player 2 not taking damage.
+- Not in ours: enemies that get tougher with more players (and the hidden difficulty, `RankManager`, still runs apart in each
+  game), a shared Mercenaries result (each player's kills and points), a vote to skip (ours: one skip skips for all), a room
+  code, chat, a chapter picture in the lobby.

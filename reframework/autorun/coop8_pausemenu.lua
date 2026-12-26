@@ -121,10 +121,21 @@ local function same_line(lines, key)
     for i, line in ipairs(lines) do if line.note then return i - 1 end end
     return math.max(0, #lines - 1)
 end
--- The cursor on row i (the list unscrolled: setCursorIndex, then setSelectedIndex, as in the main menu).
+-- The cursor on row i, the way the pointer puts it there (selectItem). setCursorIndex and then setSelectedIndex scrolls the list by i and back,
+-- and after that the pointer on the row above took row i, until the page closed: a page opened by a click on its second line changed the
+-- second setting for the first (bot B 2026-12-26, t_pm_pointer.py: 0 pages of 3, with selectItem 3 of 3). Only a scrolled list needs the two.
 local function put_cursor(sl, i)
+    local row = safe(sl.call, sl, "get_ScrollIndex") == 0 and safe(function() return coop8_elements(sl:call("get_Items"))[i + 1] end)
+    if row and pcall(sl.call, sl, "selectItem", row) and safe(sl.call, sl, "get_SelectedIndex") == i then return end
     pcall(sl.call, sl, "setCursorIndex(System.Int32, System.Boolean)", i, false)
     pcall(sl.call, sl, "setSelectedIndex(System.Int32, System.Boolean)", i, false)
+end
+-- The list's two counts, both the lines shown (as in the main menu, coop8_gamemenu.lua): with ItemMax left at 6 under a page of 5 or
+-- fewer, the wheel on its last line slid every row up one, for good (bot B 2026-12-26). The game's list gets its 6 back in ensure_entry.
+local function set_counts(sl, n)
+    if (safe(sl.call, sl, "get_ItemMax") or 0) < n then sl:call("set_ItemMax", n) end       -- (never fewer than in use)
+    sl:call("set_ItemCount", n)
+    if safe(sl.call, sl, "get_ItemMax") ~= n then sl:call("set_ItemMax", n) end
 end
 -- The cursor's row when rows change: the clicked row after a click (S.act), else `other`.
 local function cursor_for(n, other)
@@ -239,7 +250,9 @@ local function ensure_entry(pm)
     local c = safe(pm.call, pm, "get_scrollController")
     if c and (safe(c.call, c, "get_maxRow") or 0) < MAX_LINES then pcall(c.call, c, "set_maxRow", MAX_LINES) end
     local sl = safe(pm.call, pm, "get_scrollList")
-    if sl and (safe(sl.call, sl, "get_ItemMax") or 0) < MAX_LINES then pcall(sl.call, sl, "set_ItemMax", MAX_LINES) end
+    -- (while a page shows: its own count, set_counts. Six and back in every setup put the cursor on the first row each time, and that is a
+    -- cursor move with a setup of its own: every frame, bot B 2026-12-26)
+    if sl and #S.pages == 0 and (safe(sl.call, sl, "get_ItemMax") or 0) < MAX_LINES then pcall(sl.call, sl, "set_ItemMax", MAX_LINES) end
 end
 -- After the game's setup: all of the game's lines shown, each with its item's name, "Co-op" on ours (with front items
 -- still there - a click just closed the pages - the names of the game's own items after them).
@@ -250,7 +263,7 @@ local function label_rows(pm)
     local sl, rows = rows_of(pm)
     if not (k and sl) then return end
     local n = math.min(count_of(l) - k, MAX_LINES)
-    if safe(sl.call, sl, "get_ItemCount") ~= n then pcall(sl.call, sl, "set_ItemCount", n) end
+    pcall(set_counts, sl, math.max(1, n))
     for i = 0, n - 1 do
         local want = (i == S.coop_at) and LINE or item_name(item_at(l, k + i))
         if want and rows[i + 1] then set_text(rows[i + 1], want) end
@@ -292,7 +305,7 @@ local function render(pm, keep_cursor, start)
     for i, line in ipairs(lines) do p.texts[i] = line_text(line) p.keys[i] = line_key(line) end
     local sl = safe(pm.call, pm, "get_scrollList")
     if not sl then error("no scroll list") end
-    sl:call("set_ItemCount", math.max(1, #lines))
+    set_counts(sl, math.max(1, #lines))
     local at = 0
     if #lines > 0 then at = keep_cursor and same_line(lines, key) or cursor_for(#lines, start) end
     put_cursor(sl, at)
@@ -454,7 +467,7 @@ end, function(ret)
         if #S.pages > 0 then
             local p = top()
             local sl = safe(pm.call, pm, "get_scrollList")
-            if sl and p and p.texts then pcall(sl.call, sl, "set_ItemCount", math.max(1, #p.texts)) end
+            if sl and p and p.texts then pcall(set_counts, sl, math.max(1, #p.texts)) end
             write_texts(pm)
         else
             label_rows(pm)

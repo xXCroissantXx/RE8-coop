@@ -14,7 +14,7 @@ local function safe(f, ...) local ok, r = pcall(f, ...) if ok then return r end 
 local ref_log = log
 local function log(msg) if ref_log then pcall(ref_log.info, "[coop8_menu] " .. tostring(msg)) end end
 
-local VERSION = "0.6.5"
+local VERSION = "0.7.0"
 coop8_version = VERSION      -- (for the other scripts: sent to the friend with every hello, coop8_join.lua)
 local OPEN_KEY = 0x78     -- F9
 local SETTINGS_FILE = "coop8_menu.json"
@@ -35,7 +35,7 @@ M.open = false
 -- (own_supplies, owner 2026-12-23: "I don't think supplies and items dropped by enemies should be shared amongst players". A new name:
 -- every settings file of v0.6.3 and before says shared_supplies = true, the default then, so that one is no longer read.)
 local DEFAULTS = { show_body = true, messages = true, own_supplies = true, look = "ethan", marker = "far", world_check = "fix", join_world = "host",
-    enemy_bars = true, collision = true }
+    enemy_bars = true, collision = true, enemies = "more", skip = "anyone" }      -- (enemies: owner 2026-12-26, Tougher unless picked)
 -- the settings a file's table gives (nil: none), the default for whatever it hasn't. Pure.
 function coop8_menu_settings_from(t)
     local s = {}
@@ -60,6 +60,10 @@ local function apply()
     coop8_marker_always = S.marker == "always"
     coop8_enemy_bars = S.enemy_bars           -- coop8_marker.lua: enemies' health over them
     coop8_press_collide = S.collision         -- coop8_press.lua: players can't walk through each other
+    if S.enemies ~= "normal" and S.enemies ~= "much" then S.enemies = "more" end
+    if S.skip ~= "all" then S.skip = "anyone" end
+    coop8_skip_rule = S.skip                  -- coop8_vote.lua: who has to agree to skip a cutscene, when we host
+    coop8_enemy_strength = S.enemies          -- coop8_tough.lua: how strong enemies are when we host
     if S.world_check ~= "fix" and S.world_check ~= "report" and S.world_check ~= "off" then S.world_check = "fix" end
     coop8_world_check = S.world_check         -- coop8_check.lua
     if S.join_world ~= "own" then S.join_world = "host" end
@@ -402,6 +406,33 @@ local COLLISION = { label = function() return "Player collision", S.collision an
     hint = "You can't walk through each other. It's off in scenes and tight spots, and lets go if you're stuck together.",
     run = function() S.collision = not S.collision apply() save() end }
 coop8_menu_collision_item = COLLISION        -- (for the tests)
+local ENEMIES_NEXT = { normal = "more", more = "much", much = "normal" }
+local ENEMIES_TEXT = { normal = "Normal", more = "Tougher", much = "Much tougher" }
+local ENEMIES = { label = function()
+        local on, ours = "normal", true
+        if coop8_tough_now then on, ours = coop8_tough_now() end
+        if ours == false then return "Enemy strength", (ENEMIES_TEXT[on] or "Normal") .. " (host)" end
+        return "Enemy strength", ENEMIES_TEXT[S.enemies] or "Normal"
+    end,
+    hint = "Tougher: enemies take more hits for each friend with you. Much tougher: more still, and they hit harder. The host picks.",
+    run = function()
+        if coop8_tough_now and select(2, coop8_tough_now()) == false then say("The host picks this") return end
+        S.enemies = ENEMIES_NEXT[S.enemies] or "normal" apply() save()
+    end }
+coop8_menu_enemies_item = ENEMIES            -- (for the tests)
+local SKIP_TEXT = { anyone = "Anyone", all = "Everyone agrees" }
+local SKIP = { label = function()
+        if coop8_tough_now and select(2, coop8_tough_now()) == false then
+            return "Skip cutscenes", SKIP_TEXT[coop8_vote_rule_now and coop8_vote_rule_now() or "anyone"] .. " (host)"
+        end
+        return "Skip cutscenes", SKIP_TEXT[S.skip]
+    end,
+    hint = "Anyone: one player's skip skips for all. Everyone agrees: a skip is a vote, and it counts once all who are watching have voted. The host picks.",
+    run = function()
+        if coop8_tough_now and select(2, coop8_tough_now()) == false then say("The host picks this") return end
+        S.skip = S.skip == "all" and "anyone" or "all" apply() save()
+    end }
+coop8_menu_skip_item = SKIP                  -- (for the tests)
 local MARKER_NEXT = { far = "always", always = "off", off = "far" }
 local MARKER_TEXT = { far = "When far", always = "Always", off = "Off" }
 local MARKER = { label = function() return "Friend marker", MARKER_TEXT[S.marker] or "When far" end,
@@ -438,7 +469,7 @@ local ITEMS = {
     go_item(function(p) coop8_menu_open_page(p) end, function() coop8_menu_back_page() end),
     -- (F9 builds its page every frame: after "More..." the cursor goes back onto "More...", review 2026-11-30)
     give_item(coop8_menu_open_page, coop8_menu_back_page, function() M.want_label = "More..." end, 9),
-    BODY, COLLISION, MARKER, ENEMY_BAR, MSGS, SUPPLIES, WORLD, JOINING,
+    ENEMIES, SKIP, BODY, COLLISION, MARKER, ENEMY_BAR, MSGS, SUPPLIES, WORLD, JOINING,
     look_item(coop8_menu_open_page, coop8_menu_back_page),
     { label = function() return "Session", session_value() end, hint = "Host or find a co-op session; invites.",
       run = function() coop8_menu_open_page(session_page()) end },
@@ -474,6 +505,11 @@ local function linked_now()
     end
     return peer_set
 end
+local function pause_group(title, hint, ...)
+    local lines = { ... }
+    lines[#lines + 1] = pause_back()
+    return { label = title, hint = hint, run = function() pause_open({ title = title, build = function() return lines end }) end }
+end
 function coop8_menu_pause_page()
     return { title = "Co-op", build = function()
         return {
@@ -485,9 +521,12 @@ function coop8_menu_pause_page()
                   lines[#lines + 1] = pause_back()
                   return lines
               end }) end },
-            { label = "Settings", hint = "Friend's body, friend marker, enemy health, co-op messages, supplies, your character.",
+            -- (two pages of their own, 2026-12-26: the list shows six rows, and all of them on one page lost the last ones, Back too)
+            { label = "Settings", hint = "Game rules, what's on screen, your character.",
               run = function() pause_open({ title = "Settings", build = function()
-                  return { BODY, COLLISION, MARKER, ENEMY_BAR, MSGS, SUPPLIES, look_item(pause_open, pause_pop), pause_back() }
+                  return { pause_group("Game rules", "Enemy strength, skipping cutscenes, player collision, supplies.", ENEMIES, SKIP, COLLISION, SUPPLIES),
+                      pause_group("On screen", "Friend's body, friend marker, enemy health, co-op messages.", BODY, MARKER, ENEMY_BAR, MSGS),
+                      look_item(pause_open, pause_pop), pause_back() }
               end }) end },
             linked_now() and LEAVE or { label = "Join a friend", hint = "Steam friends playing with this mod. Join any time; you go to their chapter.",
               run = function()

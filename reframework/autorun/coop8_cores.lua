@@ -130,6 +130,7 @@ end
 local function put(s, now)
     s.put_t = now
     dc_of(s.c):call("addManualDamage(via.GameObject, System.Single)", player(), s.owe + 0.0)
+    if coop8_tough_exact then coop8_tough_exact(dc_of(s.c)) end      -- (as it was sent: coop8_tough.lua)
 end
 local function send(w) if coop8_send_event then coop8_send_event(w) end end
 local function word(id, n, did, s) return string.format("ecore %s %d %.1f %.1f", id, n, did, s.c:call("get_isDead") == true and -1 or s.hp) end

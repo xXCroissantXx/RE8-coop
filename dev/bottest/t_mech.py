@@ -10,7 +10,7 @@ def st(c):
     return dict(step=v[0], ride=v[1] == "true", held=v[2] == "true", mech=v[3] == "true", body=v[4] == "true", hp=v[5], pos=[float(x) for x in v[6].split(",")], d=float(v[7]))
 seen = {c: False for c in 'AB'}
 t0, last, shots = time.time(), None, 0
-while time.time() - t0 < 170:
+while time.time() - t0 < 400:       # (~90 s; twice that with "Much tougher": 170 s cut it off as he threw a player out, 2026-12-26)
     s = {c: st(c) for c in "AB"}
     for c in 'AB': seen[c] = seen[c] or (s[c]['ride'] and s[c]['mech'] and s[c]['body'])      # (hidden while both stand on one spot)
     k = tuple((s[c]["step"], s[c]["ride"], s[c]["held"], s[c]["mech"]) for c in "AB")

@@ -85,6 +85,18 @@ function coop8_join_following() return J.role == "guest" or (J.role == "joiner" 
 -- A joiner in another chapter than the host's ("behind" / "ahead"): on another map, so neither can get the other up
 -- (coop8_revive.lua). The host hears it as joinbehind / joinahead, and that it's over as joindone.
 function coop8_join_apart() return (J.role == "joiner" and (J.phase == "behind" or J.phase == "ahead")) or J.friend_apart == true end
+-- friend k (1 to 3) in another chapter than ours; and the friends heard from who are not (their places, coop8_friends_here)
+function coop8_friend_apart(k)
+    local was = coop8_use(k)
+    local a = coop8_join_apart()
+    coop8_use(was)
+    return a == true
+end
+function coop8_friends_near(now)
+    local out = {}
+    for _, f in ipairs(coop8_friends_here and coop8_friends_here(now) or {}) do if not coop8_friend_apart(f.k) then out[#out + 1] = f.k end end
+    return out
+end
 
 -- What a joiner may send: only the join talk (and the enemy tie-break number, which carries no state).
 -- (2026-11-29) and the joiner's own body: its look (gparts) and its weapon / arms / sounds / what it carries (the w...
@@ -95,7 +107,7 @@ function coop8_join_apart() return (J.role == "joiner" and (J.phase == "behind" 
 -- (review).
 local ALLOW = { "^hello", "^join", "^erank ", "^goalsask$", "^gparts ", "^wequip ", "^wres ", "^wpose ", "^wsnd ", "^wshot ", "^wrkt ", "^wrke ",
     "^wlegs ", "^wext ", "^wjack ", "^wpick ", "^wcarry ", "^wmech ", "^wcsnd ", "^wback ", "^wparts ", "^lobbystart ", "^look ", "^merc ", "^idrop ", "^idropok ", "^hp ", "^edown ", "^worldask ", "^modver ",
-    "^down$", "^up$", "^gameover$", "^aroom " }       -- (audit 2026-12-18: the joiner's down / up / real death, coop8_revive.lua)
+    "^down$", "^up$", "^gameover$", "^aroom ", "^skipvote " }       -- (audit 2026-12-18: the joiner's down / up / real death, coop8_revive.lua)
 function coop8_join_allows(text)
     if coop8_join_gen ~= GEN or J.role ~= "joiner" then return true end
     for _, p in ipairs(ALLOW) do if tostring(text):find(p) then return true end end

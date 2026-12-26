@@ -14,7 +14,7 @@ class FakeSteam : ILobbySteam
     public readonly List<string> Calls = new List<string>();
     public (int type, int max, ulong call)? Created;
     public ulong JoinCall, JoinedLobby, ListCall;
-    public string ListVersion;
+    public string ListVersion, ListCode;
     public readonly List<ulong> Left = new List<ulong>();
     public readonly Dictionary<ulong, Dictionary<string, string>> Data = new Dictionary<ulong, Dictionary<string, string>>();
     public readonly Dictionary<ulong, List<ulong>> Members = new Dictionary<ulong, List<ulong>>();
@@ -28,7 +28,7 @@ class FakeSteam : ILobbySteam
     public ulong CreateLobby(int type, int max) { var c = _nextCall++; Created = (type, max, c); Calls.Add($"create {type} {max}"); return c; }
     public ulong JoinLobby(ulong lobby) { var c = _nextCall++; JoinCall = c; JoinedLobby = lobby; Calls.Add($"join {lobby}"); return c; }
     public void LeaveLobby(ulong lobby) { Left.Add(lobby); Calls.Add($"leave {lobby}"); }
-    public ulong RequestLobbyList(string version) { ListVersion = version; ListCall = _nextCall++; Calls.Add("list " + version); return ListCall; }
+    public ulong RequestLobbyList(string version, string code) { ListVersion = version; ListCode = code; ListCall = _nextCall++; Calls.Add("list " + version); return ListCall; }
     public ulong GetLobbyByIndex(int i) => i < ListResult.Count ? ListResult[i] : 0;
     public string GetLobbyData(ulong lobby, string key) => Data.TryGetValue(lobby, out var d) && d.TryGetValue(key, out var v) ? v : "";
     public bool SetLobbyData(ulong lobby, string key, string value)
@@ -273,6 +273,66 @@ static class Tests
             s.Command("host invite");
             Expect(bad, f.Left.Contains(L1), "the old lobby is left first");
             Expect(bad, Get(Kv(s.StateText()), "state") == "creating", "creating the new one");
+            return bad;
+        });
+        Run("the_hosts_place", () =>
+        {
+            var (f, s) = Make(); var bad = new List<string>();
+            Expect(bad, Get(Kv(s.StateText()), "place") == "-", "none at first");
+            Hosting(f, s, "public", L1);
+            s.Command("data place 017 Chapter2_6"); s_now += 2; s.Tick();
+            Expect(bad, f.GetLobbyData(L1, "place") == "017 Chapter2_6" && Get(Kv(s.StateText()), "place") == "017 Chapter2_6", "said and read: " + Get(Kv(s.StateText()), "place"));
+            f.SetLobbyData(L1, "place", new string('x', 400)); s_now += 2; s.Tick();
+            Expect(bad, Get(Kv(s.StateText()), "place").Length == 24, "kept short");
+            s.Command("leave");
+            Expect(bad, Get(Kv(s.StateText()), "place") == "-", "gone with the session");
+            return bad;
+        });
+        Run("host_with_a_code", () =>
+        {
+            var (f, s) = Make(); var bad = new List<string>();
+            f.FriendList = new List<LobbyFriend> { new LobbyFriend(Pal, "Pal", "0.80", $"{L2} code 1 fps Chapter 3", false) };
+            Hosting(f, s, "code", L1);
+            Expect(bad, f.Created.Value.type == 3, "Steam's invisible lobby (3), got " + f.Created.Value.type);
+            var st = Kv(s.StateText()); string code = Get(st, "code");
+            Expect(bad, Get(st, "type") == "code", "type " + Get(st, "type"));
+            Expect(bad, code.Length == 4 && code.All(char.IsDigit) && code[0] != '0', "4 digits, got " + code);
+            Expect(bad, f.GetLobbyData(L1, "code") == code, "the lobby says it");
+            // a plain search asks for coop8 = 1: this one mustn't be found by it
+            Expect(bad, f.GetLobbyData(L1, "coop8") == "code", "coop8=" + f.GetLobbyData(L1, "coop8"));
+            s.Command("find");
+            Expect(bad, f.ListCode == null, "a plain search has no code");
+            f.AnswerList(0); s.Tick();
+            Expect(bad, !s.SessionsText().Contains("friend"), "a friend's session with a code isn't listed: " + s.SessionsText());
+            s.Command("leave");
+            Expect(bad, Get(Kv(s.StateText()), "code") == "-", "the code goes with the session");
+            Hosting(f, s, "public", L3);
+            Expect(bad, f.GetLobbyData(L3, "coop8") == "1" && f.GetLobbyData(L3, "code") == "" && Get(Kv(s.StateText()), "code") == "-", "none for the others");
+            return bad;
+        });
+        Run("find_by_code", () =>
+        {
+            var (f, s) = Make(); var bad = new List<string>();
+            f.FriendList = new List<LobbyFriend> { new LobbyFriend(Pal, "Pal", "0.80", $"{L2} friends 1 fps Chapter 3", false) };
+            foreach (var junk in new[] { "find 12", "find 12345", "find abcd", "find 12 4" })
+            { s.Command(junk); Expect(bad, f.ListCall == 0, "asked Steam for '" + junk + "'"); }
+            s.Command("find 4821");
+            Expect(bad, f.ListCode == "4821" && f.ListVersion == "0.80", "asked for " + f.ListCode);
+            foreach (var (l, coop, code) in new[] { (L5, "code", "4821"), (L6, "code", "4822"), (L4, "1", "4821") })
+            {
+                f.ListResult.Add(l);
+                f.SetLobbyData(l, "coop8", coop); f.SetLobbyData(l, "code", code); f.SetLobbyData(l, "ver", "0.80");
+                f.SetLobbyData(l, "hostid", Stranger.ToString()); f.SetLobbyData(l, "host", "Stranger"); f.Members[l] = new List<ulong> { Stranger };
+            }
+            f.AnswerList(3); s.Tick();
+            var rows = s.SessionsText().Split('\n', StringSplitOptions.RemoveEmptyEntries).Skip(1).Select(x => x.Split('\t')).ToList();
+            Expect(bad, rows.Count == 1 && rows[0][0] == L5.ToString() && rows[0][1] == "code" && rows[0][6] == "Stranger", "only that one: " + s.SessionsText());
+            s.Command("join " + L5); f.Owners[L5] = Stranger; f.Members[L5].Add(f.SelfId); f.SetLobbyData(L5, "type", "code");
+            f.AnswerEnter(L5, 1); s.Tick();
+            var st = Kv(s.StateText());
+            Expect(bad, Get(st, "state") == "joined" && Get(st, "type") == "code" && Get(st, "code") == "4821", "joined: " + Get(st, "state") + " " + Get(st, "type") + " " + Get(st, "code"));
+            s.Command("find"); f.ListResult.Clear(); f.AnswerList(0); s.Tick();
+            Expect(bad, s.SessionsText().Contains("friend"), "a plain search lists friends again");
             return bad;
         });
         Run("find_lists", () =>

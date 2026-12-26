@@ -554,6 +554,7 @@ local function skip_here(why)
         detail = string.format(" scenes [%s] requested=%s skipping=%s", names,
             tostring(safe(es.call, es, "get_isRequestedEventSkip")), tostring(safe(es.call, es, "isSkipEvent")))
     end
+    if coop8_vote_skipped then coop8_vote_skipped() end
     log("scene skipped here (" .. why .. "), ok=" .. tostring(ok) .. detail)
     return ok
 end
@@ -616,6 +617,8 @@ do
     local m = td and td:get_method("requestEventSkip")
     if m then sdk.hook(m, function(args)
         if coop8_story_gen ~= GEN or skip_applying then return end
+        -- (the host's setting: a skip may only be a vote, coop8_vote.lua)
+        if coop8_vote_press and coop8_vote_press(os.clock()) then return sdk.PreHookResult.SKIP_ORIGINAL end
         if coop8_send_event then coop8_send_event("skip") end
     end, function(r) return r end) end
 end
@@ -970,7 +973,11 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text, from)
     if coop8_story_gen ~= GEN then return end
     local was_in, to = text:match("^chapter (%S+) (%S+)$")
     if to then log("friend went to " .. to) pending_chapter = { from = was_in, to = to, t = os.clock() } return end
-    if text == "skip" then skip_wanted_t = os.clock() return end       -- applied in the frame callback
+    if text == "skip" then                                            -- applied in the frame callback
+        local rule = coop8_vote_rule_now and coop8_vote_rule_now() or "anyone"
+        if coop8_vote_takes_skip == nil or coop8_vote_takes_skip(rule, coop8_event_running(os.clock())) then skip_wanted_t = os.clock() end
+        return
+    end
     if text == "storyask" then                                        -- a guest keeping up (above)
         local lines = coop8_story_sync_lines()
         if coop8_to then for i, l in ipairs(lines) do lines[i] = coop8_to(from, l) end end

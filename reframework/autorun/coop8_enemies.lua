@@ -139,7 +139,7 @@ if not coop8_enemies_damage_hooked then
 end
 -- Nothing put on an enemy is worked in while the bag or the pause menu is open: what waits for it waits on. Pure but for e.
 function coop8_enemies_hold_times(e, d)
-    for _, k in ipairs({ "kill_t", "put_t", "target_t", "hit_ours_t" }) do if e[k] then e[k] = e[k] + d end end
+    for _, k in ipairs({ "kill_t", "put_t", "target_t", "hit_ours_t", "friend_kill_t" }) do if e[k] then e[k] = e[k] + d end end
 end
 coop8_enemies_on_damage = function(args)
     if coop8_enemies_gen ~= GEN then return end
@@ -1306,6 +1306,7 @@ function coop8_enemies_hit_stuck(there, put_t, now) return there == true and put
 function coop8_enemies_hurt(e, from, amount)
     e.put_t = os.clock()
     local ok = pcall(e.dc.call, e.dc, "addManualDamage(via.GameObject, System.Single)", from, amount + 0.0)
+    if ok and coop8_tough_exact then pcall(coop8_tough_exact, e.dc) end      -- (as it was sent: coop8_tough.lua)
     if ok then pcall(function()
         local core = e.up:call("get_characterCore")
         if not coop8_enemies_spot_needed(core and core:get_type_definition():get_full_name()) then return end
@@ -1738,6 +1739,7 @@ local function poll(now)
             -- on while ours lay dead); a kill the friend already has comes back to kill_here, which stops at a dead one
             local by_friend = e.friend_kill_t and now - e.friend_kill_t < APPLY_GUARD
             if not by_friend and coop8_send_event then coop8_send_event("ekill " .. id) E.mine[id] = true E.sent = E.sent + 1 end
+            if coop8_enemy_died then pcall(coop8_enemy_died, id, by_friend == true) end      -- (coop8_results.lua)
         elseif hp and known and (hp < known - 0.5 or e.own_hit) and not dead and (attacked or not e.target) then
             e.own_hit = nil
             -- our player hurt it: it goes for our player (aggro, see AGGRO_S) - our game runs it, the friend's follows.

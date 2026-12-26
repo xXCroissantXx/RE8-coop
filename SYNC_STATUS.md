@@ -1211,3 +1211,39 @@ Test run 2026-12-22: m_all.sh (every t_mercs_*), t_mercs_three.py 28/28, v0.6.0'
 (t_look_list, t_ghost_close); not run: menu_suite.py B keys (the PC was in use).
 In a stage a friend's Lady Dimitrescu still moves with the shared player clips: her claws may cut through her dress there.
 * **Tests:** snip/t_stage_mode_looks.lua (poses, weapons, heights), snip/t_lobby_modes.lua, t_mercs_lobby.py (two games: the guest is Chris, no character screen), t_lobby_scene.py (screen, bodies, names).
+
+## Five ideas from another co-op mod (2026-12-26, not released yet)
+What claybtv's RE4 mod 1.1 has that we hadn't (dev/re8_coop_map/other_mods.md; ideas only, our own code).
+* **Enemy strength** (coop8_tough.lua; host's setting, **Tougher by default** (owner, 2026-12-26): x1.5 / 2 / 2.5 for 2 / 3 / 4 players in
+  the same chapter, alone x1; a setting already picked is kept): what a hit does is changed where the game works it out, never an
+  enemy's health number. The host's hidden rank (RankManager) goes to everyone, always. Tests: t_tough_rules, t_tough_menu, t_tough.py.
+* **The Mercenaries' results** (coop8_results.lua): each player's kills and points under the team's score. t_results_rules, t_mercs_results.py.
+* **Skip cutscenes: Anyone / Everyone agrees** (coop8_vote.lua; host's setting, Anyone by default). t_vote_rules, t_vote_menu, t_vote.py.
+* **Room codes** (CoopNet.cs "host code" / "find <code>", a Steam lobby of the invisible type): t_lobby_code, cstest, t_code_steam.py.
+* **The chapter's picture in the lobby**: the game's save points each name one of its loading pictures (SaveDetailData.Unit.AsyncName);
+  the last one per story is kept in reframework/data/coop8_place.json and goes to the lobby as "place". Loaded from the player's own game,
+  Shadows of Rose's only when they own it. t_place_rules, t_place_live.py.
+* **Independent review, 11 findings, fixed the same day** (t_review_1226, t_code_join, and more in the rule tests): a joiner's vote wasn't sent; a yes or a
+  late "skip" carried into the next scene (a vote names its scene now); friends in another chapter counted for the vote and the strength
+  (coop8_friends_near); one kill could count for two players (coop8_results_heard); the hidden rank went into another story's manager; the
+  Executioner's cores ignored the strength (t_exec.py with TOUGH=1); joining by code left the search page open; the lobby picture could go under the
+  wrong chapter; a friend's kill made while our bag was open counted as ours. Moreau's walls stay as they are: scenery, not enemies.
+* **Checked with the strength on** (2026-12-26): one cannon shell on Heisenberg does 4000 / 2667 / 2000 (Normal / Tougher / Much tougher), the same in
+  both games (t_tough_mech.py); the Executioner, the dragon form, Urias, Miranda and Heisenberg can all be beaten on Much tougher (tough_bosses.sh). A
+  player held in a grab takes no other hits: the game's own rule, not the setting.
+* **The menus' pages must fit** (same day): the pause menu draws 6 rows, the main menu 7, and lines after that are left out without a word. The two
+  new settings made the pause menu's Settings 10 lines (v0.6.5's 8 already lost Your character and Back). It is Game rules / On screen / Your character
+  / Back now. The main menu's page after a failed join, while linked, lost Back too (the World check line gives way). t_page_fits opens every page of both.
+* **The pause menu's mouse, two faults, both likely in v0.6.5 too** (2026-12-26). The wheel past a page's last line slid the rows up one for good (ItemMax
+  left at 6 under a shorter page, the main menu's fault of 2026-12-21): both counts are the page's now, six again on the game's list only (six and back in
+  every setup put the cursor on the first row each frame). And a page opened by a click took the row above the clicked one for the clicked one:
+  setCursorIndex + setSelectedIndex scrolls the list and back, and the pointer's rows stay wrong after it; selectItem, the pointer's own way, does not
+  (t_pm_pointer.py 0 pages of 3 -> 4/4 with real clicks; t_pm_slide.py 3/3; t_pausemenu_input.py 8/8). The main menu has neither (t_mm_pointer.py 3/3).
+* **Tougher without a setting, in a fight** (t_tough.py, 2026-12-26): both games on Tougher, either player's hit does 0.67 of a normal one, the same health in
+  both; enemies hit us 1.25 times as hard on Much tougher only. (The hidden difficulty falls while a test hurts us: t_tough.py holds it.)
+* **Full run on the finished code** (2026-12-26, night3.sh, 1 h 01, Tougher as the default; script hashes the same before and after): suites A 241 PASS, 25 SKIP,
+  B 239 PASS, 27 SKIP of 266 each, 0 FAIL; Heisenberg's mech, item slots, the host's world, the cutter gate, the mask altar, The Mercenaries, Rose's lobby and three
+  players all passed; no new crash dump, saves unchanged. (The run before it, on the older menu lines, had two failures, both tests that named the old lines.)
+* **v0.7.0's real package** in copies A and B (pkg_smoke.py, 2026-12-26): 36 scripts as packaged, main menu suite 10/10, co-op at slot 3 with save marks 5/5,
+  Tougher without a setting 11/11, the vote 13/13, no new crash dump, saves unchanged. Installers 38/38, 29/29, 27/27.
+* **Not tested:** joining by code from another Steam account (all test games share one), a vote with 3 or 4 players, a real key press on the skip.

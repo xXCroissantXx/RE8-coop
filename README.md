@@ -1,4 +1,4 @@
-# village-coop v0.6.5 (test build): play Resident Evil Village together
+# village-coop v0.7.0 (test build): play Resident Evil Village together
 
 An online co-op prototype for **Resident Evil Village on Steam**, over Steam (no port forwarding). You and up
 to three friends each run your own game; the mod keeps the games one world. The main story, Shadows of Rose and The
@@ -16,7 +16,8 @@ What is shared:
   game (walking, aiming, Chris's knife), Heisenberg with Ethan's. Their own physics (Chris's and Heisenberg's coats and
   hair, Rose's jacket, hood and hair swing) and their own face (blinking). Whoever you are, you hold the guns you really
   have, and your stowed long gun is slung on your back, with its upgrades.
-- **The story**: story steps, cutscenes (shown to both; a skip skips for both), the on-screen goal. Only cutscenes
+- **The story**: story steps, cutscenes (shown to both; a skip skips for both, or the host makes it a
+  vote: **Settings > Game rules > Skip cutscenes**), the on-screen goal. Only cutscenes
   (scenes you can skip) pull your friend in: a scene you play in or look at something in (a book, Rose's crib,
   carrying her) stays yours. In the opening only the host carries Rose; you hear her. The story only ever moves forward: a step your game is already past is left alone. A
   chapter change isn't forced on the other game (that loaded the story without the map): whoever is behind is told
@@ -28,9 +29,13 @@ What is shared:
   down in both games),
   enemies (who's out, their health, who's dead), and items lying around. Key items go to both of you. Supplies (ammo,
   herbs, scrap, and what enemies and crates drop) are there for each of you: your friend taking theirs leaves yours, also
-  in a drawer they opened. **Settings > Supplies** switches that to "one shared world", where each is picked up once for
+  in a drawer they opened. **Settings > Game rules > Supplies** switches that to "one shared world", where each is picked up once for
   everyone. Weapons, maps, upgrade parts, Lei and treasures are always each your own.
-- **You can't walk through each other** (**Settings > Player collision**). It's off in cutscenes, scripted moments, crawl
+- **Enemies get tougher the more of you there are** (**Settings > Game rules > Enemy strength**, the host's choice for everyone).
+  **Tougher**, unless the host changes it: they take half as many hits again for each friend with you (1.5 times as many for
+  two players, 2 for three, 2.5 for four). **Much tougher**: 2, 3 and 4 times as many, and they hit harder. **Normal**: as in
+  the game. Alone nothing changes. The game's own hidden difficulty is the host's for everyone.
+- **You can't walk through each other** (**Settings > Game rules > Player collision**). It's off in cutscenes, scripted moments, crawl
   spaces and when one of you is down, and it lets go after two seconds if one of you is in the other's way.
 - **Heisenberg's battle in the mech**: each of you drives your own, against one Heisenberg with one health bar. When he
   throws one of you out of the mech, the other gets out too and you finish the fight together on foot.
@@ -52,7 +57,7 @@ What is shared:
   or more, tinted by their health (amber when hurt, red in danger or down); their name shows while you look their
   way. It stays over them: nothing at the edges of your screen, and it hides on the game's own screens (menus, the
   typewriter, the shop). On the game's **map** your friend is a small dot with their name, pointing the way they face.
-  Settings > **Friend marker**: When far, Always or Off.
+  Settings > On screen > **Friend marker**: When far, Always or Off.
 - **Going down and getting back up** instead of an instant game over (also after a lycan's kill grab: you're freed
   from the grab when your friend gets you up).
 - **The same pace in first and third person**: in the game, walking while aiming is about half as fast in third
@@ -79,12 +84,15 @@ What is shared:
 
 - **Quick join**: joins the first open session found, a friend's first, then a public one.
 - **Search sessions**: every open session found, your friends' first, then public ones, each with the host's name,
-  their chapter and first or third person. Pick one to join it (**More...** shows the next ones).
-- **Host a session**: **Public** (anyone with the mod finds it), **Friends only** (your Steam friends find it) or
-  **Invite only** (nobody finds it; you invite friends). You're the session's host.
+  their chapter and first or third person. Pick one to join it (**More...** shows the next ones). **Join with a code**
+  is for a session hosted with a code: type its four digits, or step through them on a controller.
+- **Host a session**: **Public** (anyone with the mod finds it), **Friends only** (your Steam friends find it),
+  **With a code** (it isn't listed; whoever you give its four digits to can join) or **Invite only** (nobody finds it; you
+  invite friends). You're the session's host.
 - **Invites**: sessions your friends invited you to.
 - **The lobby**: once you host or join a session, the page becomes the session's lobby. On the left: the session's
-  type, the host's chapter and difficulty, and how many are in it. In the castle's main hall: everyone in the session
+  type (or its code), the host's chapter and difficulty, and how many are in it. In the corner: a picture of the chapter
+  the host plays or last played, the game's own loading screen. In the castle's main hall: everyone in the session
   standing as their character, with their name, **Host** / **Ready** / **Not ready** and an icon for first or third person over
   their head (click your own icon with the mouse to change it); now and then one of them shivers, looks at their hands or
   shifts their weight. **Your character** is right
@@ -122,7 +130,7 @@ your co-op save with this host.
 Already playing, or in another chapter than the host?
 **F9** (or the pause menu's Session page) > **Load the host's world** does the same;
 it asks first. If the host's game can't send its world (an older version of the mod, a long cutscene), you're told and
-start from your own latest save. To always start from your own save: **F9 > Settings > Joining**. With no save
+start from your own latest save. To always start from your own save: **F9 > Joining**. With no save
 at all there is nothing else to start from: you stay at the main menu and can leave the session and join again.
 
 **3 or 4 players:** host a session from the main menu's Co-op page and up to three friends can join it. (Joining a friend
@@ -142,7 +150,7 @@ first time, open The Mercenaries once with the mod so it can see what you've unl
 screens. You share the enemies, the score and
 one clock. Money, purchases and abilities are your own. The next area starts when everyone is at the shop's exit; when one
 of you finishes an area, all of you move on. A friend can get you up while the clock runs; the run ends when everyone is
-down or time is up. Restart and Quit are the host's; a friend who quits leaves alone. The run counts in each player's own
+down or time is up, and the result shows each player's kills and points under the team's score. Restart and Quit are the host's; a friend who quits leaves alone. The run counts in each player's own
 records, as a run alone does. A stage that is already running can't be joined: you wait for the next one.
 
 No SteamID is needed for sessions. A Public session shows your Steam name and chapter to anyone with the mod; Leave
@@ -150,8 +158,8 @@ session ends it. While you host (or are in) a session, only the players in it ar
 the installer joins through the session too (Invite a friend).
 
 In play, the game's **pause menu** has a **Co-op** line too (under Options): **Go to my friend**, **Give an item**,
-**Session** (the same session lines), **Settings** (show or hide your friend's body, player collision, the friend marker, co-op
-messages, supplies, your character) and **Join a friend** (**Leave co-op** in its place while you're linked), with
+**Session** (the same session lines), **Settings** (**Game rules**: enemy strength, skipping cutscenes, player
+collision, supplies; **On screen**: your friend's body, the friend marker, enemy health, co-op messages; and your character) and **Join a friend** (**Leave co-op** in its place while you're linked), with
 the mouse, keyboard or controller; Esc, the pad's B or a right click goes back a page.
 **F9** still opens the same co-op menu as before (on a controller or Steam Deck: press **both sticks in**, L3 + R3).
 In F9's menu: D-pad or arrow keys choose, A or Enter selects, B or Backspace goes back.
@@ -194,9 +202,9 @@ can play together: the connection goes through Steam either way.
 ## Install or update on Windows
 
 1. Close the game.
-2. Download **village-coop-v0.6.5.zip** from the release page, right-click it > **Extract All...** > Extract.
+2. Download **village-coop-v0.7.0.zip** from the release page, right-click it > **Extract All...** > Extract.
    (Install.cmd doesn't work from inside the zip: it says so if you try.)
-3. In the window that opens, open the **village-coop-v0.6.5** folder and double-click **Install.cmd**. It:
+3. In the window that opens, open the **village-coop-v0.7.0** folder and double-click **Install.cmd**. It:
    - finds Resident Evil Village in your Steam libraries;
    - installs **REFramework** (the tested nightly-01480 build, in the zip's `bundled` folder; each file's SHA-256 is
      checked before use);
@@ -212,7 +220,7 @@ can play together: the connection goes through Steam either way.
 4. Start the game from Steam. **The first start takes a few minutes longer** while REFramework sets itself up.
 
 **Updating:** download the new version's zip and do the same (Extract All, then Install.cmd). It shows
-"Updating village-coop v0.6.4 -> v0.6.5", replaces the old files and keeps your settings. You both need the same
+"Updating village-coop v0.6.5 -> v0.7.0", replaces the old files and keeps your settings. You both need the same
 version.
 
 ## Install or update on Linux / SteamOS (Steam Deck)
@@ -220,7 +228,7 @@ version.
 1. Close the game. On a Steam Deck, switch to **Desktop Mode** (Steam button > Power > Switch to Desktop).
 2. Start the game once from Steam and quit at the title screen if you never played it on this machine (this makes
    the game's Proton folder).
-3. Download **village-coop-v0.6.5-linux.tar.gz** from the release page, extract it anywhere (on the Deck:
+3. Download **village-coop-v0.7.0-linux.tar.gz** from the release page, extract it anywhere (on the Deck:
    right-click > Extract > Extract archive here), open a terminal in the extracted folder (Konsole: right-click in
    the folder > Open Terminal Here) and run:
 

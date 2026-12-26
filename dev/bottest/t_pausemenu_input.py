@@ -7,9 +7,9 @@ The bot's own auto-unpause (snip/keep_unpaused.lua) is off while it runs and on 
 TPM1 Esc opens the pause menu: six lines, Co-op under Options, the game's data with our entry once.
 TPM2 Down Down Enter on Co-op: the Co-op page (Go to my friend, Give an item, Session, Settings, Leave co-op, Back: the
      bots are linked, so Leave co-op is in Join a friend's row; v0.5).
-TPM3 Settings, then Enter on its first line (the row of the game's Restart): the friend's body flips, no question box.
+TPM3 Settings, On screen, then Enter on its first line (the row of the game's Restart): the friend's body flips, no question box.
 TPM4 Esc: the Co-op page again (the pause menu stays); Esc: the game's list, its data as before, the cursor on Co-op.
-TPM5 the mouse: click Co-op, Settings, the first line (flips back, no box), right click: the Co-op page again.
+TPM5 the mouse: click Co-op, Settings, On screen, the first line (flips back, no box), right click twice: the Co-op page again.
 TPM6 click Back (the last row, Quit Game's): the game's list, its data as before, no box.
 TPM7 a click under a page's last line, and under the six rows, does nothing; a double click on Back (Quit Game's row):
      the game's list, and no "Quit the game?" box (review 2026-11-30: the second click took Quit Game).
@@ -68,11 +68,12 @@ def main(c):
         check("TPM2 Enter on Co-op: the Co-op page", s.get("top") == "Co-op" and ln.startswith("Go to my friend,Give an item,Session,Settings,Leave co-op,Back"),
               f"top={s.get('top')} lines={ln}")
         body0 = s.get("body")
-        botkeys.send(c, "seq", ["down", "wait:0.5", "down", "wait:0.5", "down", "wait:0.6", "enter", "wait:1.2", "enter", "wait:1.5"])
+        botkeys.send(c, "seq", ["down", "wait:0.5", "down", "wait:0.5", "down", "wait:0.6", "enter", "wait:1.2",
+                                 "down", "wait:0.6", "enter", "wait:1.2", "enter", "wait:1.5"])
         s = state(c)
-        check("TPM3 Settings, Enter on its first line: the body flips, no question box",
-              s.get("top") == "Settings" and s.get("body") != body0 and s.get("dialogs") == "0", f"{body0} -> {s}")
-        botkeys.send(c, "seq", ["esc", "wait:1.2"])
+        check("TPM3 Settings, On screen, Enter on its first line: the body flips, no question box",
+              s.get("top").replace("_", " ") == "On screen" and s.get("body") != body0 and s.get("dialogs") == "0", f"{body0} -> {s}")
+        botkeys.send(c, "seq", ["esc", "wait:1.2", "esc", "wait:1.2"])
         s1 = state(c)
         botkeys.send(c, "seq", ["esc", "wait:1.2"])
         s2 = state(c)
@@ -81,10 +82,11 @@ def main(c):
               and s2.get("data") == GAME_DATA and s2.get("front") == "0" and s2.get("sel") == "2", f"{s1.get('top')} / {s2}")
         # the mouse
         body1 = s2.get("body")
-        botkeys.send(c, "seq", [f"click:0.5:{ROW_Y[2]}", "wait:1.5", f"click:0.5:{ROW_Y[3]}", "wait:1.5", f"click:0.5:{ROW_Y[0]}", "wait:1.2"])
+        botkeys.send(c, "seq", [f"click:0.5:{ROW_Y[2]}", "wait:1.5", f"click:0.5:{ROW_Y[3]}", "wait:1.5",
+                                 f"click:0.5:{ROW_Y[1]}", "wait:1.5", f"click:0.5:{ROW_Y[0]}", "wait:1.2"])
         s = state(c)
-        flipped = s.get("body") != body1 and s.get("top") == "Settings" and s.get("dialogs") == "0"
-        botkeys.send(c, "seq", [f"rclick:0.5:{ROW_Y[0]}", "wait:1.2"])
+        flipped = s.get("body") != body1 and s.get("top").replace("_", " ") == "On screen" and s.get("dialogs") == "0"
+        botkeys.send(c, "seq", [f"rclick:0.5:{ROW_Y[0]}", "wait:1.2", f"rclick:0.5:{ROW_Y[0]}", "wait:1.2"])
         s3 = state(c)
         check("TPM5 clicks: Co-op, Settings, its first line (flips, no box); right click: the Co-op page",
               flipped and s3.get("top") == "Co-op" and s3.get("drawn") == "true", f"{s} / top={s3.get('top')}")
