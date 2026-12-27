@@ -35,6 +35,16 @@ c = coop8_pace_changes({ [AIM] = 0.9, [ACC] = 0.25, [DEC] = 0.25, [WAT] = 0.35 }
 if count(c) ~= 0 then fails[#fails + 1] = "already first person's four: want nothing, got " .. count(c) end
 c = coop8_pace_changes({ [AIM] = 0.5, [ACC] = 0.2, [DEC] = 0.1, [WAT] = 0.5 }, false)
 if count(c) ~= 0 then fails[#fails + 1] = "first person, four: want nothing, got " .. count(c) end
+-- 2026-12-27: the stop from a sprint: a sprint's end clip goes on from where its steps are over, once, and no other clip
+local SF = coop8_pace_stop_frame or function() return "missing" end
+for _, k in ipairs({ { "ch01_1000_Knife_024_Sprint_R_End", 1.1, 94, 45 }, { "ch01_1000_Hands_024_Sprint_L_End", 0, 80, 38 }, { "ch01_1000_Knife_024_Sprint_R_End", 60, 94, nil },
+    { "ch01_1000_Hands_Sprint_Loop", 1, 40, nil }, { "ch01_1000_Knife_001_Idle_Loop", 1, 290, nil }, { nil, 1, 290, nil }, { "ch01_1000_Knife_024_Sprint_R_End", 1, -1, nil } }) do
+    local got = SF(k[1], k[2], k[3])
+    if (got == nil) ~= (k[4] == nil) or got and (type(got) ~= "number" or math.abs(got - k[4]) > 1) then fails[#fails + 1] = "stop frame of " .. tostring(k[1]) .. " at " .. k[2] .. ": " .. tostring(got) .. ", want " .. tostring(k[4]) end
+end
+local INTER, RATE = "movement.<DashToDashEndInterFrame>k__BackingField", "movementParam.SprintEndFirstSpeedRate"
+c = coop8_pace_changes({ [INTER] = 20, [RATE] = 0.3 }, true)
+if not (same(c[INTER], 12) and same(c[RATE], 0)) then fails[#fails + 1] = "the sprint's stop: want blend 12, rate 0, got " .. tostring(c[INTER]) .. " / " .. tostring(c[RATE]) end
 if #fails > 0 then return "FAIL " .. table.concat(fails, "; ") end
 
 -- live part
@@ -56,6 +66,17 @@ end
 local pmc, conf_type, wmc = player_cfg()
 local function others()        -- AccelSec, DeccelSec, the under-water rate, as they are now
     return safe(pmc.get_field, pmc, "AccelSec"), safe(pmc.get_field, pmc, "DeccelSec"), wmc and safe(wmc.get_field, wmc, "CompleteUnderWaterSpeedRate")
+end
+-- the two that make the sprint's stop (2026-12-27): on the player's movement object and its parameter; third person only
+local function stop_values()
+    local go = sdk.get_managed_singleton("app.PropsManager"):get_field("<Player>k__BackingField")
+    for _, comp in ipairs(go:call("get_Components"):get_elements()) do
+        if comp:get_type_definition():get_full_name():find("^app%.PlayerUpdater") then
+            local m = comp:call("get_playerMovement")
+            local pa = m and safe(m.call, m, "get_playerMovementParam")
+            return m and safe(m.get_field, m, "<DashToDashEndInterFrame>k__BackingField"), pa and safe(pa.get_field, pa, "SprintEndFirstSpeedRate")
+        end
+    end
 end
 if not pmc then return "SKIP: no player (pure part passed)" end
 local tps = tps_mode()
@@ -85,7 +106,11 @@ re.on_frame(function()
             return
         end
         ME.applied_at = now
+        local i0, r0 = stop_values()
         coop8_pace_restore()
+        local i1, r1 = stop_values()
+        ME.stop = string.format("the sprint's stop %s / %s, put back %s / %s", tostring(i0), tostring(r0), tostring(i1), tostring(r1))
+        ME.stop_ok = same(i0, 12) and same(r0, 0) and same(i1, 20) and same(r1, 0.3)
         ME.restored = safe(pmc.get_field, pmc, "AimSpeedRate")
         ME.restored_others = { others() }
         ME.phase, ME.t1 = "again", now
@@ -99,8 +124,10 @@ re.on_frame(function()
         local ro = ME.restored_others or {}
         local ok = same(ME.restored, orig) and not same(orig, 0.9)
             and same(ro[1], 0.2) and same(ro[2], 0.1) and same(ro[3], 0.5) and same(a, 0.25) and same(d, 0.25) and same(w, 0.35)
+        local i2, r2 = stop_values()
+        ok = ok and ME.stop_ok and same(i2, 12) and same(r2, 0)
         ME.result = (ok and "PASS " or "FAIL ") .. string.format("third person: aim rate 0.9 within %.1f s; restore put back %s (the game's %s) and "
-            .. "AccelSec / DeccelSec / under water %s / %s / %s (the game's 0.2 / 0.1 / 0.5); set again within %.1f s: %s / %s / %s (first person's 0.25 / 0.25 / 0.35)",
+            .. "AccelSec / DeccelSec / under water %s / %s / %s (the game's 0.2 / 0.1 / 0.5); set again within %.1f s: %s / %s / %s (first person's 0.25 / 0.25 / 0.35); " .. ME.stop .. " (12 / 0, 20 / 0.3)",
             ME.applied_at, tostring(ME.restored), tostring(orig), tostring(ro[1]), tostring(ro[2]), tostring(ro[3]), now - ME.t1, tostring(a), tostring(d), tostring(w))
     end
 end)

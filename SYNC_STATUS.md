@@ -479,17 +479,21 @@ open it".
   | walk, m in the first second | 2.25 | 2.25-2.28 | 2.20 |
   | walk, stop s / m | 0.24 / 0.18 | 0.15 / 0.06 | 0.26 / 0.21 |
   | sprint, top m/s | 4.10-4.13 | 4.08-4.11 | 4.11 |
-  | sprint, stop s / m | 0.26 / 0.28 | 1.36 / 0.71 | 1.38 / 0.76 |
-  | sprint, m in all | 12.2 | 13.5 | 13.4 |
+  | sprint, stop s / m | 0.26 / 0.28 | 1.36 / 0.71 | 0.76 / 0.17 (2026-12-27) |
+  | sprint, m in all | 12.2 | 13.5 | 12.1 (2026-12-27) |
 
   The pace was already the same. Third person started and stopped a walk quicker by two settings (AccelSec 0.20,
   DeccelSec 0.10 against 0.25 / 0.25): the mod now sets first person's values in a third-person game, and a walk
   measures the same in both views. The pace fully under water is set to first person's too (0.5 -> 0.35), from the
   settings alone: not measured in water. `t_tps_pace` passes in both views (set, put back, set again).
-  **Not matched: the stop from a sprint.** Third person keeps its pace 0.2 s longer after the key is let go and takes
-  1.4 s to stop, ending 1.3 m further than first person; the two settings don't change it (measured), it is the
-  third-person stop animation's own travel. Matching it means cutting that animation's travel (feet would slide) or
-  making first person slide on: the owner's call, not done. Sideways, backward and aiming were measured 2026-12-01
+  **The stop from a sprint, matched 2026-12-27** (owner: "Fix both"). It was third person's end clip: 1.1 m further on with the left foot
+  in front, 1.75 m with the right, against 0.46 m in first person (no keys: `stop_probe.py`, every frame). Three parts: the clip's own steps,
+  the sprint fading out over 20 frames, and the game's SprintEndFirstSpeedRate 0.3. The clip now starts at 48 % of itself, where its steps are
+  over, the fade takes 12 frames and the rate is 0: 0.37-0.49 m, standing within half a second, with a knife and a handgun. The feet move
+  no faster than with the game's own clip (8-9 m/s at most against 12.5), and the friend's game shows the body stopping at the same place.
+  A sprint that goes over into a walk never plays that clip (probed).
+  Other weapons use the same clip names and were not run. `t_sprint_stop.py` (10 checks), `t_tps_pace`.
+  Sideways, backward and aiming were measured 2026-12-01
   (same pace; aiming set to first person's then) and not again.
 
 ## Playtest 2026-12-19 (v0.5.17, the owner hosting in third person, the friend in first person; not released)
@@ -1178,7 +1182,13 @@ whoever he didn't throw out sat in their mech for good while the story went on. 
   only a player, their mech or weapon counts as our hit (`coop8_enemies_hit_ours`; a hazard goes off in both games); a friend who comes back on
   foot says so (`coop8_mech_hello`); a real death in the mech is made sure of, or its guns come back (`coop8_revive_kill_again`); no push by a
   friend while a menu is open; a friend's key use waits for its place for as long as the world lasts (was 30 minutes); own pick-ups from places
-  the host has never been stay taken. Known, rare, left: with 3-4 players one hit can count twice if words arrive in another order.
+  the host has never been stay taken.
+* With 3-4 players one hit counts once, whatever order the words of two friends come in (2026-12-27; known since 2026-12-23): B's health already
+  had C's hit in it and came before C's own word, so C's hit was taken off twice. Each game numbers its hits and says whose it had heard (`ehn`,
+  only with 3 or 4 players); a word that knows of a hit not heard here waits for it, 1 s at most, and a hit that comes after that isn't taken off
+  again. A boss counted by hits alone (Lady Dimitrescu's last form)
+  and a health told without a hit (a join) never wait. A friend with an older version is as before. Rules: `t_hit_order` (400 fights in random order; without the wait 103 end wrong);
+  live with three and four games `t_three_hits.py` (one friend's words held back 0.8 s: v0.8.0 ends 24 apart, now the same).
 * A move is ended half a second after an enemy is taken back, never at that moment: its AI, just switched on, missed it (`coop8_enemies_move_grace`).
 * Test: `mech_all.sh` (fresh games, `mech_run.py out`, `t_mech.py`, `t_mech_end.py`: his finale, the story at 350 in both); rules `t_mech_rules`, `t_hit_sum`.
 

@@ -28,9 +28,12 @@
 --           m in all           12.2          13.5               13.4
 -- So the pace is the same; third person starts and stops a walk quicker by its AccelSec 0.20 / DeccelSec 0.10 (first
 -- person: 0.25 / 0.25), and with first person's two values it measures as first person does. They are set too.
--- NOT matched: the stop from a sprint. Third person keeps its pace 0.2 s longer after the key is let go and takes
--- 1.4 s to stop, 1.3 m further than first person, whatever these two values are: that is its stop animation's own
--- travel, not a setting.
+-- The stop from a sprint (owner 2026-12-27: "Fix both"; "because of the third person animation"): third person plays an
+-- end clip (ch01_1000_*_024_Sprint_L_End / _R_End, 80 / 94 frames) that carries the body on, on the bots' lane 1.1 m
+-- with the left foot in front and 1.75 m with the right, against 0.46 m in 0.3 s in first person. Three parts, measured
+-- apart: the clip's own steps (1.1 m of the right one), the sprint loop blending out over 20 frames (0.65 m), and the
+-- movement parameter's SprintEndFirstSpeedRate 0.3 (0.13 m). So the clip is started where its steps are over and the body
+-- only settles (STOP_FROM of it), the blend takes 12 frames, and the rate is 0: 0.47 m, standing after 0.2 s.
 -- CompleteUnderWaterSpeedRate (the pace fully under water) is 0.35 in first person and 0.5 in third: set to 0.35 as
 -- well, from the settings alone - not measured in water.
 -- AngleFollowSec (0.2 / 1.0: how the third-person body turns toward where it walks) stays the game's: it is how the
@@ -52,7 +55,11 @@ local FIRST_PERSON = {
     ["playerMovementConfig.AccelSec"] = 0.25,
     ["playerMovementConfig.DeccelSec"] = 0.25,
     ["playerMovementWaterConfig.CompleteUnderWaterSpeedRate"] = 0.35,
+    -- (these two are not first person's values but what makes the stop as long as first person's)
+    ["movement.<DashToDashEndInterFrame>k__BackingField"] = 12.0,      -- frames of blend from the sprint into its end clip (the game's 20)
+    ["movementParam.SprintEndFirstSpeedRate"] = 0.0,                   -- pace added at the end of a sprint (the game's 0.3)
 }
+local STOP_FROM = 0.48                             -- of the end clip: from here on its steps are over
 local MEASURED = "app.PlayerConfigurePl1001"      -- Ethan in third person: the one whose settings were measured
 local CHECK_EVERY = 1.0                            -- s
 
@@ -74,18 +81,27 @@ function coop8_pace_changes(current, tps)
     return out
 end
 
+-- Where a clip that has just begun is to go on from: a sprint's end clip, at its start -> the frame; else nil. Pure.
+function coop8_pace_stop_frame(name, frame, last)
+    if not (name and frame and last) or not name:find("_Sprint_%a_End") then return nil end
+    local to = last * STOP_FROM
+    return last > 0 and frame < to and to or nil
+end
+
 local function tps_mode()
     local td = sdk.find_type_definition("app.UtilApp")
     local m = td and td:get_method("isTPSGameMode")
     return m ~= nil and safe(m.call, m, nil) == true
 end
--- Our player's movement configuration, when the player is the one measured (nil otherwise).
+-- Our player's movement settings, when the player is the one measured (nil otherwise): what holds them, by the first word of a path.
 local function movement_config()
     local pm = sdk.get_managed_singleton("app.PropsManager")
     local go = pm and safe(pm.get_field, pm, "<Player>k__BackingField")
     local comps = go and safe(go.call, go, "get_Components")
+    local found, move
     for _, c in ipairs(comps and safe(coop8_elements, comps) or {}) do
         local tn = safe(function() return c:get_type_definition():get_full_name() end) or ""
+        if tn:find("^app%.PlayerUpdater") then move = safe(c.call, c, "get_playerMovement") end
         if tn:find("^app%.PlayerConfigure") then
             if tn == "app.PlayerConfigureFPS" then return nil end     -- (a first-person moment)
             if tn ~= MEASURED then
@@ -93,9 +109,15 @@ local function movement_config()
                 return nil
             end
             local cfg = safe(c.get_field, c, "configuration")
-            return cfg and safe(cfg.get_field, cfg, "movementConfiguration")
+            found = cfg and safe(cfg.get_field, cfg, "movementConfiguration")
         end
     end
+    if not found then return nil end
+    local param = move and safe(move.call, move, "get_playerMovementParam")
+    return { get_field = function(_, sub)
+        if sub == "movement" then return move elseif sub == "movementParam" then return param end
+        return found:get_field(sub)
+    end }, go
 end
 local function split(path) return path:match("^([^.]+)%.(.+)$") end
 local function read_all(mc)
@@ -111,16 +133,18 @@ end
 
 local function apply()
     P.ticks = P.ticks + 1
+    P.go = nil
     if not tps_mode() then return end
-    local mc = movement_config()
+    local mc, go = movement_config()
     if not mc then return end
+    P.go = go                      -- (the sprint's end clip is looked for on this one)
     local cur, objs = read_all(mc)
     for path, want in pairs(coop8_pace_changes(cur, true)) do
         local _, field = split(path)
         if P.orig[path] == nil then P.orig[path] = cur[path] end
         if pcall(objs[path].set_field, objs[path], field, want) then
             P.writes = P.writes + 1
-            log(string.format("third person: %s %.3f -> %.3f (first person's)", path, cur[path], want))
+            log(string.format("third person: %s %.3f -> %.3f (to go as first person does)", path, cur[path], want))
         end
     end
 end
@@ -139,6 +163,28 @@ function coop8_pace_restore()
     if n > 0 then log("the game's own pace put back (" .. n .. ")") end
     return n
 end
+
+-- The sprint's end clip, before the frame's motion: started where its steps are over (see the top). Our own player only, the
+-- one the last look (apply) found to be the measured one; a player put in another body since has none till the next look.
+local function stop_short()
+    if not P.go then return end
+    local pm = sdk.get_managed_singleton("app.PropsManager")
+    local go = pm and pm:get_field("<Player>k__BackingField")
+    if go ~= P.go or not coop8_alive(go) then P.go, P.clip = nil, nil return end
+    local mo = go:call("getComponent(System.Type)", sdk.typeof("via.motion.Motion"))
+    local l = mo and mo:call("getLayer", 0)
+    local n = l and l:call("get_HighestWeightMotionNode")
+    local id = n and n:call("get_MotionID")
+    if id == P.clip then return end
+    P.clip = id
+    local to = n and coop8_pace_stop_frame(n:call("get_MotionName"), l:call("get_Frame"), l:call("get_EndFrame"))
+    if to then l:call("set_Frame", to + 0.0) P.stops = (P.stops or 0) + 1 end
+end
+re.on_pre_application_entry("UpdateMotion", function()
+    if coop8_pace_gen ~= GEN then return end
+    local ok, err = pcall(stop_short)
+    if not ok and P.err ~= tostring(err) then P.err = tostring(err) log("the sprint's stop: " .. P.err) end
+end)
 
 local next_t = 0
 re.on_frame(function()

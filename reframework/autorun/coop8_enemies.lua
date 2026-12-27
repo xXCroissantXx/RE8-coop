@@ -11,6 +11,7 @@
 --     the enemy's next update; the amount must be a float).
 -- Events (coop8_ghost.lua's reliable channel):
 --   ehp <id> <health>     the enemy's health went down to this
+--   ehn <id> <game> <n> [<game>:<n> ...]   just before those, with 3 or 4 players: see coop8_enemies_order (v0.8.1)
 --   ehd <id> <damage>     just before an "ehp": what the sender's own player did of it (v0.6.4; an older game doesn't know the word)
 --   ekill <id>            it died
 --   estab <id> <count>    Angie was stabbed: how far she is, 1-4 (beaten by stabs, never by damage; coop8_enemies_stab_rule)
@@ -304,7 +305,7 @@ E.own, E.asg, E.heard = prev_E and prev_E.own or {}, prev_E and prev_E.asg or {}
 E.LACK_S, E.SILENT_S = 10.0, 2.5
 if coop8_slot_fields then coop8_slot_fields("enemies", E, { "friend_down_t" }, function() return {} end) end
 if coop8_ev_words then
-    coop8_ev_words(coop8_ev_any, "espawn edone ekill ehp ehd edown estab efinal epart")
+    coop8_ev_words(coop8_ev_any, "espawn edone ekill ehp ehd ehn edown estab efinal epart")
     coop8_ev_words(coop8_ev_host, "eaggro ebody")
 end
 local function many() return coop8_many_friends ~= nil and coop8_many_friends() end
@@ -1236,6 +1237,68 @@ function coop8_enemies_land(mine, landing, hp, did)
     local to = did and math.max(0, math.min(hp, base - did)) or hp
     return to < base - 0.5 and to or nil
 end
+-- With 3 or 4 players the words of two friends can come in another order than they were said. B's health already had C's hit in it, and came
+-- here before C's own word: down to B's value, then C's hit off that again (known since 2026-12-23, fixed 2026-12-27). So each game numbers
+-- its hits ("ehn": <game> is a name it gives itself) and says which others it had heard for that enemy by then; a word that knows of a hit
+-- we haven't heard waits for it, MAX_WAIT at most. A hit that comes after that is in the health we took: it isn't taken off again. Each
+-- friend's own damage ("ehd") is kept apart till its "ehp" is there (one place for all: two friends' words between each other lost one).
+-- Only the rule: nothing of the game in it.
+--   coop8_enemies_word(o, id, own)               the word to say before a health; own: with a hit of ours
+--   coop8_enemies_hear(o, text, from, now, land, at_once)  one of these words; at_once: a boss counted by hits alone (coop8_enemies_part_hit:
+--                                                 the order says nothing there, and no hit of hers is in a health we took). A health
+--                                                 told without a hit (a join, the world check) never waits either: it is all of it; land({ id, hp, did, from }) when its turn has come. false: another word
+--   coop8_enemies_wait(o, now, land)              the ones that have waited long enough
+function coop8_enemies_order(me) return { me = me, n = 0, mine = {}, heard = {}, pre = {}, did = {}, q = {}, MAX_WAIT = 1.0 } end
+function coop8_enemies_word(o, id, own)
+    if own then o.n = o.n + 1 o.mine[id] = o.n end
+    local t = { "ehn", id, o.me, own and o.n or 0 }
+    if not own and o.mine[id] then t[#t + 1] = o.me .. ":" .. o.mine[id] end      -- (our own hits are in this health as well)
+    for who, n in pairs(o.heard[id] or {}) do t[#t + 1] = who .. ":" .. n end
+    return table.concat(t, " ")
+end
+function coop8_enemies_wait(o, now, land)
+    local i, held = 1, {}
+    while i <= #o.q do
+        local w = o.q[i]
+        local key, h = w.from .. " " .. w.id, o.heard[w.id] or {}
+        local ready = not held[key]
+        if ready and w.did and not w.at_once and now - w.t < o.MAX_WAIT then
+            for who, n in pairs(w.after) do if who ~= o.me and (h[who] or 0) < n then ready = false end end
+        end
+        if ready then
+            table.remove(o.q, i)
+            o.heard[w.id] = h
+            for who, n in pairs(w.after) do if who ~= o.me then h[who] = math.max(h[who] or 0, n) end end
+            if w.n > 0 then
+                if w.n > (h[w.who] or 0) then h[w.who] = w.n elseif w.did and not w.at_once then w.did = 0 end
+            end
+            i, held = 1, {}
+            land(w)
+        else held[key], i = true, i + 1 end
+    end
+end
+function coop8_enemies_hear(o, text, from, now, land, at_once)
+    from = from or 1
+    local id, who, n, after = text:match("^ehn (%S+) (%S+) (%d+)(.*)$")
+    if id then
+        local t = {}
+        for k, v in after:gmatch("(%S+):(%d+)") do t[k] = math.tointeger(tonumber(v)) end
+        o.pre[from] = { id = id, who = who, n = math.tointeger(tonumber(n)), after = t }
+        return true
+    end
+    local did_id, d = text:match("^ehd (%S+) (-?[%d%.]+)$")
+    if did_id then o.did[from] = { id = did_id, d = tonumber(d) } return true end      -- (for the "ehp" right behind it, from the same friend)
+    local hid, hp = text:match("^ehp (%S+) (-?[%d%.]+)$")
+    if not hid then return false end
+    local p, did = o.pre[from], o.did[from]
+    o.pre[from], o.did[from] = nil, nil                -- (used once, also when this one can't be put on now)
+    if p and p.id ~= hid then p = nil end
+    o.q[#o.q + 1] = { id = hid, hp = tonumber(hp), did = did and did.id == hid and did.d or nil, from = from, t = now, at_once = at_once,
+                      who = p and p.who, n = p and p.n or 0, after = p and p.after or {} }
+    coop8_enemies_wait(o, now, land)
+    return true
+end
+E.order = prev_E and prev_E.order or coop8_enemies_order(string.format("%x%s", math.floor(os.time() + os.clock() * 1000) % 0x100000, tostring({}):sub(-5)))
 -- A boss with a stop in his health. Heisenberg's own hits stop him at OnFootBattle_Health (9000: he throws a player out of their mech and
 -- the fight goes on on foot) and then at 1 (his finale kills him): his own code sees to it (calcDamage; isEnableDie is always false). What
 -- the mod puts on him went past it: he was dead at the end of the mech part and the story stood still (bots 2026-12-23).
@@ -1273,6 +1336,7 @@ local function tell_hit(id, e, hp, now, ours)
     if not did then return end
     e.sent_t = now
     if coop8_send_event then
+        if many() then coop8_send_event(coop8_enemies_word(E.order, id, ours == true), true) end
         if ours then coop8_send_event(string.format("ehd %s %.1f", id, did)) end
         coop8_send_event(string.format("ehp %s %.1f", id, hp))
         E.sent = E.sent + 1
@@ -1664,6 +1728,15 @@ local function poll(now)
     if now - poll_t < POLL_EVERY then return end
     poll_t = now
     tell_down()
+    -- (a friend's hit that waited in vain for another friend's word)
+    if #E.order.q > 0 then
+        coop8_enemies_wait(E.order, now, function(w)
+            local was = coop8_use and coop8_use(w.from)
+            local ok, err = pcall(E.land_hit, w)
+            if was then coop8_use(was) end
+            if not ok then log("a hit that waited: " .. tostring(err)) end
+        end)
+    end
     local rose = MARKER and coop8_rose_here ~= nil and coop8_rose_here() == true
     local look_t = E.look_t or now
     E.look_t = now
@@ -1777,7 +1850,10 @@ coop8_resync_providers[#coop8_resync_providers + 1] = function()
     for id, e in pairs(E.tracked or {}) do
         local hp = not e.dead and e.dc and safe(e.dc.call, e.dc, "get_health")
         local mx = hp and safe(e.dc.call, e.dc, "get_maxHealth")
-        if hp and mx and hp < mx - 0.5 and hp > 0 then out[#out + 1] = string.format("ehp %s %.1f", id, hp) end
+        if hp and mx and hp < mx - 0.5 and hp > 0 then
+            if many() then out[#out + 1] = coop8_enemies_word(E.order, id, false) end
+            out[#out + 1] = string.format("ehp %s %.1f", id, hp)
+        end
         if not e.dead and (e.stabs or 1) > 1 then out[#out + 1] = "estab " .. id .. " " .. e.stabs end
         if not e.dead and e.fin then out[#out + 1] = "efinal " .. id end
         if not e.dead and e.part then out[#out + 1] = (E.part_word(id, e)) end
@@ -1921,30 +1997,22 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text, from)
         end
         return
     end
-    local did_id, did_hp = text:match("^ehd (%S+) (-?[%d%.]+)$")
-    if did_id then                                  -- (for the "ehp" right behind it, from the same friend)
-        E.their_hit = { id = did_id, from = from, d = tonumber(did_hp) }
-        return
-    end
+    local hurt_id = text:match("^ehp (%S+)")
+    local hurt = hurt_id and E.tracked and E.tracked[hurt_id]
+    if coop8_enemies_hear(E.order, text, from, os.clock(), E.land_hit, hurt ~= nil and hurt.part ~= nil and hurt.part ~= false) then return end
     local id = text:match("^ekill (%S+)$")
-    local hid, hp = text:match("^ehp (%S+) (-?[%d%.]+)$")
-    if not id and not hid then return end
-    local th = E.their_hit
-    if hid then E.their_hit = nil end                 -- (used once, also when this one can't be put on now)
-    if not validate(os.clock()) then
-        if id then E.pending_kill[id] = true end       -- can't look now: the kill is applied when the enemy is seen
-        return
-    end
-    if id then
-        local e = E.tracked[id]
-        if e and e.part then e.friend_kill_t = os.clock() end      -- (at 0 here already, not looked at yet: poll would put her back to 1)
-        if e then kill_here(e, "the friend killed it") else E.pending_kill[id] = true log("remembered kill: " .. id) end
-        return
-    end
+    if not id then return end
+    if not validate(os.clock()) then E.pending_kill[id] = true return end       -- can't look now: the kill is applied when the enemy is seen
+    local e = E.tracked[id]
+    if e and e.part then e.friend_kill_t = os.clock() end      -- (at 0 here already, not looked at yet: poll would put her back to 1)
+    if e then kill_here(e, "the friend killed it") else E.pending_kill[id] = true log("remembered kill: " .. id) end
+end
+-- a friend's hit, when its turn has come (coop8_enemies_hear). did 0: we have it already
+function E.land_hit(w)
+    if not validate(os.clock()) then return end
+    local hid, hp, did = w.id, w.hp, w.did
     local e = E.tracked[hid]
-    hp = tonumber(hp)
-    local did = th and th.id == hid and th.from == from and th.d or nil
-    if e and hp and not e.dead and can_hit() then
+    if e and hp and not e.dead and not e.kill_t and can_hit() then      -- (kill_t: a kill is landing, a hit that waited must not take its place)
         local mine, mx = safe(e.dc.call, e.dc, "get_health"), safe(e.dc.call, e.dc, "get_maxHealth")
         -- (a hit of ours no look has seen yet is told first: behind the friend's value it would never be)
         local now = os.clock()
