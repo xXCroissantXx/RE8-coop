@@ -44,7 +44,7 @@ What is shared:
 - **Your Lei, weapons and upgrades stay yours**: each of you has your own Lei and buys your own upgrades. The mod keeps
   a record of your Lei, your weapons and each weapon's upgrades and attachments, and puts it back whenever you load a
   game (Continue or Load Game): joining your friend's chapter, going back to your own save, or an older one. A New
-  Game starts it fresh. (Not after a **Restart**, from the pause menu or the game over screen: that's the game's own
+  Game starts a record of its own, and a save only ever gets the record of its own playthrough. (Not after a **Restart**, from the pause menu or the game over screen: that's the game's own
   retry, and your Lei and upgrades go back to the checkpoint, as in the game.) Where the story takes your things away
   for a while and gives them back later, the record waits and nothing changes in your friend's game.
 - **Give an item** (pause menu > Co-op > Give an item, or F9): your ammo, healing items and crafting materials, one,

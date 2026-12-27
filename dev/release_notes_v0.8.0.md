@@ -1,7 +1,7 @@
 # village-coop v0.8.0 (test build)
 
 **Two people can now play on one PC, in split screen**, each with their own half and their own controller. This version also fixes two ways
-of starting a co-op game that went wrong. It has all been tried with copies of the game on one PC. **It hasn't been played by real people
+of starting a co-op game that went wrong, and older saves that got another playthrough's Lei and weapons. It has all been tried with copies of the game on one PC. **It hasn't been played by real people
 yet, and split screen hasn't been tried with real controllers.**
 
 **New: split screen (Windows)**
@@ -21,6 +21,9 @@ yet, and split screen hasn't been tried with real controllers.**
 **Fixed**
 - **Shadows of Rose** started from the co-op lobby put everyone in the main story, in Ethan's house (since v0.6.0).
 - **Continue**: a friend whose only saves came from playing as a guest stayed at the menu ("you have no save to continue") when the host continued.
+- **Older saves**: after a New Game, loading a save of an older playthrough gave that save the new game's Lei, weapons, upgrades and attachments,
+  also when playing alone. Each playthrough now has its own record. (By kingkiller1195.) The first time you load a save made before this version, it
+  keeps exactly what is in it. A save that already got the wrong things, and was saved again since, isn't repaired.
 
 **Not checked yet**
 - Split screen with real controllers: two of them, one plus the keyboard, unplugging one, and vibration.

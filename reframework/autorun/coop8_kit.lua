@@ -13,7 +13,9 @@
 -- attachments set and applied by the game; only then does it follow the inventory again, so a load never writes the
 -- save's older values over it. Any other load (the game's own retry after a death, a chapter change) keeps the game's
 -- values, as in the game: the Lei picked up since comes back to the world, so putting it back would double it. A New
--- Game (requestNewGameJump, either campaign) wipes it: the new game's own Lei and weapons are recorded from there.
+-- Game (requestNewGameJump, either campaign) starts a record of its own: its Lei and weapons are recorded from there.
+-- Each playthrough of ours has its own record (2026-12-27; there was one for all of them: a New Game, then an older
+-- playthrough's save loaded, and that save got the new game's Lei and weapons). See "Our playthroughs" below.
 -- RE8 facts, bot B 2026-11-30: app.Inventory getMoney / setMoney (MaxMoney 9999999); a weapon's InstanceWork
 -- CustomParameterWorks = List of 4 CustomParameterWork { CustomizedLevel }, CustomPartsWorks = List of CustomPartsWork
 -- { ItemID, IsActive } (reference types); WeaponGunCore.makeCustomParameter() and
@@ -83,7 +85,11 @@ local function parse(text)
     end
     return rec
 end
-local function file_of(src) return src == "own" and FILE or "coop8_kit_slot" .. src .. ".txt" end
+-- (src: "own" our first playthrough, "run<n>" another of ours, a number: a co-op save's slot)
+local function file_of(src)
+    if src == "own" then return FILE end
+    return "coop8_kit_" .. (type(src) == "number" and "slot" or "") .. src .. ".txt"
+end
 local function save_rec()
     local f = file_of(K.src)
     local ok = pcall(fs.write, f, serialize(K.rec))
@@ -111,12 +117,104 @@ local function read_rec(src)
     K.src, K.rec, K.unread = src, rec, nil
     return true
 end
-if not K.rec or not K.src then read_rec("own") end
--- whose things these are: "own", a co-op save's slot, nil (the host's world, not saved yet), "none" (a save in doubt: no record)
+
+-- Our playthroughs -----------------------------------------------------------------------------------------------------
+-- The game doesn't say which playthrough a save is of, so we note it: a New Game gets a number of its own, and each save
+-- slot we see written (coop8_coopsave_may_write) goes on a list with its time stamp and that number (RUNS_FILE). A load
+-- (coop8_kit_on_slot, from coop8_hostworld.lua, just before the game applies it) looks its slot up there. A slot that isn't
+-- on the list with that very stamp (saved before this version, on another PC or with the mod off) is a playthrough we don't
+-- know: nothing is put over it, and a new record follows it from there. K.run: the one we're in; its text: "runs 1",
+-- "now <n>", then "slot <n> stamp <i> run <n>".
+local RUNS_FILE = "coop8_kit_runs.txt"
+local WRITE_FOR = 30.0      -- s a write may take to show in the game's table
+local function save_runs()
+    local out, slots = { "runs 1", "now " .. K.run }, {}
+    for n in pairs(K.runs) do slots[#slots + 1] = n end
+    table.sort(slots)
+    for _, n in ipairs(slots) do out[#out + 1] = string.format("slot %d stamp %d run %d", n, K.runs[n].stamp, K.runs[n].run) end
+    if not pcall(fs.write, RUNS_FILE, table.concat(out, "\n") .. "\n") then log("couldn't write " .. RUNS_FILE) end
+end
+K.run, K.runs, K.writes = OLD and OLD.run, OLD and OLD.runs, OLD and OLD.writes or {}
+if not K.run or not K.runs then
+    local text = safe(fs.read, RUNS_FILE) or ""
+    K.run, K.runs = math.tointeger(tonumber(text:match("\nnow (%d+)"))) or 0, {}
+    for n, stamp, run in text:gmatch("\nslot (%d+) stamp (%-?%d+) run (%d+)") do
+        K.runs[math.tointeger(tonumber(n))] = { stamp = math.tointeger(tonumber(stamp)), run = math.tointeger(tonumber(run)) }
+    end
+end
+local function own_src() return K.run == 0 and "own" or "run" .. K.run end
+function coop8_kit_own_file() return file_of(own_src()) end        -- (for the tests)
+-- another playthrough begins: the first number no save has, its record empty
+local function new_run()
+    local used, n = {}, 0
+    for _, e in pairs(K.runs) do used[e.run] = true end
+    for _, w in pairs(K.writes) do used[w.run] = true end
+    while used[n] do n = n + 1 end
+    K.run, K.reset, K.wanted = n, true, false
+    pcall(fs.write, file_of(own_src()), serialize({}))
+end
+-- our own game is about to be written to that slot (before: its time stamp now)
+function coop8_kit_on_own_write(slot, before)
+    if coop8_kit_gen ~= GEN or math.type(slot) ~= "integer" or slot < 0 or slot > 20 then return end      -- (above: Shadows of Rose)
+    K.writes[slot] = { before = before, run = K.run, t = os.clock() }
+end
+-- the writes that have shown since: on the list
+local function settle_writes(now)
+    if next(K.writes) == nil then return end
+    local stamps, changed = coop8_coopsave_stamps and coop8_coopsave_stamps(0) or nil, false
+    for slot, w in pairs(K.writes) do
+        local s = stamps and stamps[slot]
+        if s and s ~= w.before then
+            K.runs[slot], K.writes[slot], changed = { stamp = s, run = w.run }, nil, true
+        elseif now - w.t > WRITE_FOR or now < w.t then K.writes[slot] = nil end
+    end
+    if changed then save_runs() end
+end
+-- a save slot is about to be applied: which playthrough of ours is it? (-1: the game picked one itself, not always the newest:
+-- known only when every save of ours is of the same one)
+function coop8_kit_on_slot(slot)
+    if coop8_kit_gen ~= GEN then return end
+    if coop8_hostworld_brings and coop8_hostworld_brings() then return end         -- (our things as they are now)
+    if coop8_rose_here and coop8_rose_here() or math.type(slot) == "integer" and slot > 20 then return end
+    settle_writes(os.clock())
+    local coop = coop8_coopsave and coop8_coopsave.list or {}
+    if slot ~= nil and coop[slot] then return end                                  -- (a co-op save: a record of its own)
+    local stamps, run = coop8_coopsave_stamps and coop8_coopsave_stamps(0) or {}, nil
+    local function run_of(n) local e = K.runs[n] return e and e.stamp == stamps[n] and e.run or nil end
+    if slot == -1 then
+        for n in pairs(stamps) do
+            if not coop[n] then
+                local r = run_of(n)
+                if not r or run and run ~= r then run = nil break end
+                run = r
+            end
+        end
+    else run = run_of(slot) end
+    if run then K.run, K.reset = run, false          -- (a New Game left before its record began: not this one's to empty)
+    else
+        new_run()
+        if stamps[slot] then K.runs[slot] = { stamp = stamps[slot], run = K.run } end
+    end
+    log("slot " .. tostring(slot) .. (run and ": our playthrough " or ": a playthrough we don't know, its own Lei and weapons stay; from now on ") .. K.run)
+    save_runs()
+end
+local writes_t = 0
+re.on_frame(function()
+    local now = os.clock()
+    if coop8_kit_gen ~= GEN or next(K.writes) == nil or now - writes_t < 0.5 and now >= writes_t then return end
+    writes_t = now
+    pcall(settle_writes, now)
+end)
+if not K.rec or not K.src then read_rec(own_src()) end
+-- whose things these are: our playthrough's ("own", "run<n>"), a co-op save's slot, nil (the host's world, not saved yet), "none" (a save in doubt: no record)
 local function source()
-    if coop8_coopsave_kit then return coop8_coopsave_kit() end
+    if coop8_coopsave_kit then
+        local src = coop8_coopsave_kit()
+        if src == "own" then return own_src() end
+        return src
+    end
     if coop8_hostworld and coop8_hostworld.borrowed then return nil end
-    return "own"
+    return own_src()
 end
 
 local function list_items(list)
@@ -295,7 +393,13 @@ coop8_kit_on_jump = function(kind)
     if coop8_mercs_here and coop8_mercs_here() then return end     -- (The Mercenaries: its own money and weapons, each run anew)
     if coop8_rose_here and coop8_rose_here() then return end       -- (Shadows of Rose, 2026-12-22: no Lei, a bag of its own - not this record's)
     if kind == "new" and not (coop8_own_new_game and coop8_own_new_game()) then return end        -- (the story goes on: coop8_ghost.lua)
-    if kind == "new" then K.reset, K.wanted, K.retry_t = true, false, nil log("a New Game: the record starts fresh") return end
+    if kind == "new" then
+        new_run()
+        K.retry_t = nil
+        save_runs()
+        log("a New Game: our playthrough " .. K.run .. ", its record starts fresh")
+        return
+    end
     if K.retry_t and os.clock() - K.retry_t < RETRY_FOR and os.clock() >= K.retry_t then
         K.retry_t = nil
         log("the Restart's load: the record follows the game's values")
@@ -366,8 +470,8 @@ local function step(now)
     local src = source()
     if not K.applied then
         if now < K.settle_t then return end
-        if (K.src ~= (src or "own") or not K.rec) and not read_rec(src or "own") then K.settle_t = now + 1.0 return end
-        if K.reset then K.rec, K.reset = {}, false end
+        if (K.src ~= (src or own_src()) or not K.rec) and not read_rec(src or own_src()) then K.settle_t = now + 1.0 return end
+        if K.reset then K.rec, K.reset = type(K.src) == "number" and K.rec or {}, false end      -- (never a co-op save's)
         local sec = K.rec[n]
         if K.wanted and sec then
             K.away = gear_stored(im, inv, sec)
@@ -383,7 +487,7 @@ local function step(now)
     if coop8_kit_test_hold then return end          -- (bot tests: the record left as the test set it)
     -- in the host's world (coop8_hostworld.lua) without a co-op save the record stays our own save's: what we earn or spend
     -- there stays there. And while another save is being loaded the bag is still the old one's: its things aren't for that record.
-    if src == nil or src == "none" or src ~= K.src then return end
+    if src == nil or src == "none" or src ~= K.src or K.reset then return end
     if now - K.read_t < READ_EVERY then return end
     K.read_t = now
     K.away = gear_stored(im, inv, K.rec[n])
