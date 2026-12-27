@@ -58,7 +58,7 @@ local sec = st.rec[st.inv]
 sec.money = %d
 sec.weapons[%d].levels[1] = 1
 sec.weapons[%d] = { levels = { 0, 0, 0, 0 }, parts = {}, perf = false, att = false }
-fs.write('coop8_kit.txt', coop8_kit_serialize(st.rec))
+fs.write(coop8_kit_own_file(), coop8_kit_serialize(st.rec))
 inv:call('setMoney', %d)
 set_level(%d, 1)
 return 'record set: ' .. inv:call('getMoney') .. ' Lei, LEMI level ' .. level(%d)""" % (m0 + 500, LEMI, GM79, m0 + 500, LEMI, LEMI)))
@@ -76,7 +76,7 @@ return 'record set: ' .. inv:call('getMoney') .. ' Lei, LEMI level ' .. level(%d
     ok = len(f) == 5 and f[0] == str(m0 + 500) and f[1] == "1" and f[2] == "true" and f[3] != puts0
     print(("PASS" if ok else "FAIL") + ": after A's load: %s Lei (want %d), LEMI level %s (want 1), GM 79 there: %s (want true), record put back %s time(s) more"
           % (f[0] if f else "?", m0 + 500, f[1] if len(f) > 1 else "?", f[2] if len(f) > 2 else "?", int(f[3]) - int(puts0) if len(f) > 3 and f[3].isdigit() and puts0.isdigit() else "?"))
-    print(lua("coop8_kit_test_hold = true coop8_kit.rec = {} fs.write('coop8_kit.txt', '') return 'record emptied'"))
+    print(lua("coop8_kit_test_hold = true coop8_kit.rec = {} fs.write(coop8_kit_own_file(), '') return 'record emptied'"))
     subprocess.run([sys.executable, "-I", os.path.join(HERE, "load_slot.py"), "A", "3", "tps"], capture_output=True, text=True)
     time.sleep(1)
     print(lua("coop8_kit_test_hold = nil return 'record follows again'"))

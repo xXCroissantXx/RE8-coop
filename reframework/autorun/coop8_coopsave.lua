@@ -543,6 +543,7 @@ function coop8_coopsave_may_write(slot)
             C.pending = { own = true, slot = slot, before = stamps and stamps[slot], t = os.clock() }
             note(C.pending)
         end
+        if coop8_kit_on_own_write then pcall(coop8_kit_on_own_write, slot, stamps and stamps[slot]) end      -- (which playthrough is in it)
         return true
     end
     if ok then

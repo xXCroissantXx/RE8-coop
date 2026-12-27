@@ -1,4 +1,4 @@
-# village-coop v0.7.0 (test build): play Resident Evil Village together
+# village-coop v0.7.1 (test build): play Resident Evil Village together
 
 An online co-op prototype for **Resident Evil Village on Steam**, over Steam (no port forwarding). You and up
 to three friends each run your own game; the mod keeps the games one world. The main story, Shadows of Rose and The
@@ -43,7 +43,7 @@ What is shared:
 - **Your Lei, weapons and upgrades stay yours**: each of you has your own Lei and buys your own upgrades. The mod keeps
   a record of your Lei, your weapons and each weapon's upgrades and attachments, and puts it back whenever you load a
   game (Continue or Load Game): joining your friend's chapter, going back to your own save, or an older one. A New
-  Game starts it fresh. (Not after a **Restart**, from the pause menu or the game over screen: that's the game's own
+  Game starts a record of its own, and a save only ever gets the record of its own playthrough. (Not after a **Restart**, from the pause menu or the game over screen: that's the game's own
   retry, and your Lei and upgrades go back to the checkpoint, as in the game.) Where the story takes your things away
   for a while and gives them back later, the record waits and nothing changes in your friend's game.
 - **Give an item** (pause menu > Co-op > Give an item, or F9): your ammo, healing items and crafting materials, one,
@@ -202,9 +202,9 @@ can play together: the connection goes through Steam either way.
 ## Install or update on Windows
 
 1. Close the game.
-2. Download **village-coop-v0.7.0.zip** from the release page, right-click it > **Extract All...** > Extract.
+2. Download **village-coop-v0.7.1.zip** from the release page, right-click it > **Extract All...** > Extract.
    (Install.cmd doesn't work from inside the zip: it says so if you try.)
-3. In the window that opens, open the **village-coop-v0.7.0** folder and double-click **Install.cmd**. It:
+3. In the window that opens, open the **village-coop-v0.7.1** folder and double-click **Install.cmd**. It:
    - finds Resident Evil Village in your Steam libraries;
    - installs **REFramework** (the tested nightly-01480 build, in the zip's `bundled` folder; each file's SHA-256 is
      checked before use);
@@ -220,7 +220,7 @@ can play together: the connection goes through Steam either way.
 4. Start the game from Steam. **The first start takes a few minutes longer** while REFramework sets itself up.
 
 **Updating:** download the new version's zip and do the same (Extract All, then Install.cmd). It shows
-"Updating village-coop v0.6.5 -> v0.7.0", replaces the old files and keeps your settings. You both need the same
+"Updating village-coop v0.7.0 -> v0.7.1", replaces the old files and keeps your settings. You both need the same
 version.
 
 ## Install or update on Linux / SteamOS (Steam Deck)
@@ -228,7 +228,7 @@ version.
 1. Close the game. On a Steam Deck, switch to **Desktop Mode** (Steam button > Power > Switch to Desktop).
 2. Start the game once from Steam and quit at the title screen if you never played it on this machine (this makes
    the game's Proton folder).
-3. Download **village-coop-v0.7.0-linux.tar.gz** from the release page, extract it anywhere (on the Deck:
+3. Download **village-coop-v0.7.1-linux.tar.gz** from the release page, extract it anywhere (on the Deck:
    right-click > Extract > Extract archive here), open a terminal in the extracted folder (Konsole: right-click in
    the folder > Open Terminal Here) and run:
 

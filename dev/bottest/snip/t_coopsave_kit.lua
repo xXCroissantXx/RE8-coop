@@ -15,7 +15,7 @@ local im = sdk.get_managed_singleton("app.InventoryManager")
 local function inv() return im:call("get_activeInventory") end
 local function money() return inv():call("getMoney") end
 local function set(n) inv():call("setMoney", n) end
-local OWN, S5, S6, S7 = "coop8_kit.txt", "coop8_kit_slot5.txt", "coop8_kit_slot6.txt", "coop8_kit_slot7.txt"
+local OWN, S5, S6, S7 = coop8_kit_own_file(), "coop8_kit_slot5.txt", "coop8_kit_slot6.txt", "coop8_kit_slot7.txt"
 local files = { [OWN] = fs.read(OWN), [S5] = fs.read(S5), [S6] = fs.read(S6), [S7] = fs.read(S7), ["coop8_coopsave_now.txt"] = fs.read("coop8_coopsave_now.txt") }
 local was = { coop = C.coop, host = C.host, slot = C.slot, alone = C.alone, list = C.list, money = money(), borrowed = W.borrowed }
 local name = coop8_kit_state().inv

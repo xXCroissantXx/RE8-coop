@@ -5,9 +5,9 @@
 local bad, n = {}, 0
 local function check(what, got, want) n = n + 1 if got ~= want then bad[#bad + 1] = what .. ": " .. tostring(got) end end
 local W, C, K, menu = coop8_hostworld, coop8_coopsave, coop8_kit, coop8_menu_player
-local FILES = { "coop8_hostworld.txt", "coop8_coopsave_now.txt", "coop8_kit.txt" }
+local FILES = { "coop8_hostworld.txt", "coop8_coopsave_now.txt", "coop8_kit.txt", "coop8_kit_runs.txt" }
 local was = { borrowed = W.borrowed, nosave = W.nosave, fresh_t = W.fresh_t, landing = W.landing, arm_t = W.arm_t, retry_t = W.retry_t }
-local wasC, wasK, text = {}, { reset = K.reset, wanted = K.wanted, retry_t = K.retry_t }, {}
+local wasC, wasK, text = {}, { reset = K.reset, wanted = K.wanted, retry_t = K.retry_t, run = K.run }, {}
 for _, k in ipairs({ "coop", "host", "slot", "alone", "landing", "from", "tell" }) do wasC[k] = C[k] end
 for _, f in ipairs(FILES) do local ok, t = pcall(fs.read, f) text[f] = ok and t or nil end
 
@@ -34,6 +34,6 @@ try("a DLC save", "requestLoadGameJumpCh10", false, false)
 
 W.borrowed, W.nosave, W.fresh_t, W.landing, W.arm_t, W.retry_t = was.borrowed, was.nosave, was.fresh_t, was.landing, was.arm_t, was.retry_t
 for _, k in ipairs({ "coop", "host", "slot", "alone", "landing", "from", "tell" }) do C[k] = wasC[k] end
-K.reset, K.wanted, K.retry_t = wasK.reset, wasK.wanted, wasK.retry_t
+K.reset, K.wanted, K.retry_t, K.run = wasK.reset, wasK.wanted, wasK.retry_t, wasK.run
 for _, f in ipairs(FILES) do if text[f] then pcall(fs.write, f, text[f]) end end
 return (#bad == 0 and "PASS " or "FAIL ") .. (n - #bad) .. "/" .. n .. (#bad > 0 and " | " .. table.concat(bad, " | ") or "")

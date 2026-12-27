@@ -786,6 +786,11 @@ end
 -- A load of a save slot is about to be applied (its records are read, nothing is made of them yet).
 local function on_load()
     local now = os.clock()
+    -- (which playthrough of ours is it? before W.arm_t is spent: coop8_hostworld_brings)
+    if coop8_kit_on_slot then
+        local done, e = pcall(function() coop8_kit_on_slot(sdk.get_managed_singleton("app.SaveLoadManager"):get_field("<slotIndex>k__BackingField")) end)
+        if not done then log("coop8_kit_on_slot: " .. tostring(e)) end
+    end
     local count = W.bare and sdk.get_managed_singleton("app.SaveLoadManager"):get_field("SaveDataGameSlot"):get_field("SaveList"):call("get_Count")
     local bare = W.bare and count == 0
     local act = coop8_hostworld_at_load({ arm_t = W.arm_t, borrowed = W.borrowed, retry_t = W.retry_t, world = W.text ~= nil,
