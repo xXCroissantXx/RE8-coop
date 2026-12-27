@@ -15,7 +15,7 @@
 #
 # -Do serve -GameDir <folder with re8.exe> -GamePid <player 1's game>: the helper. -Do remove: takes player 2's copy away (Uninstall.cmd).
 # For the tests: -Do <prepare|saves|check|steam|rects|name|user>, -Inputs, -Layout, -Bounds, -Name, -TestRemote <folder> (in place of Steam's
-# folder with the saves: Steam is then never told anything), -TestFacts <what is there, in place of looking>.
+# folder with the saves: Steam is then never told anything), -TestFacts <what is there, in place of looking>. -Bounds @<file>: read again and again.
 
 param(
     [string]$Do = "",
@@ -372,9 +372,8 @@ function Remove-Copy {
 }
 
 # ---- the windows' places ---------------------------------------------------------------------------------------------
-function Get-Monitors($h) {      # each one's x, y, width, height, the one with this window first
-    $on = [Windows.Forms.Screen]::FromHandle($h).DeviceName
-    foreach ($s in ([Windows.Forms.Screen]::AllScreens | Sort-Object { $_.DeviceName -ne $on }, { -not $_.Primary }, DeviceName)) { , @($s.Bounds.X, $s.Bounds.Y, $s.Bounds.Width, $s.Bounds.Height) }
+function Get-Monitors($on) {      # each one's x, y, width, height as it is now, the one with this name first
+    foreach ($s in ([SplitWin]::Monitors() | Sort-Object { $_.name -ne $on }, { -not $_.primary }, name)) { , @($s.x, $s.y, $s.w, $s.h) }
 }
 function Get-Rects($layout, $b) {      # $b: the monitors' bounds, each x, y, width, height -> player 1's and player 2's
     $x, $y, $w, $h = $b[0]
@@ -416,6 +415,26 @@ public static class SplitWin
     {
         try { if (!SetProcessDpiAwarenessContext(new IntPtr(-4))) SetThreadDpiAwarenessContext(new IntPtr(-4)); } catch (EntryPointNotFoundException) { }
     }
+    // the monitors, asked of Windows each time: a game in full screen can give its own another size
+    public class Mon { public string name; public bool primary; public int x, y, w, h; }
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct MonInfo { public int size; public R all, work; public uint flags; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string name; }
+    delegate bool EachMon(IntPtr m, IntPtr dc, IntPtr r, IntPtr p);
+    [DllImport("user32.dll")] static extern bool EnumDisplayMonitors(IntPtr dc, IntPtr clip, EachMon f, IntPtr p);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool GetMonitorInfoW(IntPtr m, ref MonInfo i);
+    [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr h, uint f);
+    static Mon Info(IntPtr m)
+    {
+        var i = new MonInfo(); i.size = Marshal.SizeOf(typeof(MonInfo));
+        if (!GetMonitorInfoW(m, ref i)) return null;
+        return new Mon { name = i.name, primary = (i.flags & 1) != 0, x = i.all.l, y = i.all.t, w = i.all.r - i.all.l, h = i.all.b - i.all.t };
+    }
+    public static Mon[] Monitors()
+    {
+        var l = new System.Collections.Generic.List<Mon>();
+        EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, delegate(IntPtr m, IntPtr dc, IntPtr r, IntPtr p) { var i = Info(m); if (i != null) l.Add(i); return true; }, IntPtr.Zero);
+        return l.ToArray();
+    }
+    public static string MonitorOf(IntPtr h) { var i = Info(MonitorFromWindow(h, 2)); return i == null ? "" : i.name; }
     // a process's largest visible window
     public static IntPtr Biggest(int pid)
     {
@@ -608,9 +627,15 @@ function Close-Two {      # asked to close; after a while ended. -> is it gone
     } elseif ($now - $script:CloseAt -ge $script:Times.close) { try { $script:Two.proc.Kill() } catch { } }
     return $false
 }
-function Get-Places($h1) {      # player 1's and player 2's half, on the monitor player 1's game is on, and all of that monitor
-    $b = @(if ($Bounds) { @(foreach ($m in $Bounds.Split(';')) { , @($m.Split(',') | ForEach-Object { [int]$_ }) }) } else { @(Get-Monitors $h1 | ForEach-Object { , $_ }) })
-    return @(Get-Rects $script:Want.layout $b) + , $b[0]
+# player 1's and player 2's half, on the monitor player 1's game was on when player 2 was added, and all of that monitor. Worked out again when a
+# monitor changes: a game in full screen at another size than the desktop's gives it that size until it's in a window
+function Update-Places($h1) {
+    if ($null -eq $script:Places) { $script:On = [SplitWin]::MonitorOf($h1) }
+    $t = if ($Bounds.StartsWith("@")) { [IO.File]::ReadAllText($Bounds.Substring(1)) } else { $Bounds }
+    $b = @(if ($t) { @(foreach ($m in $t.Split(';')) { , @($m.Split(',') | ForEach-Object { [int]$_ }) }) } else { @(Get-Monitors $script:On | ForEach-Object { , $_ }) })
+    $for = "$($script:Want.layout) $(@($b | ForEach-Object { $_ -join ',' }) -join ';')"
+    if (-not $b.Count -or ($null -ne $script:Places -and $script:PlacesFor -eq $for)) { return }      # (no monitor for a moment: as it was)
+    $script:Places = @(Get-Rects $script:Want.layout $b) + , $b[0]; $script:PlacesFor = $for
 }
 function Set-Cover($show) {
     if (-not $show) { if ($script:Cover) { $script:Cover.Dispose(); $script:Cover = $null }; return }
@@ -623,7 +648,7 @@ function Step-Windows {
     $h1 = [SplitWin]::Biggest($GamePid); $h2 = if (Test-Two) { [SplitWin]::Biggest($script:Two.proc.Id) } else { [IntPtr]::Zero }
     $w = $script:Want; $on = $w.want -eq "two" -and "copying", "starting", "running" -contains $script:Phase
     if (-not $on) { $script:Places = $null; Set-Cover $false }
-    elseif ($h1 -ne [IntPtr]::Zero -and ($null -eq $script:Places -or $script:PlacesFor -ne $w.layout)) { $script:Places = @(Get-Places $h1); $script:PlacesFor = $w.layout }
+    elseif ($h1 -ne [IntPtr]::Zero) { Update-Places $h1 }
     $front = [SplitWin]::FrontPid(); $ours = $front -eq $GamePid -or ((Test-Two) -and $front -eq $script:Two.proc.Id)
     if ($ours) { $script:OursAt = Get-Unix }
     $shared = $w.inputs -contains "keyboard"      # (a controller player's window can't take the keyboard from the other)

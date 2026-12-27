@@ -93,7 +93,33 @@ def shot(name):
 def halves(what):
     a = lua("A", PLACE).split(",")
     r = lua("B", PLACE).split(",")
-    ok(what + ": one half each", len(a) == 5 and len(r) == 5 and a[2:4] == r[2:4] and int(a[1]) + int(a[3]) == int(r[1]) and a[0] == r[0], str((a, r)))
+    ok(what + ": one half each", len(a) == 5 and len(r) == 5 and a[2:4] == r[2:4] and int(a[1]) + int(a[3]) == int(r[1]) and a[0] == r[0] and a[:3] == monitor()[:3] and int(a[3]) == int(monitor()[3]) // 2, str((a, r, monitor())))
+
+
+def monitor():
+    """x, y, width, height of the monitor player 1's game is on, now (the tests took the middle one for granted until 2026-12-27)"""
+    import ctypes
+    from ctypes import wintypes as w
+    class I(ctypes.Structure): _fields_ = [("n", w.DWORD), ("all", w.RECT), ("work", w.RECT), ("f", w.DWORD)]
+    h = sp.window_of(pids()["A"]); h = h[0] if isinstance(h, tuple) else h
+    u = ctypes.WinDLL("user32"); u.MonitorFromWindow.restype = ctypes.c_void_p; u.MonitorFromWindow.argtypes = [ctypes.c_void_p, w.DWORD]
+    i = I(); i.n = ctypes.sizeof(I); u.GetMonitorInfoW(ctypes.c_void_p(u.MonitorFromWindow(h, 2)), ctypes.byref(i)); r = i.all
+    return [str(x) for x in (r.left, r.top, r.right - r.left, r.bottom - r.top)]
+
+
+CAM = "local c = sdk.call_native_func(sdk.get_native_singleton('via.SceneManager'), sdk.find_type_definition('via.SceneManager'), 'get_MainView'):call('get_PrimaryCamera') local m = c:call('get_ProjectionMatrix') return string.format('%.3f', m[1].y / m[0].x)"
+
+
+def full_screen():
+    """player 1's game in full screen at another size than the desktop's, the monitor with it (add full; the helper measured it then, 2026-12-27)"""
+    desk = monitor(); front(); time.sleep(1)
+    R = "local r, t = sdk.get_native_singleton('via.render.Renderer'), sdk.find_type_definition('via.render.Renderer') sdk.call_native_func(r, t, '%s', %d) return 1"
+    if lua("A", "return tostring((fs.read('coopnet_status.txt') or ''):match('\\nfront=1') ~= nil)") != "true": ok("player 1's game in front", False); sys.exit(1)      # (full screen behind another window hangs it)
+    for mode in (64, 40, 90, 20):
+        lua("A", R % ("set_FullScreenDisplayMode", mode)); lua("A", R % ("set_WindowMode", 1)); time.sleep(4)
+        if monitor()[2:] != desk[2:]: break
+    ok("full screen at another size than the desktop's", "window=1 " in lua("A", GAME) and monitor()[2:] != desk[2:], f"{monitor()} desktop {desk}")
+    return desk
 
 
 def whole(what, c="A"):
@@ -102,7 +128,7 @@ def whole(what, c="A"):
     S = "return tostring(coop8_split_show())"
     def good():
         at = lua(c, PLACE).split(",")
-        return lua("A", S) == want and (what == "adding" or lua("B", S) == want) and at[:2] == ["0", "0"] and at[3] == "1440"
+        return lua("A", S) == want and (what == "adding" or lua("B", S) == want) and at[:4] == monitor()
     t = till(good, 6)
     ok(f"{what}: player {want}'s game on the whole screen", t is not None, str((lua("A", "return tostring(coop8_split_show())"), lua("B", "return tostring(coop8_split_show())"), lua("A", PLACE), lua("B", PLACE))))
 
@@ -159,8 +185,10 @@ def mute():      # (the helper starts player 2's game: its sound off as soon as 
 threading.Thread(target=mute, daemon=True).start()
 part = sys.argv[1]
 if part == "add":
-    json.dump([lua("A", GAME), lua("A", PLACE)], open(WAS, "w")); print("before", json.load(open(WAS)))
+    desk = full_screen() if "full" in sys.argv[2:] else None
+    json.dump([lua("A", GAME), lua("A", PLACE), lua("A", CAM)], open(WAS, "w")); print("before", json.load(open(WAS)))
     add(); b_menu("add"); linked("add"); time.sleep(1); whole("add"); shot("both")
+    if desk: ok("the monitor has the desktop's size again, player 1's game all of it", monitor() == desk == lua("A", PLACE).split(",")[:4], f"{monitor()} {lua('A', PLACE)}")
     r = lua("B", "local s = coop8_split return s.save .. ' ' .. tostring(s.gate and s.gate())"); ok("player 2 can only save in their own folder", r == "ok true", r)
 elif part == "remove":
     n = pids().get("B"); front(); ok("it asks", pick("Remove player 2") == "picked")
@@ -188,10 +216,10 @@ elif part == "kill":
     ok("and the helper ends", till(lambda: not helpers(), 12) is not None, helpers())
 elif part == "inplay":      # (both in play, t_split_game.py continue: player 2's game dies, comes back into player 1's world, is removed)
     from hwlib import into_play, info
-    st = json.load(open(WAS)); cam = "local c = sdk.call_native_func(sdk.get_native_singleton('via.SceneManager'), sdk.find_type_definition('via.SceneManager'), 'get_MainView'):call('get_PrimaryCamera') local m = c:call('get_ProjectionMatrix') return string.format('%.3f', m[1].y / m[0].x)"
-    W = lua("A", "return string.format('%.3f', 2560 / 1440)")
+    st = json.load(open(WAS)); cam = CAM
+    mw, mh = (int(x) for x in monitor()[2:]); W, HALF = st[2], f"{mw / (mh // 2):.3f}"
     ok("both in play", lua("A", "return tostring(coop8_in_play())") == lua("B", "return tostring(coop8_in_play())") == "true"); halves("in play"); shot("play")
-    ok("the picture fits the half", till(lambda: lua("A", cam) == "3.556" and lua("B", cam) == "3.556", 5) is not None, lua("A", cam) + " " + lua("B", cam))
+    ok("the picture fits the half", till(lambda: lua("A", cam) == HALF and lua("B", cam) == HALF, 5) is not None, lua("A", cam) + " " + lua("B", cam))
     front(); time.sleep(1); kill(pids()["B"]); ok("it's noticed", till(is_phase("lost"), 10) is not None, phase()); as_before("lost in play"); ok("the picture is the whole screen's", till(lambda: lua("A", cam) == W, 5) is not None, lua("A", cam)); shot("play_lost")
     r = pick("Bring player 2 back", "coop8_lobby_session_lines('pause')"); ok("Bring player 2 back, in the pause menu", r == "picked", r)
     ok("back", till(is_phase("on"), 120, 0.5) is not None, phase()); b_menu("back in play")

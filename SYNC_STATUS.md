@@ -1268,6 +1268,9 @@ starts the hidden helper `reframework/village-coop/split-screen.ps1`, and that m
   opened by hand. The game lists only saves Steam knows, so the helper registers the copied files. A save that is only lying in the folder isn't shown.
 * **Player 1's game gives way and gets everything back:** window, full screen, HDR, frame rate and Lighter graphics are noted in
   `coop8_split_before.txt` first, and put back on Remove, when player 2's game is gone, and at the next start after a crash or a kill.
+* **The monitor's size is asked again all the time:** a game in full screen at another size than the desktop's gives the monitor that size until it's in
+  a window. Measured once in that moment, both games got a corner of the screen (900x1600 of 1440x2560, 2026-12-27). `Update-Places` in
+  `split-screen.ps1` works the places out again when a monitor changes, on the monitor player 1's game was on when player 2 was added.
 * **Notes between game and helper:** `coop8_split_want.txt` (what player 1 wants, with an id) and `coop8_split_helper.txt` (how far it is). A helper that
   is killed is started again and takes over; player 1's game gone for 10 s closes player 2's.
 * **Player 2's window is left alone until the mod's scripts run in it.** Taken out of its frame and resized before the game's first picture, the game

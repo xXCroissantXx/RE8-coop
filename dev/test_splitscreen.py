@@ -308,6 +308,7 @@ class Play:
     """player 1's stand-in game running, and the helper beside it, as the plugin starts it"""
     def __init__(s, w, facts="steam=1;user=1;links=1"):
         s.w, s.facts, s.id, s.helpers = w, facts, int(time.time() * 10), []
+        s.monitor = os.path.join(w.base, "monitor.txt"); put(s.monitor, "0,0,401,300")
         s.one = subprocess.Popen([os.path.join(w.game, "re8.exe")], cwd=w.game)
         s.till(lambda: windows(s.one.pid), 10)
         time.sleep(2.0)                                         # (Windows moves a new window once, a second after it opened)
@@ -316,7 +317,7 @@ class Play:
     def serve(s):
         s.log = open(os.path.join(s.w.base, f"helper{len(s.helpers)}.txt"), "w+", encoding="utf-8")
         h = subprocess.Popen(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", PS1, "-Do", "serve", "-GameDir", s.w.game, "-GamePid", str(s.one.pid), "-TestRemote", s.w.remote,
-                              "-TestFacts", s.facts, "-Bounds", "0,0,401,300"], stdout=s.log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, creationflags=0x08000000)
+                              "-TestFacts", s.facts, "-Bounds", "@" + s.monitor], stdout=s.log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, creationflags=0x08000000)
         s.helpers.append(h)
         return h
 
@@ -410,6 +411,11 @@ def games(w):
         check("again: beside the same player 1", a is not None and len(two) == 1 and windows(two[0])[0][1:5] == (0, 150, 401, 150), (p.said(), two and windows(two[0])))
         check("the keyboard's player can be clicked, the other can't take it", windows(two[0])[0][7] is False and p.till(lambda: windows(p.one.pid)[0][7], 3))
         t = dict(l.split("=", 1) for l in get(os.path.join(w.copy(2), "reframework/data/coop8_split.txt")).decode().split()); check("with its settings", (t["inputs"], t["fps"], t["light"]) == ("pad,keyboard", "90", "1"), t)
+        # (full screen at another size than the desktop's: the monitor has that size until player 1's game is in a window; 2026-12-27)
+        put(p.monitor, "0,0,500,360"); p.till(lambda: windows(p.one.pid)[0][1:5] == (0, 0, 500, 180) and windows(two[0])[0][1:5] == (0, 180, 500, 180), 4)
+        check("the monitor changes size: one half each of the new one", (windows(p.one.pid)[0][1:5], windows(two[0])[0][1:5]) == ((0, 0, 500, 180), (0, 180, 500, 180)), (windows(p.one.pid)[0], windows(two[0])[0]))
+        p.ask("two", new=False, inputs="pad,keyboard", layout="stacked", fps=90, light=1, show=1); p.till(lambda: windows(p.one.pid)[0][1:5] == (0, 0, 500, 360), 4)
+        check("  and all of it for one game", windows(p.one.pid)[0][1:5] == (0, 0, 500, 360), windows(p.one.pid)[0])
         p.ask("one", half=0); p.phase("idle"); check("player 1's window can take the keyboard again", p.till(lambda: not windows(p.one.pid)[0][7], 3))
     finally: p.close()
     w.untouched("all that")
