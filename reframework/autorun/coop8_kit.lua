@@ -190,7 +190,7 @@ function coop8_kit_on_slot(slot)
             end
         end
     else run = run_of(slot) end
-    if run then K.run = run
+    if run then K.run, K.reset = run, false          -- (a New Game left before its record began: not this one's to empty)
     else
         new_run()
         if stamps[slot] then K.runs[slot] = { stamp = stamps[slot], run = K.run } end

@@ -85,6 +85,11 @@ g.earn(5100)
 check("  known from then on", g.load_slot(1), 5100)
 check("  and by Continue, the only playthrough there", g.load_slot(-1, 1), 5100)
 
+L = game(); g = L.globals()                       # a New Game left at once (or Shadows of Rose), before its record starts
+g.new_game(); g.earn(400); g.save(1); g.earn(450)
+g.coop8_kit_on_jump("new")
+check("a New Game left at once, then the older save: its record is still there", g.load_slot(1), 450)
+
 L = game(); g = L.globals()                       # a co-op save's record isn't touched by any of it
 g.new_game(); g.earn(300); g.save(1)
 L.execute("FILES['coop8_kit_slot5.txt'] = 'kit 1\\ninv 0 money 777\\n' STAMPS[5] = 5 SAVED[5] = 700 "
