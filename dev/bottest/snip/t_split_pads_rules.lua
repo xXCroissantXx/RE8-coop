@@ -76,7 +76,7 @@ local cfg = { inputs = { "pad", "pad" } }
 eq("nothing to say", said(1, "ok", cfg, "have", 17, 100), "") eq("asked", said(1, "ok", cfg, "ask", nil, 100), "Player 1: press any button on your controller")
 eq("player 1 first", said(2, "ok", cfg, "ask", nil, 100), "Player 1 first.") eq("then player 2", said(2, "ok", cfg, "ask", 17, 100), "Player 2: press any button on your controller")
 eq("the keyboard's player needs no turn", said(2, "ok", { inputs = { "keyboard", "pad" } }, "ask", nil, 100), "Player 2: press any button on your controller")
-eq("opened by hand", said(1, "ok", nil, nil, nil, 6), "This is player 1's split-screen game. | Close it and start both games with Split screen.cmd.")
-eq("opened by hand, not said at once", said(1, "ok", nil, nil, nil, 1), "") eq("no save folder comes first", said(1, "bad", nil, nil, nil, 6):match("^[^|]+"), "This game can't reach its split-screen saves. Nothing will be saved. ")
+eq("opened by hand", said(1, "ok", nil, nil, nil, 6), "This is player 1's split-screen game. | Close it and add player 2 in player 1's Co-op lobby.")
+eq("opened by hand, not said at once", said(1, "ok", nil, nil, nil, 1), "") eq("no save folder comes first", said(1, "bad", nil, nil, nil, 6):match("^[^|]+"), "This game can't reach player 2's saves. Nothing will be saved. ")
 if #bad > 0 then return "FAIL " .. #bad .. "/" .. n .. ": " .. table.concat(bad, "; ") end
 return "PASS " .. n .. " checks"

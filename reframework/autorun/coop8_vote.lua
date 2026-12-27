@@ -48,6 +48,7 @@ local V = coop8_vote
 -- V.since: when the cutscene running here started; nil: none; V.host: the host's rule as heard
 local function is_host() return coop8_enemies_is_host == nil or coop8_enemies_is_host() == true end
 function coop8_vote_rule_now()
+    if coop8_split_one_screen and coop8_split_one_screen() then return "anyone" end      -- (split screen: both see player 1's picture then, and only player 1 is heard)
     if is_host() then return coop8_vote_rule(coop8_skip_rule) end
     return coop8_vote_rule(V.host)
 end

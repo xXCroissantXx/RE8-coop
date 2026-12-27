@@ -41,6 +41,14 @@ for _, c in ipairs({ { "all", true, true }, { "all", false, false }, { "anyone",
 end
 -- a clock that starts again (a reload) never locks it
 count("clock back", { since = 100, mine = true, theirs = { [1] = "out" } }, { 1 }, 3, 1, 1)
+-- split screen, one picture for both: player 1's Skip counts for the two of them (player 2's game doesn't hear its player then)
+do
+    local one, host, rule = coop8_split_one_screen, coop8_enemies_is_host, coop8_skip_rule
+    coop8_enemies_is_host, coop8_skip_rule = function() return true end, "all"
+    coop8_split_one_screen = function() return true end eq("one picture for both", coop8_vote_rule_now(), "anyone")
+    coop8_split_one_screen = function() return false end eq("a screen each", coop8_vote_rule_now(), "all")
+    coop8_split_one_screen, coop8_enemies_is_host, coop8_skip_rule = one, host, rule
+end
 -- what is said
 eq("said ours", coop8_vote_text(1, 2, nil), "You voted to skip (1 of 2)")
 eq("said theirs", coop8_vote_text(1, 2, "Alex"), "Alex wants to skip (1 of 2). Press Skip to agree.")

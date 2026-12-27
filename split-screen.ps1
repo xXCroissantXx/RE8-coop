@@ -1,40 +1,33 @@
-# split-screen.ps1: village-coop's split screen. Two players on one PC, each with half the screen, their own controls and
-# their own saves. Double-click "Split screen.cmd" in the unzipped folder: it opens this script's window.
+# split-screen.ps1: village-coop's helper for split screen (a second player on this PC, added in the Co-op lobby).
 #
-# What it does when you press Start:
-#   1. Makes (the first time) or updates one private copy of the game per player, beside the game: "... - split screen
-#      player 1" and "... player 2". The game's big files are hard links, so they take no extra space; the settings and
-#      the reframework folder are real copies, about 250 MB each. A copy has a marker file, village-coop-split-copy.txt:
-#      a folder without it is never touched.
-#   2. The first time, copies your normal saves to split screen's own save folder (win64_save_split1; player 2 gets only
-#      the settings and unlocks) and tells Steam about the copied files, or the game wouldn't list them.
-#   3. Starts both games and puts each in its half.
-# Your normal saves (win64_save) and your game folder are only read, never written.
+# Player 1's game starts it, hidden, and it ends with that game. The two pass each other notes in the game's reframework\data folder:
+# coop8_split_want.txt (what player 1 asked for) and coop8_split_helper.txt (what the helper is doing). It:
+#   1. Makes (the first time) or updates a private copy of the game for player 2, beside the game: "... - split screen player 2". The game's big
+#      files are hard links, so they take no extra space; the settings and the reframework folder are real copies, about 250 MB. The copy has a
+#      marker file, village-coop-split-copy.txt: a folder without it is never touched.
+#   2. The first time, gives player 2 the settings and unlocks from player 1's saves (one file, into player 2's own save folder,
+#      win64_save_split2) and tells Steam about it, or the game wouldn't see it.
+#   3. Starts and closes player 2's game, and puts both games' windows in their halves.
+# Player 1's game is never started, closed or changed, and its folder and normal saves (win64_save) are only read.
 #
 # The copy rules, the windows' places and handing copied saves to Steam are done as in kingkiller1195's re7mp
 # (github.com/kingkiller1195/re7mp, MIT; see THIRD-PARTY.txt).
 #
-# Options: -GameDir <folder with re8.exe>. For the installer and the tests: -NoWindow -Do <prepare|saves|check|remove|steam|
-# rects|name|play|choices|room>, -Again, -Inputs, -Layout, -Bounds, -Name, -TestRemote <folder> (in place of Steam's folder with the saves:
-# Steam is then never told anything), -TestFacts <what is running, in place of looking>.
+# -Do serve -GameDir <folder with re8.exe> -GamePid <player 1's game>: the helper. -Do remove: takes player 2's copy away (Uninstall.cmd).
+# For the tests: -Do <prepare|saves|check|steam|rects|name|user>, -Inputs, -Layout, -Bounds, -Name, -TestRemote <folder> (in place of Steam's
+# folder with the saves: Steam is then never told anything), -TestFacts <what is there, in place of looking>.
 
 param(
-    [string]$GameDir = "",
-    [switch]$NoWindow,
     [string]$Do = "",
-    [switch]$Again,
+    [string]$GameDir = "",
+    [int]$GamePid = 0,
     [string]$Inputs = "keyboard,pad",
     [string]$Layout = "stacked",
     [string]$Bounds = "",
     [string]$Name = "",
     [string]$TestRemote = "",
     [string]$TestFacts = "",
-    [string]$TestSteamPath = "",
-    [string]$Steps = "",
-    [int]$Fps = 60,
-    [switch]$Light,
-    [string]$TestChoices = "",
-    [string]$TestPicture = ""
+    [string]$TestSteamPath = ""
 )
 $ErrorActionPreference = "Stop"
 $GameFolderName = "Resident Evil Village BIOHAZARD VILLAGE"
@@ -42,9 +35,7 @@ $AppId = "1196590"
 $Marker = "village-coop-split-copy.txt"
 $Manifest = "village-coop-split-files.txt"
 $SteamList = "village-coop-split-steam.txt"        # copied saves Steam hasn't been told about yet
-$CopyMark = "village-coop-split-copying.txt"      # there while saves are being copied: found at a start, the copying broke off
 $OwnerFile = "village-coop-split-account.txt"     # whose saves (Steam account number) the mod's notes in this copy belong to
-$BackupDir = "split-screen save backups"
 $Utf8 = New-Object Text.UTF8Encoding $false
 # A plain sentence for the player: shown as it is
 class SplitError : Exception { SplitError([string]$m) : base($m) {} }
@@ -117,21 +108,24 @@ function Find-Game {
 # (Windows' registry gives a number above 2^31 as a negative one)
 function Get-UserNumber($v) { return ([int64]$v -band 0xFFFFFFFFL) }
 function Get-CopyDir($n) { return (Join-Path (Split-Path -Parent $script:Game) "$(Split-Path -Leaf $script:Game) - split screen player $n") }
-# What is running and possible now: steam, user (the signed-in account's number), re8 (how many), links
+# What is there and possible now: steam, user (the signed-in account's number), links
 function Get-Facts {
-    $f = @{ steam = 0; user = 0; re8 = 0; links = 1 }
+    $f = @{ steam = 0; user = 0; links = 1 }
     if ($TestFacts) { foreach ($kv in $TestFacts.Split(';')) { $k, $v = $kv.Split('='); $f[$k] = [int64]$v }; return $f }
     $ap = Get-ItemProperty "HKCU:\Software\Valve\Steam\ActiveProcess" -ErrorAction SilentlyContinue
     if ($ap -and $ap.pid -and (Get-Process -Id $ap.pid -ErrorAction SilentlyContinue)) { $f.steam = 1; $f.user = Get-UserNumber $ap.ActiveUser }
-    $f.re8 = @(Get-Process re8 -ErrorAction SilentlyContinue).Count
     $root = [IO.Path]::GetPathRoot($script:Game)
     if ($root -match '^[A-Za-z]:') { $f.links = [int]((New-Object IO.DriveInfo $root).DriveFormat -eq "NTFS") } else { $f.links = 0 }
     return $f
 }
+function Get-Second {      # player 2's game, if it's open
+    $exe = Join-Path (Get-CopyDir 2) "re8.exe"
+    return (Get-Process re8 -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path -ieq $exe } | Select-Object -First 1)
+}
 function Get-Remote {      # Steam's folder with this game's saves, for the account signed in
     if ($TestRemote) { return $TestRemote }
     $steam = Get-SteamPath; $f = Get-Facts
-    if (-not $steam -or -not $f.steam -or -not $f.user) { Stop-With "Start Steam and sign in, then press Start." }
+    if (-not $steam -or -not $f.steam -or -not $f.user) { Stop-With "Steam isn't running, or nobody is signed in to it." }
     return (Join-Path $steam "userdata\$($f.user)\$AppId\remote")
 }
 function Test-Ours($dir, $n) {
@@ -139,17 +133,13 @@ function Test-Ours($dir, $n) {
     return (Test-Path -LiteralPath $m) -and ([IO.File]::ReadAllText($m).Trim() -eq "player=$n")
 }
 
-# ---- may it start? ---------------------------------------------------------------------------------------------------
-function Test-Ready($inputs) {      # stops with a sentence when split screen can't start now
+# ---- can it start? ---------------------------------------------------------------------------------------------------
+function Test-Ready($inputs) {      # stops with a sentence when player 2 can't be added now
     $f = Get-Facts
-    if (-not (Test-Path -LiteralPath (Join-Path $script:Game "reframework\autorun\coop8_split.lua")) -or -not (Test-Path -LiteralPath (Join-Path $script:Game "dinput8.dll"))) {
-        Stop-With "Install village-coop first: run Install.cmd in this folder, then press Start."
-    }
-    if (-not $f.steam) { Stop-With "Start Steam and sign in, then press Start." }
-    if (-not $f.user) { Stop-With "Steam is running, but nobody is signed in. Please sign in, then press Start." }
-    if ($f.re8 -gt 0) { Stop-With "Resident Evil Village is already running. Close it, then press Start." }
-    if (-not $f.links) { Stop-With "The game is on a drive that can't share files between copies (it needs NTFS). Move the game to another drive in Steam, then press Start." }
-    if (@($inputs | Where-Object { $_ -eq "keyboard" }).Count -gt 1) { Stop-With "Only one player can use the keyboard and mouse. Pick a controller for the other." }
+    if (-not $f.steam) { Stop-With "Steam isn't running. Start it, and add player 2 again." }
+    if (-not $f.user) { Stop-With "Steam is running, but nobody is signed in to it." }
+    if (-not $f.links) { Stop-With "The game is on a drive that can't share files between copies (it needs NTFS). Steam can move the game to another drive." }
+    if (@($inputs | Where-Object { $_ -eq "keyboard" }).Count -gt 1) { Stop-With "Only one player can use the keyboard and mouse." }
 }
 
 # ---- the copies ------------------------------------------------------------------------------------------------------
@@ -158,7 +148,7 @@ $SkipFiles = '^(re2_framework_log.*|reframework_crash.*|reframework_accessed_fil
 # The copy's own from its first start on: settings outside reframework\, which the game, REFramework or another mod may write (a link
 # would write into the real game folder)
 $OwnFiles = '\.(ini|txt|cache|json|cfg|log|toml|xml)$'
-# The mod's notes that belong to player 1's saves: they are copied when the saves are
+# The mod's notes that belong to player 2's saves
 $SaveNotes = '^coop8_(kit.*|coopsaves.*|coopsave_.*|hostworld|place)\.(txt|json)$'
 
 # A name taken away. A link shares "read-only" with the real game's file, which gets it back
@@ -204,7 +194,7 @@ function Update-Copy($n) {
     $src = $script:Game; $dst = Get-CopyDir $n
     if ((Test-Path -LiteralPath $dst) -and -not (Test-Ours $dst $n)) {
         if (@(Get-ChildItem -LiteralPath $dst -Force).Count) {
-            Stop-With "There is already a folder named `"$(Split-Path -Leaf $dst)`" that isn't village-coop's (player $n's copy goes there). Rename or move it, then press Start."
+            Stop-With "There is already a folder named `"$(Split-Path -Leaf $dst)`" that isn't village-coop's (player $n's copy goes there). Rename or move it."
         }
     }
     [IO.Directory]::CreateDirectory($dst) | Out-Null
@@ -220,7 +210,7 @@ function Update-Copy($n) {
     foreach ($f in $all) {
         if ($script:Pump -and (++$i % 25) -eq 0) { & $script:Pump }
         $leaf = Split-Path -Leaf $f; $top = $f -notmatch '\\'
-        if (($top -and $leaf -match $SkipFiles) -or $f -match '^_storage_\\') { continue }
+        if (($top -and $leaf -match $SkipFiles) -or $f -match '^(_storage_|reframework\\village-coop)\\') { continue }      # (the second: this helper itself)
         $from = Join-Path $src $f; $to = Join-Path $dst $f
         if ($f -notmatch '^reframework\\' -and $f -match $OwnFiles) {
             if (-not (Test-Path -LiteralPath $to) -or [SplitFiles]::Same($from, $to)) { Copy-Same $from $to }
@@ -267,7 +257,7 @@ function Update-Copy($n) {
 }
 
 # ---- the saves -------------------------------------------------------------------------------------------------------
-function Test-SteamName($s) { return $s -cmatch '\Awin64_save_split[12]/data\d{2,3}(-1|Slot)?\.bin\z' }
+function Test-SteamName($s) { return $s -cmatch '\Awin64_save_split2/data\d{2,3}(-1|Slot)?\.bin\z' }
 function Get-Notes($n) { return @(Get-ChildItem -LiteralPath (Join-Path (Get-CopyDir $n) "reframework\data") -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $SaveNotes }) }
 # The notes lie in the copy, the saves in the Steam account's folder: when another account signs in, the notes are put away for the first
 # one and its own come back. (Every step can be done again: the owner is written only when all are put away.)
@@ -292,63 +282,35 @@ function Switch-Notes($n) {
         }
     }
 }
-function Copy-Saves([switch]$Again) {
-    if ((Get-Facts).re8 -gt 0) { Stop-With "Resident Evil Village is running. Close it first." }
-    $remote = Get-Remote; $normal = Join-Path $remote "win64_save"
-    $mine = @(if (Test-Path -LiteralPath $normal) { Get-ChildItem -LiteralPath $normal -Filter "data*.bin" -File })
-    if (-not $mine.Count) { Stop-With "No normal saves found. Start Resident Evil Village once by itself (as far as its main menu), close it, then press Start." }
-    $copy1 = Get-CopyDir 1; $todo = New-Object Collections.Generic.List[string]
-    $d1 = Join-Path $remote "win64_save_split1"; $d2 = Join-Path $remote "win64_save_split2"
-    $has = { param($d) (Test-Path -LiteralPath $d) -and @(Get-ChildItem -LiteralPath $d -Filter "data*.bin" -File).Count -gt 0 }
-    $old1 = & $has $d1; $mark = Join-Path $copy1 $CopyMark
-    $broke = (Test-Path -LiteralPath $mark) -and [IO.File]::ReadAllText($mark).Trim() -eq [string](Get-Facts).user
-    Switch-Notes 1; Switch-Notes 2
-    if ($Again -or $broke -or -not $old1) {
-        $data = Join-Path $copy1 "reframework\data"; $from = Join-Path $script:Game "reframework\data"
-        $gone = @(if ($old1) { Get-ChildItem -LiteralPath $d1 -Filter "data*.bin" -File | Where-Object { (Test-SteamName "win64_save_split1/$($_.Name)") -and $mine.Name -notcontains $_.Name } })
-        if ($old1 -and -not $broke) {      # the ones it replaces are kept, the newest five times
-            $root = Join-Path $copy1 $BackupDir; $bak = Join-Path $root ([DateTime]::Now.ToString("yyyy-MM-dd HH-mm-ss"))
-            [IO.Directory]::CreateDirectory((Join-Path $bak "win64_save_split1")) | Out-Null; [IO.Directory]::CreateDirectory((Join-Path $bak "notes")) | Out-Null
-            foreach ($f in Get-ChildItem -LiteralPath $d1 -File) { [IO.File]::Copy($f.FullName, (Join-Path $bak "win64_save_split1\$($f.Name)"), $true) }
-            foreach ($f in Get-Notes 1) { [IO.File]::Copy($f.FullName, (Join-Path $bak "notes\$($f.Name)"), $true) }
-            $olds = @(Get-ChildItem -LiteralPath $root -Directory | Sort-Object Name)
-            for ($i = 0; $i -lt $olds.Count - 5; $i++) { Remove-Item -LiteralPath $olds[$i].FullName -Recurse -Force }
-        }
-        # what Steam is to be told, and that copying has begun, are written first: broken off, the next start does all of it again
-        $tell = @($gone | ForEach-Object { "-win64_save_split1/$($_.Name)" }) + @($mine | ForEach-Object { "+win64_save_split1/$($_.Name)" })
-        [IO.File]::AppendAllText((Join-Path $copy1 $SteamList), (($tell -join "`n") + "`n"), $Utf8)
-        [IO.File]::WriteAllText($mark, [string](Get-Facts).user, $Utf8)
-        foreach ($f in $gone) { Set-Writable $f.FullName; [IO.File]::Delete($f.FullName) }
-        foreach ($f in Get-Notes 1) { Set-Writable $f.FullName; [IO.File]::Delete($f.FullName) }
-        foreach ($f in @(Get-ChildItem -LiteralPath $from -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $SaveNotes })) { Copy-Own $f.FullName (Join-Path $data $f.Name) }
-        [IO.Directory]::CreateDirectory($d1) | Out-Null
-        foreach ($f in $mine) { Copy-Own $f.FullName (Join-Path $d1 $f.Name) }
-        [IO.File]::Delete($mark)
-    }
-    if (-not (& $has $d2)) {
-        $sys = @($mine | Where-Object { $_.Name -eq "data00-1.bin" })
-        if ($sys.Count) {
-            [IO.Directory]::CreateDirectory($d2) | Out-Null
-            Copy-Own $sys[0].FullName (Join-Path $d2 "data00-1.bin"); $todo.Add("+win64_save_split2/data00-1.bin")
-        }
-    }
-    if ($todo.Count) { [IO.File]::AppendAllText((Join-Path $copy1 $SteamList), (($todo -join "`n") + "`n"), $Utf8) }
+# Player 2 begins with player 1's settings and unlocks (the system file), once; everything else is their own from the start
+function Copy-Saves {
+    if (Get-Second) { Stop-With "Player 2's game is still open." }
+    $remote = Get-Remote; $to = Join-Path $remote "win64_save_split2"; $sys = Join-Path $remote "win64_save\data00-1.bin"
+    Switch-Notes 2
+    if ((Test-Path -LiteralPath $to) -and @(Get-ChildItem -LiteralPath $to -Filter "data*.bin" -File).Count) { return }
+    if (-not (Test-Path -LiteralPath $sys)) { return }
+    [IO.Directory]::CreateDirectory($to) | Out-Null
+    # (Steam's list first, and the file under another name until it's whole: broken off, the next start does it again)
+    [IO.File]::WriteAllText((Join-Path (Get-CopyDir 2) $SteamList), "+win64_save_split2/data00-1.bin`n", $Utf8)
+    $new = Join-Path $to "new-00-1.tmp"
+    Copy-Own $sys $new; [IO.File]::Move($new, (Join-Path $to "data00-1.bin"))
 }
-# The game lists what Steam knows, not what is on the disk: each copied save is given to Steam once, the same bytes. In a process of its
-# own, so Steam shows the game as running only that long. Only names in the two split-screen folders ever go there.
+# The game lists what Steam knows, not what is on the disk: the copied file is given to Steam once, the same bytes. In a process of its
+# own, so that it lets go of Steam again. Only names in player 2's folder ever go there.
 function Register-SteamFiles {
     if ($TestRemote) { return }
-    $list = Join-Path (Get-CopyDir 1) $SteamList
+    $list = Join-Path (Get-CopyDir 2) $SteamList
     if (-not (Test-Path -LiteralPath $list)) { return }
-    $p = Start-Process powershell -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -NoWindow -Do steam -GameDir `"$script:Game`"" -WindowStyle Hidden -PassThru
-    if (-not $p.WaitForExit(60000)) { $p.Kill(); Stop-With "Steam didn't answer about the copied saves. Restart Steam, then press Start." }
-    if (Test-Path -LiteralPath $list) { Stop-With "Steam didn't take the copied saves. Restart Steam, then press Start." }
+    $p = Start-Process powershell -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Do steam -GameDir `"$script:Game`"" -WindowStyle Hidden -PassThru
+    for ($i = 0; $i -lt 600 -and -not $p.WaitForExit(100); $i++) { if ($script:Pump) { & $script:Pump } }
+    if (-not $p.HasExited) { $p.Kill(); Stop-With "Steam didn't answer about player 2's saves. Restarting Steam may help." }
+    if (Test-Path -LiteralPath $list) { Stop-With "Steam didn't take player 2's saves. Restarting Steam may help." }
 }
 function Invoke-SteamFiles {      # (in that process)
-    if ((Get-Facts).re8 -gt 0) { exit 1 }
-    $list = Join-Path (Get-CopyDir 1) $SteamList; $remote = Get-Remote
+    if (Get-Second) { exit 1 }
+    $list = Join-Path (Get-CopyDir 2) $SteamList; $remote = Get-Remote
     $env:SteamAppId = $AppId; $env:SteamGameId = $AppId
-    $dll = (Join-Path (Get-CopyDir 1) "steam_api64.dll")
+    $dll = (Join-Path (Get-CopyDir 2) "steam_api64.dll")
     Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
@@ -393,42 +355,36 @@ public static class SplitSteam
 }
 
 # ---- taking the copies away (Uninstall.cmd) --------------------------------------------------------------------------
-function Remove-Copies {
-    foreach ($p in Get-Process re8 -ErrorAction SilentlyContinue) {
-        if ($p.Path -and ((Get-CopyDir 1), (Get-CopyDir 2)) -contains (Split-Path -Parent $p.Path)) { Stop-With "Split screen's games are still open. Close them and run this again." }
+function Remove-Copy {
+    $dst = Get-CopyDir 2
+    if (-not (Test-Path -LiteralPath $dst) -or -not (Test-Ours $dst 2)) { return }
+    if (Get-Second) { Stop-With "Player 2's game is still open. Close it and run this again." }
+    Remove-Name (Join-Path $dst "re8.exe") (Join-Path $script:Game "re8.exe")      # first: what is left can't be opened
+    foreach ($f in [SplitFiles]::Walk($dst, $false)) {
+        if ($f -eq $Marker -or $f -match '^reframework\\data\\') { continue }
+        Remove-Name (Join-Path $dst $f) (Join-Path $script:Game $f)
     }
-    $any = $false
-    foreach ($n in 1, 2) {
-        $dst = Get-CopyDir $n
-        if (-not (Test-Path -LiteralPath $dst) -or -not (Test-Ours $dst $n)) { continue }
-        $any = $true
-        Remove-Name (Join-Path $dst "re8.exe") (Join-Path $script:Game "re8.exe")      # first: what is left can't be opened
-        foreach ($f in [SplitFiles]::Walk($dst, $false)) {
-            if ($f -eq $Marker -or $f -match '^reframework\\data\\' -or $f.StartsWith("$BackupDir\")) { continue }
-            Remove-Name (Join-Path $dst $f) (Join-Path $script:Game $f)
-        }
-        $dirs = @(Get-ChildItem -LiteralPath $dst -Directory -Recurse | Sort-Object { $_.FullName.Length } -Descending)
-        foreach ($d in $dirs) { if (-not @(Get-ChildItem -LiteralPath $d.FullName -Force).Count) { [IO.Directory]::Delete($d.FullName) } }
-        Write-Host "Removed split screen's copy of the game for player $n. Its notes stay in: $dst"
-    }
-    if ($any) {
-        $where = $null; try { $where = Get-Remote } catch { }
-        Write-Host "The split-screen saves stay too: win64_save_split1 and win64_save_split2$(if ($where) { " in $where" } else { ", in Steam's folder with your saves" })."
-    }
+    $dirs = @(Get-ChildItem -LiteralPath $dst -Directory -Recurse | Sort-Object { $_.FullName.Length } -Descending)
+    foreach ($d in $dirs) { if (-not @(Get-ChildItem -LiteralPath $d.FullName -Force).Count) { [IO.Directory]::Delete($d.FullName) } }
+    Write-Host "Removed split screen's copy of the game for player 2. Its notes stay in: $dst"
+    $where = $null; try { $where = Get-Remote } catch { }
+    Write-Host "Player 2's saves stay too: win64_save_split2$(if ($where) { " in $where" } else { ", in Steam's folder with your saves" })."
 }
 
 # ---- the windows' places ---------------------------------------------------------------------------------------------
-function Get-Monitors {      # each one's x, y, width, height, the main one first
-    Add-Type -AssemblyName System.Windows.Forms
-    foreach ($s in ([Windows.Forms.Screen]::AllScreens | Sort-Object { -not $_.Primary }, DeviceName)) { , @($s.Bounds.X, $s.Bounds.Y, $s.Bounds.Width, $s.Bounds.Height) }
+function Get-Monitors($h) {      # each one's x, y, width, height, the one with this window first
+    $on = [Windows.Forms.Screen]::FromHandle($h).DeviceName
+    foreach ($s in ([Windows.Forms.Screen]::AllScreens | Sort-Object { $_.DeviceName -ne $on }, { -not $_.Primary }, DeviceName)) { , @($s.Bounds.X, $s.Bounds.Y, $s.Bounds.Width, $s.Bounds.Height) }
 }
 function Get-Rects($layout, $b) {      # $b: the monitors' bounds, each x, y, width, height -> player 1's and player 2's
     $x, $y, $w, $h = $b[0]
-    if ($layout -eq "monitors") { return @($b[0], $b[1]) }
+    if ($layout -eq "monitors" -and $b.Count -gt 1) { return @($b[0], $b[1]) }
     if ($layout -eq "side") { $a = [Math]::Floor($w / 2); return @(@($x, $y, $a, $h), @(($x + $a), $y, ($w - $a), $h)) }
     $a = [Math]::Floor($h / 2)
     return @(@($x, $y, $w, $a), @($x, ($y + $a), $w, ($h - $a)))
 }
+
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 
 # ---- the two games ---------------------------------------------------------------------------------------------------
 Add-Type -TypeDefinition @'
@@ -494,6 +450,14 @@ public static class SplitWin
         SetWindowPos(h, IntPtr.Zero, x, y, w, hh, 0x4000 | 0x10 | 0x4 | 0x200 | 0x20);
         return true;
     }
+    // player 1's window let go of: it can take the keyboard, and isn't over everything
+    public static void Free(IntPtr h)
+    {
+        if (h == IntPtr.Zero) return;
+        long ex = GetLong(h, -20).ToInt64();
+        if ((ex & NoActivate) != 0) SetLong(h, -20, new IntPtr(ex & ~NoActivate));
+        Top(h, false);
+    }
     // over the taskbar and everything, or back behind the program now in front
     public static void Top(IntPtr h, bool on)
     {
@@ -503,8 +467,14 @@ public static class SplitWin
         IntPtr fg = GetForegroundWindow();
         if (!on && fg != IntPtr.Zero && fg != h) SetWindowPos(h, fg, 0, 0, 0, 0, f);
     }
-    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int how);
-    public static void ShowQuietly(IntPtr h, int x, int y) { ShowWindow(h, 4); SetWindowPos(h, IntPtr.Zero, x, y, 0, 0, 0x4000 | 0x1 | 0x4 | 0x10); }      // (without taking the keyboard)
+    // a over b, both where and as large as they are
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint next);
+    public static void Over(IntPtr a, IntPtr b)
+    {
+        IntPtr h = GetWindow(a, 2);
+        for (int n = 0; h != IntPtr.Zero && h != b && n < 1000; n++) h = GetWindow(h, 2);
+        if (h != b) SetWindowPos(b, a, 0, 0, 0, 0, 0x4000 | 0x1 | 0x2 | 0x10 | 0x200);
+    }
     [StructLayout(LayoutKind.Sequential)] struct Mem { public uint len, load; public ulong a, b, c, commitFree, e, f, g; }
     [DllImport("kernel32.dll")] static extern bool GlobalMemoryStatusEx(ref Mem m);
     public static double FreeGB() { var m = new Mem(); m.len = 64; return GlobalMemoryStatusEx(ref m) ? m.commitFree / 1073741824.0 : 999; }      // memory and page file
@@ -519,37 +489,81 @@ public static class SplitWin
         if (a) AttachThreadInput(me, fg, false);
     }
 }
-'@
-$script:Players = @{}      # n -> @{ proc; since; ready }
-foreach ($n in 1, 2) { $script:Players[$n] = @{ proc = $null; since = 0; ready = $false } }
-$script:Phase = "idle"     # idle, starting, running, stopping
-$script:Msg = "Ready. Your normal saves and game folder stay as they are."
-$script:Queue = @(); $script:Opts = $null; $script:SaidAt = 0; $script:StopAt = $null; $script:FrontDone = $false
+// The dark window over player 2's half while their game starts. It never takes the keyboard, also not when it's clicked
+public class SplitCover : System.Windows.Forms.Form
+{
+    public System.Windows.Forms.Label Say = new System.Windows.Forms.Label();
+    public SplitCover()
+    {
+        FormBorderStyle = System.Windows.Forms.FormBorderStyle.None; StartPosition = System.Windows.Forms.FormStartPosition.Manual; ShowInTaskbar = false;
+        BackColor = System.Drawing.Color.Black; Text = "Village split screen"; AutoScaleMode = System.Windows.Forms.AutoScaleMode.None;
+        Say.Dock = System.Windows.Forms.DockStyle.Fill; Say.TextAlign = System.Drawing.ContentAlignment.MiddleCenter; Say.ForeColor = System.Drawing.Color.FromArgb(210, 210, 210);
+        Controls.Add(Say);
+    }
+    protected override bool ShowWithoutActivation { get { return true; } }
+    protected override System.Windows.Forms.CreateParams CreateParams { get { var p = base.CreateParams; p.ExStyle |= 0x08000000 | 0x80; return p; } }
+    public void Put(int x, int y, int w, int h, string text)
+    {
+        if (Bounds != new System.Drawing.Rectangle(x, y, w, h)) { Bounds = new System.Drawing.Rectangle(x, y, w, h); Say.Font = new System.Drawing.Font("Segoe UI", Math.Max(10, h / 32), System.Drawing.GraphicsUnit.Pixel); }
+        if (Say.Text != text) Say.Text = text;
+        if (!Visible) Show();
+    }
+}
+'@ -ReferencedAssemblies System.Windows.Forms, System.Drawing
+function Get-Unix { return [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() }
 # REFramework writes its log as soon as the game opens: without that the mod isn't in it at all. Its first start may take minutes
 # (its log goes on then, with one pause of 25 s on a fast PC, measured); once the mod's scripts run, coop8_split.lua answers within seconds
-$script:LogFor = 60; $script:QuietFor = 180; $script:ReadyFor = 900; $script:CloseFor = 10
-if ($TestFacts -match '(^|;)wait=(\d+)') { $script:LogFor = [int]$Matches[2] }
-if ($TestFacts -match '(^|;)quiet=(\d+)') { $script:QuietFor = [int]$Matches[2] }
-if ($TestFacts -match '(^|;)ready=(\d+)') { $script:ReadyFor = [int]$Matches[2] }
-if ($TestFacts -match '(^|;)close=(\d+)') { $script:CloseFor = [int]$Matches[2] }
-function Get-Unix { return [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() }
-function Test-Alive($n) { $p = $script:Players[$n].proc; return ($null -ne $p -and -not $p.HasExited) }
-function Write-Settings($n) {      # what coop8_split.lua in that copy reads
-    $o = $script:Opts
-    $t = "v=1`nplayer=$n`nplayers=2`ninputs=$($o.inputs -join ',')`nfps=$($o.fps)`nlight=$([int][bool]$o.light)`nsound=$($o.sound)`ntime=$(Get-Unix)`nend=1`n"
-    $p = Join-Path (Get-CopyDir $n) "reframework\data\coop8_split.txt"
-    try { [IO.File]::WriteAllText($p, $t, $Utf8) } catch [IO.IOException] { }      # (being read just then: the next one, 5 s later)
-}
-function Read-Status($n) {      # what that game says back, or nothing
-    $p = Join-Path (Get-CopyDir $n) "reframework\data\coop8_split_status.txt"
+$script:Times = @{ wait = 60; quiet = 180; ready = 900; close = 10; gone = 10 }
+if ($TestFacts) { foreach ($kv in $TestFacts.Split(';')) { $k, $v = $kv.Split('='); if ($script:Times.ContainsKey($k)) { $script:Times[$k] = [int]$v } } }
+$script:Two = @{ proc = $null; since = 0; ready = $false }      # player 2's game
+$script:OursAt = 0        # (when one of the two games was last in front)
+$script:Shown = 0         # (0 split, 1 player 1's game whole: what it was before player 2's was)
+$script:LookedAt = 0      # (for its crash tool)
+$script:Want = @{ want = ""; id = ""; half = "0"; show = 0; inputs = @("keyboard", "pad"); layout = "stacked"; fps = 60; light = 0 }
+$script:Phase = "idle"      # idle, copying, starting, running, closed (by itself), failed
+$script:Msg = ""; $script:Id = "0"; $script:Told = ""; $script:ToldAt = 0; $script:SaidAt = 0; $script:CloseAt = $null; $script:FrontDone = $false; $script:Cover = $null
+function Test-Two { return ($null -ne $script:Two.proc -and -not $script:Two.proc.HasExited) }
+function Get-NotePath($name) { return (Join-Path $script:Game "reframework\data\coop8_split_$name.txt") }
+function Read-Note($path) {      # "key=value" lines, whole ("end=1"), or nothing: read while it's being written, the next look has it
     $o = @{}
-    try { foreach ($l in ([IO.File]::ReadAllText($p) -split "`n")) { $k, $v = $l.Trim() -split '=', 2; if ($k) { $o[$k] = $v } } } catch [IO.IOException] { }
-    if ($o["end"] -ne "1" -or $o["player"] -ne "$n") { return @{} }
+    try {
+        $f = New-Object IO.FileStream $path, "Open", "Read", "ReadWrite, Delete"
+        try { $text = (New-Object IO.StreamReader $f).ReadToEnd() } finally { $f.Dispose() }
+        foreach ($l in ($text -split "`n")) { $k, $v = $l.Trim() -split '=', 2; if ($k) { $o[$k] = $v } }
+    } catch [IO.IOException] { }
+    if ($o["end"] -ne "1") { return @{} }
     return $o
 }
-# Is there no hope left that the mod starts in this game? (Without it that is an ordinary game, on the normal saves: never left open long)
-function Test-Hopeless($n, $now) {
-    $p = $script:Players[$n]; $f = New-Object IO.FileInfo (Join-Path (Get-CopyDir $n) "re2_framework_log.txt")
+$script:Born = [DateTime]::UtcNow
+function Read-Want {
+    # (one from an earlier evening doesn't count: player 1's game writes it anew just before it starts the helper)
+    $f = New-Object IO.FileInfo (Get-NotePath "want")
+    if (-not $f.Exists -or ($script:Born - $f.LastWriteTimeUtc).TotalSeconds -gt 20) { return }
+    $o = Read-Note $f.FullName
+    if ($o["v"] -ne "1" -or "look", "two", "one" -cnotcontains $o["want"] -or $o["id"] -notmatch '^\d{1,15}$') { return }
+    $in = @("$($o["inputs"])".Split(',') | Where-Object { "keyboard", "pad" -ccontains $_ })
+    if ($in.Count -ne 2) { $in = @("keyboard", "pad") }
+    $fps = 60; if ($o["fps"] -match '^\d{1,3}$') { $fps = [int]$o["fps"] }
+    $lay = if ("stacked", "side", "monitors" -ccontains $o["layout"]) { $o["layout"] } else { "stacked" }
+    $show = if ("1", "2" -ccontains $o["show"]) { [int]$o["show"] } else { 0 }
+    $script:Want = @{ want = $o["want"]; id = $o["id"]; half = $o["half"]; show = $show; inputs = $in; layout = $lay; fps = $fps; light = [int]($o["light"] -eq "1") }
+}
+function Say-State {      # what the lobby shows: written when it changed, and every second
+    $t = "v=1`nid=$($script:Id)`nphase=$($script:Phase)`nmsg=$($script:Msg)`nmonitors=$([Windows.Forms.Screen]::AllScreens.Count)`ngame=$GamePid`n"
+    $now = Get-Unix
+    if ($t -eq $script:Told -and $now -eq $script:ToldAt) { return }
+    $room = [SplitWin]::FreeGB().ToString("0", [Globalization.CultureInfo]::InvariantCulture)
+    try { [IO.File]::WriteAllText((Get-NotePath "helper"), "${t}room=$room`ntime=$now`nend=1`n", $Utf8); $script:Told = $t; $script:ToldAt = $now } catch [IO.IOException] { }
+}
+function Set-Phase($phase, $msg) { $script:Phase = $phase; $script:Msg = $msg; Say-State }
+function Write-Settings {      # what coop8_split.lua in player 2's copy reads
+    $o = $script:Want
+    $t = "v=1`nplayer=2`nplayers=2`ninputs=$($o.inputs -join ',')`nfps=$($o.fps)`nlight=$($o.light)`nsound=p1`ntime=$(Get-Unix)`nend=1`n"
+    try { [IO.File]::WriteAllText((Join-Path (Get-CopyDir 2) "reframework\data\coop8_split.txt"), $t, $Utf8) } catch [IO.IOException] { }      # (being read just then: the next one, 5 s later)
+}
+# Is there no hope left that the mod starts in player 2's game? (Without it that is an ordinary game, on the normal saves: never left open long)
+function Test-Hopeless($now) {
+    $p = $script:Two; $f = New-Object IO.FileInfo (Join-Path (Get-CopyDir 2) "re2_framework_log.txt")
     if ($f.Exists -and [DateTimeOffset]::new($f.LastWriteTimeUtc).ToUnixTimeSeconds() -ge $p.since) {
         try {
             $r = New-Object IO.FileStream $f.FullName, "Open", "Read", "ReadWrite, Delete"
@@ -561,345 +575,207 @@ function Test-Hopeless($n, $now) {
             } finally { $r.Dispose() }
         } catch [IO.IOException] { }
     }
-    if (-not $p.logAt) { return ($now - $p.since -ge $script:LogFor) }
-    if ($p.scriptsAt) { return ($now - $p.scriptsAt -ge $script:LogFor) }
-    return ($now - $p.logAt -ge $script:QuietFor -or $now - $p.since -ge $script:ReadyFor)
+    if (-not $p.logAt) { return ($now - $p.since -ge $script:Times.wait) }
+    if ($p.scriptsAt) { return ($now - $p.scriptsAt -ge $script:Times.wait) }
+    return ($now - $p.logAt -ge $script:Times.quiet -or $now - $p.since -ge $script:Times.ready)
 }
-function Find-Running {      # games of ours still open from before (the launcher was closed)
-    foreach ($n in 1, 2) {
-        $exe = Join-Path (Get-CopyDir $n) "re8.exe"
-        $p = Get-Process re8 -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path -ieq $exe } | Select-Object -First 1
-        if ($p) { $script:Players[$n] = @{ proc = $p; since = 0; ready = $true }; $script:Phase = "running"; $script:Msg = "Both games are running." }
+# Has player 2's game crashed? The game's own crash tool is open then, started by it, and the stopped game stays until that is closed
+function Test-Crashed($now) {
+    if ($now - $script:LookedAt -lt 2) { return $false }
+    $script:LookedAt = $now; $exe = Join-Path (Get-CopyDir 2) "CrashReport.exe"
+    foreach ($p in [Diagnostics.Process]::GetProcessesByName("CrashReport")) {
+        try { if ($p.MainModule.FileName -ieq $exe -and $p.StartTime -gt $script:Two.proc.StartTime) { return $true } } catch { } finally { $p.Dispose() }
     }
-    if ($script:Phase -eq "running") {
-        foreach ($n in 1, 2) { if (-not (Test-Alive $n)) { $script:Msg = "Player $n's game has closed. Start opens it again." } }
-    }
+    return $false
 }
-function Start-Player($n) {
-    $dir = Get-CopyDir $n
-    Write-Settings $n
+function Start-Two {
+    $dir = Get-CopyDir 2
+    Write-Settings
     Remove-Item -LiteralPath (Join-Path $dir "reframework\data\coop8_split_status.txt") -Force -ErrorAction SilentlyContinue
     $i = New-Object Diagnostics.ProcessStartInfo (Join-Path $dir "re8.exe")
     $i.WorkingDirectory = $dir; $i.UseShellExecute = $false
     $i.EnvironmentVariables["SteamAppId"] = $AppId; $i.EnvironmentVariables["SteamGameId"] = $AppId
-    $script:Players[$n] = @{ proc = [Diagnostics.Process]::Start($i); since = (Get-Unix); ready = $false; logSize = 0; logAt = 0; scriptsAt = 0 }
-    $script:Msg = "Starting player $n's game..."
+    $script:Two = @{ proc = [Diagnostics.Process]::Start($i); since = (Get-Unix); ready = $false; logSize = 0; logAt = 0; scriptsAt = 0 }
+    $script:FrontDone = $false
 }
-# Everything before the games open. $tell: called between the steps, with a sentence (the window shows it)
-function Start-Games($opts, $tell) {
-    $missing = @(foreach ($n in 1, 2) { if (-not (Test-Alive $n)) { $n } })
-    if (-not $missing.Count) { return }
-    if (@($opts.inputs | Where-Object { $_ -eq "keyboard" }).Count -gt 1) { Stop-With "Only one player can use the keyboard and mouse. Pick a controller for the other." }
-    $script:Opts = $opts
-    if ($missing.Count -eq 2) {
-        Test-Ready $opts.inputs
-        $first = -not (Test-Path -LiteralPath (Join-Path (Get-CopyDir 2) $Marker))
-        foreach ($n in 1, 2) { & $tell $(if ($first) { "Making player $n's copy of the game (only the first time)..." } else { "Getting player $n's game ready..." }); Update-Copy $n }
-        & $tell "Checking the saves..."
-        Copy-Saves; Register-SteamFiles
-    }
-    $script:Queue = $missing; $script:Phase = "starting"; $script:StopAt = $null; $script:FrontDone = $false
-}
-function Stop-Games {
-    $script:Queue = @()
-    foreach ($n in 1, 2) { if (Test-Alive $n) { $h = [SplitWin]::Biggest($script:Players[$n].proc.Id); if ($h -ne [IntPtr]::Zero) { [SplitWin]::Close($h) } } }
-    $script:StopAt = Get-Unix; $script:Phase = "stopping"; $script:Msg = "Closing both games..."
-}
-# Four times a second: who is there, whose turn it is to start, the windows in their places, the settings kept fresh
-function Step-Games($rects, $mine) {
+function Close-Two {      # asked to close; after a while ended. -> is it gone
+    if (-not (Test-Two)) { $script:Two.proc = $null; $script:CloseAt = $null; return $true }
     $now = Get-Unix
-    foreach ($n in 1, 2) {
-        $p = $script:Players[$n]
-        if ($null -ne $p.proc -and $p.proc.HasExited) {
-            $p.proc = $null
-            if ($script:Phase -ne "stopping") {
-                $script:Msg = if ($p.ready) { "Player $n's game has closed. Start opens it again." } else { "Player $n's game closed while starting. Press Start to try again." }
-                if (-not $p.ready) { $script:Queue = @() }
-            }
-        }
+    if ($null -eq $script:CloseAt) {
+        $script:CloseAt = $now
+        $h = [SplitWin]::Biggest($script:Two.proc.Id)
+        if ($h -ne [IntPtr]::Zero) { [SplitWin]::Close($h) } else { try { $script:Two.proc.Kill() } catch { } }
+    } elseif ($now - $script:CloseAt -ge $script:Times.close) { try { $script:Two.proc.Kill() } catch { } }
+    return $false
+}
+function Get-Places($h1) {      # player 1's and player 2's half, on the monitor player 1's game is on, and all of that monitor
+    $b = @(if ($Bounds) { @(foreach ($m in $Bounds.Split(';')) { , @($m.Split(',') | ForEach-Object { [int]$_ }) }) } else { @(Get-Monitors $h1 | ForEach-Object { , $_ }) })
+    return @(Get-Rects $script:Want.layout $b) + , $b[0]
+}
+function Set-Cover($show) {
+    if (-not $show) { if ($script:Cover) { $script:Cover.Dispose(); $script:Cover = $null }; return }
+    if (-not $script:Cover) { $script:Cover = New-Object SplitCover }
+    $r = $script:Places[1]
+    $script:Cover.Put($r[0], $r[1], $r[2], $r[3], "Player 2's game is starting`n`n$($script:Msg)")
+}
+# Player 1's window: in its half while that game says it's a window by now ("half": never while it still has the whole screen), else left alone
+function Step-Windows {
+    $h1 = [SplitWin]::Biggest($GamePid); $h2 = if (Test-Two) { [SplitWin]::Biggest($script:Two.proc.Id) } else { [IntPtr]::Zero }
+    $w = $script:Want; $on = $w.want -eq "two" -and "copying", "starting", "running" -contains $script:Phase
+    if (-not $on) { $script:Places = $null; Set-Cover $false }
+    elseif ($h1 -ne [IntPtr]::Zero -and ($null -eq $script:Places -or $script:PlacesFor -ne $w.layout)) { $script:Places = @(Get-Places $h1); $script:PlacesFor = $w.layout }
+    $front = [SplitWin]::FrontPid(); $ours = $front -eq $GamePid -or ((Test-Two) -and $front -eq $script:Two.proc.Id)
+    if ($ours) { $script:OursAt = Get-Unix }
+    $shared = $w.inputs -contains "keyboard"      # (a controller player's window can't take the keyboard from the other)
+    # split only while both play: else one of the games has the whole monitor (show, player 1's game decides) and the other stays under it, as large as it was
+    if ($on -and $w.half -eq "1" -and $script:Places) {
+        [int[]]$r = if ($w.show -eq 1 -or ($w.show -eq 2 -and $script:Shown -eq 1)) { $script:Places[2] } else { $script:Places[0] }; $script:HadOne = $true
+        [SplitWin]::Place($h1, $r[0], $r[1], $r[2], $r[3], ($shared -and $w.inputs[0] -eq "pad")) | Out-Null
+        if (-not $Bounds) { [SplitWin]::Top($h1, $ours) }      # (over the taskbar, unless another program is in front)
+    } elseif ($script:HadOne) {
+        $script:HadOne = $false; [SplitWin]::Free($h1)
+        # (one of the two was in front: player 1's is now. Full screen comes back only in the game that is in front)
+        if (-not $Bounds -and (Get-Unix) - $script:OursAt -le 3) { [SplitWin]::Front($h1) }
     }
-    $alive = @(foreach ($n in 1, 2) { if (Test-Alive $n) { $n } })
-    if ($script:Phase -eq "stopping") {
-        if (-not $alive.Count) { $script:Phase = "idle"; $script:Msg = "Both games are closed." }
-        elseif ($now - $script:StopAt -ge $script:CloseFor) { foreach ($n in $alive) { try { $script:Players[$n].proc.Kill() } catch { } } }
+    if ($on -and $script:Places) {
+        [int[]]$r = $script:Places[$(if ($w.show -eq 2) { 2 } else { 1 })]
+        # (not before the mod's scripts run in it: resized while the game still sets its picture up, it crashes, every time)
+        if ($h2 -ne [IntPtr]::Zero -and ($script:Two.ready -or $script:Two.scriptsAt)) {
+            [SplitWin]::Place($h2, $r[0], $r[1], $r[2], $r[3], ($shared -and $w.inputs[1] -eq "pad")) | Out-Null
+            if (-not $Bounds) { [SplitWin]::Top($h2, $ours) }
+        }
+        if ($w.half -eq "1" -and $h2 -ne [IntPtr]::Zero) { if ($w.show -eq 1) { [SplitWin]::Over($h1, $h2) } elseif ($w.show -eq 2) { [SplitWin]::Over($h2, $h1) } }
+        if ($w.show -ne 2) { $script:Shown = $w.show }
+        Set-Cover ($script:Phase -ne "running" -and $w.show -eq 0)
+        if ($script:Cover -and -not $Bounds) { [SplitWin]::Top($script:Cover.Handle, $ours) }
+        if (-not $Bounds -and $ours) {
+            # the keyboard stays with its player while the other game opens; both on controllers: with player 1
+            $k = if ($w.inputs[1] -eq "keyboard") { 2 } else { 1 }
+            if ($k -eq 1 -and $front -ne $GamePid -and (-not $script:FrontDone -or $shared)) { [SplitWin]::Front($h1) }
+            if ($k -eq 2 -and $script:Phase -eq "running" -and -not $script:FrontDone) { [SplitWin]::Front($h2) }
+        }
+        if ($script:Phase -eq "running") { $script:FrontDone = $true }
+    }
+}
+class SplitChanged : Exception { SplitChanged() : base("") {} }
+$script:Pump = $null
+function Step-Copying {      # called again and again while the copy is made: the notes, the dark window, and is it still wanted
+    if (((Get-Date) - $script:PumpAt).TotalMilliseconds -lt 150) { return }
+    $script:PumpAt = Get-Date
+    Read-Want; Say-State
+    if ($script:Want.want -ne "two" -or $script:Want.id -ne $script:Id -or -not (Test-One)) { throw [SplitChanged]::new() }
+    Step-Windows; [Windows.Forms.Application]::DoEvents()
+}
+function Test-One { return -not $script:One.HasExited }
+# What was just asked for (a new number): everything before player 2's game opens
+function Start-Want {
+    $script:Id = $script:Want.id; $w = $script:Want.want
+    if ($w -ne "two") { Set-Phase $(if (Test-Two) { "closing" } else { "idle" }) ""; return }
+    if ((Test-Two) -and $null -eq $script:CloseAt) { Set-Phase $(if ($script:Two.ready) { "running" } else { "starting" }) $script:Msg; $script:SaidAt = 0; return }
+    if (Test-Two) { Set-Phase "copying" "Closing player 2's game first..."; return }      # (off and on again at once: Step-Game goes on when it's gone)
+    try {
+        $script:PumpAt = [DateTime]::MinValue
+        Set-Phase "copying" $(if (Test-Path -LiteralPath (Join-Path (Get-CopyDir 2) "re8.exe")) { "Getting player 2's copy of the game ready..." } else { "Making player 2's copy of the game (only the first time)..." })
+        Test-Ready $script:Want.inputs
+        $script:Pump = { Step-Copying }; Step-Copying
+        Update-Copy 2; Copy-Saves; Register-SteamFiles
+        $script:PumpAt = [DateTime]::MinValue; Step-Copying
+        Start-Two; Set-Phase "starting" "It's opening. This takes about 40 seconds."
+    } catch {
+        if ($_.Exception -is [SplitChanged]) { return }      # (the loop looks at what's asked for now)
+        Set-Phase "failed" $(if ($_.Exception -is [SplitError]) { $_.Exception.Message } else { "Something went wrong: $($_.Exception.Message) ($($_.InvocationInfo.ScriptLineNumber))" })
+    } finally { $script:Pump = $null }
+}
+function Step-Game {
+    $now = Get-Unix; $w = $script:Want.want
+    if ($null -ne $script:CloseAt -or ($w -ne "two" -and (Test-Two))) {
+        if (Close-Two) { $script:Phase = "idle"; $script:Msg = ""; if ($w -eq "two") { Start-Want } }
         return
     }
-    $waiting = $null
-    foreach ($n in $alive) {
-        $p = $script:Players[$n]
-        if ($p.ready) { continue }
-        $waiting = $n
-        $s = Read-Status $n
-        if ($s["ready"] -eq "1" -and [int64]$s["time"] -ge $p.since) { $p.ready = $true; $waiting = $null }
-        elseif (Test-Hopeless $n $now) {
+    if ($script:Phase -eq "closing") { $script:Phase = "idle" }
+    if ("starting", "running" -notcontains $script:Phase) { return }
+    if (-not (Test-Two)) {
+        $script:Two.proc = $null
+        if ($script:Two.ready) { Set-Phase "closed" "Player 2's game has closed." } else { Set-Phase "failed" "Player 2's game closed while it was starting." }
+        return
+    }
+    if (Test-Crashed $now) {      # (its crash tool is left to the player)
+        try { $script:Two.proc.Kill(); $script:Two.proc.WaitForExit(5000) | Out-Null } catch { }
+        $script:Two.proc = $null
+        if ($script:Two.ready) { Set-Phase "closed" "Player 2's game crashed." } else { Set-Phase "failed" "Player 2's game crashed while it was starting." }
+        return
+    }
+    if ($script:Phase -eq "starting") {
+        $s = Read-Note (Join-Path (Get-CopyDir 2) "reframework\data\coop8_split_status.txt")
+        if ($s["ready"] -eq "1" -and $s["player"] -eq "2" -and [int64]$s["time"] -ge $script:Two.since) { $script:Two.ready = $true; Set-Phase "running" "" }
+        elseif (Test-Hopeless $now) {
             # (a copy without the mod would save as the normal game does: it is never left open)
-            try { $p.proc.Kill(); $p.proc.WaitForExit(5000) | Out-Null } catch { }
-            $p.proc = $null; $script:Queue = @(); $waiting = $null
-            $script:Msg = "village-coop didn't start in player $n's game, so it was closed. Run Install.cmd again, then press Start."
-            $alive = @($alive | Where-Object { $_ -ne $n })
-        }
-        elseif ($now - $p.since -ge $script:LogFor) { $script:Msg = "Player $n's game is getting ready. The first start takes a few minutes longer." }
+            try { $script:Two.proc.Kill(); $script:Two.proc.WaitForExit(5000) | Out-Null } catch { }
+            $script:Two.proc = $null
+            Set-Phase "failed" "village-coop didn't start in player 2's game, so it was closed. Running Install.cmd again may help."
+        } elseif ($now - $script:Two.since -ge $script:Times.wait) { $script:Msg = "It's getting ready. The first start takes a few minutes longer." }
     }
-    if ($script:Phase -eq "starting" -and $null -eq $waiting) {
-        if ($script:Queue.Count) { $n = $script:Queue[0]; $script:Queue = @($script:Queue | Select-Object -Skip 1); Start-Player $n; return }
-        if ($alive.Count -eq 2) { $script:Msg = "Both games are running." }
-        $script:Phase = "running"
+    if ($now - $script:SaidAt -ge 5) { $script:SaidAt = $now; Write-Settings }
+}
+function Invoke-Serve {
+    try { $script:One = [Diagnostics.Process]::GetProcessById($GamePid) } catch { return }
+    if ($script:One.MainModule.FileName -ine (Join-Path $script:Game "re8.exe")) { return }
+    # one helper for a game. (Player 1's game closed and opened again at once: the old helper is let finish)
+    $hash = [BitConverter]::ToString([Security.Cryptography.SHA1]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($script:Game.ToLowerInvariant()))).Replace("-", "")
+    $lock = New-Object Threading.Mutex $false, "Local\village-coop-split-$hash"
+    $mine = { param($ms) try { $lock.WaitOne($ms) } catch [Threading.AbandonedMutexException] { $true } }
+    if (-not (& $mine 0)) {
+        if ((Read-Note (Get-NotePath "helper"))["game"] -eq "$GamePid" -or -not (& $mine 40000)) { return }
     }
-    if (-not $alive.Count) { if ($script:Phase -ne "starting") { $script:Phase = "idle" }; return }
-    if ($null -eq $script:Opts) { return }
-    if ($now - $script:SaidAt -ge 5) { $script:SaidAt = $now; foreach ($n in $alive) { Write-Settings $n } }
-    $front = [SplitWin]::FrontPid(); $ours = @($alive | ForEach-Object { $script:Players[$_].proc.Id })
-    foreach ($n in $alive) {
-        $h = [SplitWin]::Biggest($script:Players[$n].proc.Id)
-        if ($h -eq [IntPtr]::Zero) { continue }
-        $r = $rects[$n - 1]
-        [SplitWin]::Place($h, $r[0], $r[1], $r[2], $r[3], ($script:Opts.inputs[$n - 1] -eq "pad" -and $script:Opts.inputs -contains "keyboard")) | Out-Null
-        if (-not $mine) { [SplitWin]::Top($h, ($ours -contains $front)) }      # (over the taskbar, unless another program is in front)
-    }
-    if ($script:Phase -eq "running" -and -not $script:FrontDone -and $alive.Count -eq 2) {
-        $script:FrontDone = $true
-        $k = [Math]::Max(0, [array]::IndexOf([string[]]$script:Opts.inputs, "keyboard")) + 1      # the keyboard's player, or player 1
-        if (-not $mine) { [SplitWin]::Front([SplitWin]::Biggest($script:Players[$k].proc.Id)) }
-    }
-}
-function Get-State {
-    $ps = foreach ($n in 1, 2) {
-        $a = Test-Alive $n; $h = if ($a) { [SplitWin]::Biggest($script:Players[$n].proc.Id) } else { [IntPtr]::Zero }; $w = $h -ne [IntPtr]::Zero
-        [ordered]@{ alive = $a; pid = $(if ($a) { $script:Players[$n].proc.Id } else { 0 }); rect = $(if ($w) { [SplitWin]::Rect($h) -join ',' } else { "" })
-            frame = $(if ($w) { [SplitWin]::HasFrame($h) } else { $false }); noactivate = $(if ($w) { [SplitWin]::CantActivate($h) } else { $false }) }
-    }
-    return [ordered]@{ phase = $script:Phase; msg = $script:Msg; players = @($ps) }
-}
-# ---- what was chosen -------------------------------------------------------------------------------------------------
-$ChoicesFile = if ($TestChoices) { $TestChoices } else { Join-Path $env:LOCALAPPDATA "village-coop\split-screen.json" }
-$FpsList = 30, 60, 90, 120      # (as coop8_split.lua takes them)
-function Get-Choices {
-    $c = [ordered]@{ p1 = "keyboard"; p2 = "pad"; layout = "stacked"; monitor = 1; fps = 60; light = $false; sound = "p1" }
-    try { $o = [IO.File]::ReadAllText($ChoicesFile) | ConvertFrom-Json } catch { return $c }
-    if ($o -isnot [Management.Automation.PSCustomObject]) { return $c }
-    foreach ($k in "p1", "p2") { if ($o.$k -is [string] -and "keyboard", "pad" -ccontains $o.$k) { $c[$k] = $o.$k } }
-    if ($c.p1 -eq "keyboard" -and $c.p2 -eq "keyboard") { $c.p2 = "pad" }
-    if ($o.layout -is [string] -and "stacked", "side", "monitors" -ccontains $o.layout) { $c.layout = $o.layout }
-    if ($o.monitor -is [int] -and $o.monitor -ge 1 -and $o.monitor -le 16) { $c.monitor = $o.monitor }
-    if ($o.fps -is [int] -and $FpsList -contains $o.fps) { $c.fps = $o.fps }
-    if ($o.light -is [bool]) { $c.light = $o.light }
-    if ($o.sound -is [string] -and "p1", "both" -ccontains $o.sound) { $c.sound = $o.sound }
-    return $c
-}
-function Save-Choices($c) {
-    try { [IO.Directory]::CreateDirectory((Split-Path -Parent $ChoicesFile)) | Out-Null; [IO.File]::WriteAllText($ChoicesFile, ($c | ConvertTo-Json), $Utf8) } catch { }      # (only a convenience)
-}
-function Get-RoomWarning($gb, $light) {      # nothing, or what to say before two games are started (each took about 12 GB)
-    if ($light -or $gb -ge 24) { return "" }
-    return "Two games need about 24 GB of free memory, and there are $([Math]::Floor($gb)) GB. They may get slow or close by themselves. Closing other programs helps, and so does `"Lighter graphics`"."
-}
-# (the tests) start, ready (wait until it runs or gave up), wait <s>, dump, kill <player>, stop (and wait), leave
-function Invoke-Steps($steps, $opts, $rects, $mine) {
-    $go = { param($until, $max) $end = [DateTime]::Now.AddSeconds($max); do { Step-Games $rects $mine; Start-Sleep -Milliseconds 200 } while (-not (& $until) -and [DateTime]::Now -lt $end) }
-    Find-Running
-    if ($script:Phase -eq "running") { $script:Opts = $opts }
-    foreach ($s in $steps.Split(';')) {
-        $a, $b = $s.Split(' ')
-        switch ($a) {
-            "start" { try { Start-Games $opts { param($m) } } catch { $script:Msg = $_.Exception.Message } }
-            "ready" { & $go { $script:Phase -ne "starting" } ($script:ReadyFor * 2 + 10) }
-            "wait" { & $go { $false } ([int]$b) }
-            "dump" { Write-Host ("#" + (Get-State | ConvertTo-Json -Compress -Depth 4)) }
-            "kill" { $script:Players[[int]$b].proc.Kill() }
-            "stop" { Stop-Games; & $go { $script:Phase -eq "idle" } ($script:CloseFor + 15) }
-            "leave" { return }
-        }
-    }
-}
-
-# ---- one step, without the window ------------------------------------------------------------------------------------
-$script:Game = if ($GameDir) { $GameDir.TrimEnd('\', '/') } else { Find-Game }
-if ($NoWindow) {
     try {
-        if ($Do -eq "name") { Write-Host ([bool](Test-SteamName $Name)); exit 0 }
-        if ($Do -eq "user") { Write-Host (Get-UserNumber $Name); exit 0 }
-        if ($Do -eq "rects") {
-            $b = @(foreach ($m in $Bounds.Split(';')) { , @($m.Split(',') | ForEach-Object { [int]$_ }) })
-            Write-Host ((Get-Rects $Layout $b | ForEach-Object { $_ -join ',' }) -join ' '); exit 0
-        }
-        if (-not $script:Game -or -not (Test-Path -LiteralPath (Join-Path $script:Game "re8.exe"))) { Stop-With "Resident Evil Village (Steam) was not found. Is it installed through Steam?" }
-        switch ($Do) {
-            "prepare" { Update-Copy 1; Update-Copy 2 }
-            "saves" { Copy-Saves -Again:$Again; Register-SteamFiles }
-            "play" {
-                $b = @(foreach ($m in $Bounds.Split(';')) { if ($m) { , @($m.Split(',') | ForEach-Object { [int]$_ }) } })
-                $mine = $b.Count -gt 0      # (a test's own little place: nothing is put in front of what the player is doing)
-                if (-not $mine) { [SplitWin]::RealPixels(); $b = @(Get-Monitors | ForEach-Object { , $_ }) }
-                Invoke-Steps $Steps @{ inputs = $Inputs.Split(','); fps = $Fps; light = [bool]$Light; sound = "p1" } @(Get-Rects $Layout $b) $mine
+        if (-not $Bounds) { [SplitWin]::RealPixels() }
+        $p = Get-Second
+        if ($p) { $script:Two = @{ proc = $p; since = 0; ready = $true; logSize = 0; logAt = 0; scriptsAt = 0 }; $script:FrontDone = $true }
+        $gone = $null
+        while ($true) {
+            try {
+                if (-not (Test-One)) {
+                    if ($null -eq $gone) { $gone = Get-Unix; Set-Cover $false; $script:Want.want = "" }
+                    if ("copying", "starting" -contains $script:Phase) { $gone = 0 }      # (not playing yet: nothing to wait for)
+                    if (-not (Test-Two) -or ((Get-Unix) - $gone -ge $script:Times.gone -and (Close-Two))) { return }
+                } else {
+                    Read-Want
+                    if ($script:Want.id -and $script:Want.id -ne $script:Id) { Start-Want }
+                    Step-Game; Step-Windows; Say-State
+                }
+            } catch {
+                $m = "Something went wrong: $($_.Exception.Message) ($($_.InvocationInfo.ScriptLineNumber))"
+                if ($m -ne $script:LastError) { $script:LastError = $m; Write-Host $m }
             }
-            "choices" { Write-Host (Get-Choices | ConvertTo-Json -Compress) }
-            "room" { Write-Host (Get-RoomWarning ([double]$Name) ([bool]$Light)) }
-            "check" { Test-Ready $Inputs.Split(',') }
-            "remove" { Remove-Copies }
-            "steam" { Invoke-SteamFiles }
-            default { Stop-With "split-screen.ps1: -Do prepare, saves, check, remove, steam, play, rects or name" }
+            [Windows.Forms.Application]::DoEvents()
+            Start-Sleep -Milliseconds 80
         }
-        exit 0
-    } catch {
-        if ($_.Exception -is [SplitError]) { Write-Host $_.Exception.Message } else { Write-Host "Something went wrong: $($_.Exception.Message) ($($_.InvocationInfo.ScriptLineNumber))" }
-        exit 1
-    }
+    } finally { Set-Cover $false; $lock.ReleaseMutex() }
 }
 
-# ---- the window ------------------------------------------------------------------------------------------------------
-[SplitWin]::RealPixels()
-Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-[Windows.Forms.Application]::EnableVisualStyles()
-$Title = "Village split screen"
-function Show-Box($text, $buttons = "OK", $icon = "Information") { return [Windows.Forms.MessageBox]::Show($script:Form, $text, $Title, $buttons, $icon) }
-$only = $null
+# ---- one step --------------------------------------------------------------------------------------------------------
+$script:Game = if ($GameDir) { $GameDir.TrimEnd('\', '/') } else { Find-Game }
 try {
-    $script:Form = $null
-    if (-not $TestPicture) {
-        $mine = $false; $only = New-Object Threading.Mutex $true, "Local\village-coop-split-screen", ([ref]$mine)
-        if (-not $mine) { Show-Box "Split screen is already open. Look for it in the taskbar." | Out-Null; exit 0 }
+    if ($Do -eq "name") { Write-Host ([bool](Test-SteamName $Name)); exit 0 }
+    if ($Do -eq "user") { Write-Host (Get-UserNumber $Name); exit 0 }
+    if ($Do -eq "rects") {
+        $b = @(foreach ($m in $Bounds.Split(';')) { , @($m.Split(',') | ForEach-Object { [int]$_ }) })
+        Write-Host ((Get-Rects $Layout $b | ForEach-Object { $_ -join ',' }) -join ' '); exit 0
     }
-    if (-not $script:Game -or -not (Test-Path -LiteralPath (Join-Path $script:Game "re8.exe"))) {
-        Show-Box "Resident Evil Village (Steam) was not found. Is it installed through Steam?" "OK" "Warning" | Out-Null; exit 1
+    if ("serve", "prepare", "saves", "check", "remove", "steam" -cnotcontains $Do) {
+        Write-Host "This is village-coop's helper for split screen. The game starts it: add a player on this PC in the Co-op lobby."; exit 0
     }
-    $g = [Drawing.Graphics]::FromHwnd([IntPtr]::Zero); $Dpi = $g.DpiX / 96; $g.Dispose()
-    function Px($n) { return [int][Math]::Round($n * $Dpi) }
-    $c = Get-Choices; $script:Busy = $false; $script:Leaving = $false; $script:Seen = @($false, $false)
-    $form = New-Object Windows.Forms.Form; $script:Form = $form
-    $form.Text = $Title; $form.FormBorderStyle = "FixedSingle"; $form.MaximizeBox = $false; $form.StartPosition = "CenterScreen"
-    $form.Font = New-Object Drawing.Font "Segoe UI", 9.75; $form.ClientSize = New-Object Drawing.Size (Px 520), (Px 356)
-    try { $form.Icon = [Drawing.Icon]::ExtractAssociatedIcon((Join-Path $script:Game "re8.exe")) } catch { }
-    function Add-Label($text, $x, $y, $w, $h = 22) {
-        $l = New-Object Windows.Forms.Label; $l.Text = $text; $l.SetBounds((Px $x), (Px $y), (Px $w), (Px $h)); $form.Controls.Add($l); return $l
+    if (-not $script:Game -or -not (Test-Path -LiteralPath (Join-Path $script:Game "re8.exe"))) { Stop-With "Resident Evil Village (Steam) was not found. Is it installed through Steam?" }
+    switch ($Do) {
+        "serve" { Invoke-Serve }
+        "prepare" { Update-Copy 2 }
+        "saves" { Copy-Saves; Register-SteamFiles }
+        "check" { Test-Ready $Inputs.Split(',') }
+        "remove" { Remove-Copy }
+        "steam" { Invoke-SteamFiles }
     }
-    # a list to pick from: $items is pairs of value, text
-    function Add-Pick($x, $y, $w, $items, $now, $said) {
-        $b = New-Object Windows.Forms.ComboBox; $b.DropDownStyle = "DropDownList"; $b.SetBounds((Px $x), (Px $y), (Px $w), (Px 26)); $b.AccessibleName = $said
-        $b.Tag = @($items | ForEach-Object { $_[0] }); foreach ($i in $items) { $b.Items.Add($i[1]) | Out-Null }
-        $b.SelectedIndex = [Math]::Max(0, [array]::IndexOf([object[]]$b.Tag, $now)); $form.Controls.Add($b); return $b
-    }
-    function Add-Button($text, $x, $y, $w, $h, $do) {
-        $b = New-Object Windows.Forms.Button; $b.Text = $text; $b.SetBounds((Px $x), (Px $y), (Px $w), (Px $h)); $b.Add_Click($do); $form.Controls.Add($b); return $b
-    }
-    function Get-Pick($b) { return @($b.Tag)[$b.SelectedIndex] }
-    $mons = @(Get-Monitors)
-    $who = @(@("keyboard", "Keyboard and mouse"), @("pad", "Controller"))
-    Add-Label "Player 1" 20 23 90 | Out-Null; $p1 = Add-Pick 120 20 210 $who $c.p1 "Player 1 plays with"
-    Add-Label "Player 2" 20 57 90 | Out-Null; $p2 = Add-Pick 120 54 210 $who $c.p2 "Player 2 plays with"
-    $ways = @(@("stacked", "Top and bottom"), @("side", "Side by side")); if ($mons.Count -gt 1) { $ways += , @("monitors", "A monitor each") }
-    Add-Label "Screen" 20 91 90 | Out-Null; $lay = Add-Pick 120 88 210 $ways $c.layout "Screen"
-    $mon = Add-Pick 340 88 160 @(for ($i = 1; $i -le $mons.Count; $i++) { , @($i, $(if ($i -eq 1) { "Main monitor" } else { "Monitor $i" })) }) $c.monitor "Monitor"
-    Add-Label "Frame rate" 20 125 95 | Out-Null; $pickFps = Add-Pick 120 122 90 @($FpsList | ForEach-Object { , @($_, "$_") }) $c.fps "Frame rate"
-    $pickLight = New-Object Windows.Forms.CheckBox; $pickLight.Text = "Lighter graphics"; $pickLight.Checked = $c.light; $pickLight.SetBounds((Px 340), (Px 122), (Px 170), (Px 26)); $form.Controls.Add($pickLight)
-    Add-Label "Sound" 20 159 90 | Out-Null; $snd = Add-Pick 120 156 380 @(@("p1", "Effects from both, music and voices from player 1"), @("both", "Everything from both")) $c.sound "Sound"
-    $say = Add-Label $script:Msg 20 198 480 62
-    $start = Add-Button "Start" 270 264 110 36 { Invoke-Click { Start-Click } }
-    $stop = Add-Button "Stop" 390 264 110 36 { Invoke-Click { Stop-Games } }
-    $btnAgain = Add-Button "Copy my normal saves again..." 20 314 230 30 { Invoke-Click { Copy-Click } }
-    $short = Add-Button "Put a shortcut on the desktop" 270 314 230 30 { Invoke-Click { Shortcut-Click } }
-    $form.AcceptButton = $start
-    # one keyboard: whoever picks it, the other gets a controller
-    $p1.Add_SelectedIndexChanged({ if ((Get-Pick $p1) -eq "keyboard") { $p2.SelectedIndex = 1 } })
-    $p2.Add_SelectedIndexChanged({ if ((Get-Pick $p2) -eq "keyboard") { $p1.SelectedIndex = 1 } })
-    function Read-Window {
-        return [ordered]@{ p1 = (Get-Pick $p1); p2 = (Get-Pick $p2); layout = (Get-Pick $lay); monitor = (Get-Pick $mon); fps = (Get-Pick $pickFps); light = $pickLight.Checked; sound = (Get-Pick $snd) }
-    }
-    function Get-Opts { $w = Read-Window; return @{ inputs = @($w.p1, $w.p2); fps = $w.fps; light = $w.light; sound = $w.sound } }
-    function Get-Places {
-        $now = @(Get-Monitors); $w = Read-Window
-        if ($w.layout -eq "monitors" -and $now.Count -gt 1) { return Get-Rects "monitors" $now }
-        $m = if ($w.monitor -le $now.Count) { $now[$w.monitor - 1] } else { $now[0] }
-        return Get-Rects $(if ($w.layout -eq "side") { "side" } else { "stacked" }) @(, $m)
-    }
-    function Show-Say($m) { $say.Text = $m; $say.Refresh() }
-    # a button's work: nothing else can be pressed meanwhile, and what goes wrong is said
-    function Invoke-Click($do) {
-        if ($script:Busy) { return }
-        $script:Busy = $true; Show-State
-        try { & $do } catch {
-            $script:Msg = if ($_.Exception -is [SplitError]) { $_.Exception.Message } else { "Something went wrong: $($_.Exception.Message)" }
-        } finally { $script:Busy = $false; Show-State }
-    }
-    $script:Pump = { [Windows.Forms.Application]::DoEvents() }
-    function Start-Click {
-        $w = Read-Window; Save-Choices $w
-        if (-not (Test-Alive 1) -and -not (Test-Alive 2)) {
-            $warn = Get-RoomWarning ([SplitWin]::FreeGB()) $w.light
-            if ($warn) {
-                $a = Show-Box "$warn`n`nTurn on Lighter graphics?" "YesNoCancel" "Warning"
-                if ($a -eq "Cancel") { return }
-                if ($a -eq "Yes") { $pickLight.Checked = $true; Save-Choices (Read-Window) }
-            }
-        }
-        Start-Games (Get-Opts) { param($m) $script:Msg = $m; Show-Say $m; [Windows.Forms.Application]::DoEvents() }
-    }
-    function Copy-Click {
-        if (-not (Test-Ours (Get-CopyDir 1) 1)) { $script:Msg = "Your normal saves are copied by themselves at the first Start."; return }
-        Test-Ready @("keyboard", "pad")
-        if ((Show-Box "Start split screen over from your normal saves as they are now?`n`nPlayer 1's split-screen saves are replaced. They are backed up first, in the `"$BackupDir`" folder of player 1's copy of the game. Your normal saves aren't changed." "YesNo" "Question") -ne "Yes") { return }
-        Show-Say "Copying your saves..."
-        Copy-Saves -Again; Register-SteamFiles
-        $script:Msg = "Done: split screen now starts from your normal saves."
-    }
-    function Shortcut-Click {
-        $sh = New-Object -ComObject WScript.Shell
-        $s = $sh.CreateShortcut((Join-Path ([Environment]::GetFolderPath("Desktop")) "$Title.lnk"))
-        $s.TargetPath = Join-Path $PSScriptRoot "Split screen.cmd"; $s.WorkingDirectory = $PSScriptRoot; $s.WindowStyle = 7; $s.IconLocation = (Join-Path $script:Game "re8.exe") + ",0"
-        $s.Save()
-        $script:Msg = "The shortcut is on your desktop. It needs this folder to stay where it is: $PSScriptRoot"
-    }
-    function Show-State {
-        $a = (Test-Alive 1), (Test-Alive 2); $on = $a[0] -or $a[1] -or $script:Phase -eq "starting"
-        foreach ($b in $p1, $p2, $pickLight) { $b.Enabled = -not $script:Busy -and -not $on }
-        $mon.Enabled = $mons.Count -gt 1 -and (Get-Pick $lay) -ne "monitors"
-        $start.Enabled = -not $script:Busy -and "idle", "running" -contains $script:Phase -and -not ($a[0] -and $a[1])
-        $start.Text = if ($a[0] -and -not $a[1] -and $script:Phase -eq "running") { "Start player 2" } elseif ($a[1] -and -not $a[0] -and $script:Phase -eq "running") { "Start player 1" } else { "Start" }
-        $stop.Enabled = -not $script:Busy -and $on -and $script:Phase -ne "stopping"
-        $btnAgain.Enabled = $short.Enabled = -not $script:Busy -and -not $on
-        if ($say.Text -ne $script:Msg) { $say.Text = $script:Msg }
-    }
-    function Step-Window {
-        if ($script:Busy) { return }
-        $places = @(Get-Places)
-        if ($null -ne $script:Opts) { $script:Opts = Get-Opts }
-        $before = $script:FrontDone
-        Step-Games $places $false
-        if ($script:FrontDone -and -not $before) { $form.WindowState = "Minimized" }
-        # a game that went by itself: this window shows in its empty half, without taking the keyboard
-        foreach ($n in 1, 2) {
-            $a = Test-Alive $n
-            if ($script:Seen[$n - 1] -and -not $a -and $script:Phase -eq "running") {
-                $r = $places[$n - 1]; [SplitWin]::ShowQuietly($form.Handle, ($r[0] + [Math]::Max(0, ($r[2] - $form.Width) / 2)), ($r[1] + [Math]::Max(0, ($r[3] - $form.Height) / 2)))
-            }
-            $script:Seen[$n - 1] = $a
-        }
-        Show-State
-        if ($script:Leaving -and $script:Phase -eq "idle") { $form.Close() }
-    }
-    $timer = New-Object Windows.Forms.Timer; $timer.Interval = 250
-    $timer.Add_Tick({ try { Step-Window } catch { $script:Msg = "Something went wrong: $($_.Exception.Message)"; $say.Text = $script:Msg } })
-    $form.Add_FormClosing({
-        param($s, $e)
-        if ($script:Busy) { $e.Cancel = $true; return }
-        Save-Choices (Read-Window)
-        if ($script:Phase -eq "idle" -or $e.CloseReason -eq "WindowsShutDown") { return }
-        if ($script:Leaving) { $e.Cancel = $true; return }
-        $a = Show-Box "The games are still open. Close them too?`n`nYes: close them. (What you haven't saved in the game is lost.)`nNo: leave them open. You can open Split screen again later." "YesNoCancel" "Question"
-        if ($a -eq "Yes") { $e.Cancel = $true; $script:Leaving = $true; Stop-Games }
-        elseif ($a -eq "No" -and $script:Phase -ne "starting") { foreach ($n in 1, 2) { if (Test-Alive $n) { [SplitWin]::Top([SplitWin]::Biggest($script:Players[$n].proc.Id), $false) } } }
-        else { $e.Cancel = $true; if ($a -eq "No") { $script:Msg = "Please wait until both games are open." } }
-    })
-    Find-Running
-    if ($script:Phase -eq "running") { $script:Opts = Get-Opts; $script:FrontDone = $true }
-    Show-State
-    if ($TestPicture) {
-        $form.StartPosition = "Manual"; $form.Location = New-Object Drawing.Point -4000, 0; $form.ShowInTaskbar = $false; $form.Show(); [Windows.Forms.Application]::DoEvents()
-        $bmp = New-Object Drawing.Bitmap $form.Width, $form.Height; $form.DrawToBitmap($bmp, (New-Object Drawing.Rectangle 0, 0, $form.Width, $form.Height)); $bmp.Save($TestPicture); $script:Phase = "idle"; $form.Dispose(); exit 0
-    }
-    $timer.Start()
-    [Windows.Forms.Application]::Run($form)
+    exit 0
 } catch {
-    if ($TestPicture) { Write-Host $_.Exception.Message $_.InvocationInfo.PositionMessage; exit 1 }
-    [Windows.Forms.MessageBox]::Show("Something went wrong: $($_.Exception.Message)`n(line $($_.InvocationInfo.ScriptLineNumber))", $Title) | Out-Null
+    if ($_.Exception -is [SplitError]) { Write-Host $_.Exception.Message } else { Write-Host "Something went wrong: $($_.Exception.Message) ($($_.InvocationInfo.ScriptLineNumber))" }
     exit 1
-} finally { if ($only) { $only.Dispose() } }
+}

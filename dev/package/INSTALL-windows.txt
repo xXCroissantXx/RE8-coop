@@ -23,8 +23,8 @@ PLAYING
   In the game, F9 (or both sticks pressed in on a controller) opens the co-op menu.
 
 SPLIT SCREEN (two players on this PC)
-  After Install.cmd, start Steam and double-click Split screen.cmd in the same folder. Pick who plays with the
-  keyboard and who with a controller, then press Start. README.md has the details.
+  In the game's main menu: Co-op > Host a session > Split screen. Pick who plays with the keyboard and who with a
+  controller, then Add player 2. README.md has the details.
 
 UNINSTALL
   Double-click Uninstall.cmd.

@@ -35,7 +35,8 @@ M.open = false
 -- (own_supplies, owner 2026-12-23: "I don't think supplies and items dropped by enemies should be shared amongst players". A new name:
 -- every settings file of v0.6.3 and before says shared_supplies = true, the default then, so that one is no longer read.)
 local DEFAULTS = { show_body = true, messages = true, own_supplies = true, look = "ethan", marker = "far", world_check = "fix", join_world = "host",
-    enemy_bars = true, collision = true, enemies = "more", skip = "anyone" }      -- (enemies: owner 2026-12-26, Tougher unless picked)
+    enemy_bars = true, collision = true, enemies = "more", skip = "anyone",
+    split_one = "keyboard", split_two = "pad", split_screen = "stacked", split_fps = 60, split_light = false }      -- (enemies: owner 2026-12-26, Tougher unless picked)
 -- the settings a file's table gives (nil: none), the default for whatever it hasn't. Pure.
 function coop8_menu_settings_from(t)
     local s = {}
@@ -70,6 +71,14 @@ local function apply()
     coop8_join_world = S.join_world           -- coop8_lobby.lua: joining from the main menu
 end
 apply()
+-- Split screen's choices (coop8_lobby.lua's page): { one, two, screen, fps, light }; given new ones it keeps them
+function coop8_menu_split(c)
+    if c then S.split_one, S.split_two, S.split_screen, S.split_fps, S.split_light = c.one, c.two, c.screen, c.fps, c.light save() end
+    local function of(v, a, b, d) return (v == a or v == b or v == d) and v or a end
+    local two = of(S.split_two, "pad", "keyboard")
+    local one = two == "keyboard" and "pad" or of(S.split_one, "keyboard", "pad")
+    return { one = one, two = two, screen = of(S.split_screen, "stacked", "side", "monitors"), fps = math.max(30, math.min(120, math.floor(S.split_fps))), light = S.split_light == true }
+end
 
 -- Game -------------------------------------------------------------------------------------------------------------
 local function player()
@@ -222,7 +231,7 @@ end
 
 -- Sessions (v0.4, coop8_lobby.lua): the "Session" line opens a page with the session's lines; pages from the lobby
 -- script (Host a session, Search sessions...) stack on M.stack and are drawn like the menu's own lines.
-local function split() return coop8_split_on ~= nil and coop8_split_on() == true end      -- (split screen: nothing to host, join or leave)
+local function split() return coop8_split_linked ~= nil and coop8_split_linked() == true end      -- (split screen: nothing to host, join or leave)
 local function session_value()
     if split() then return "Split screen" end
     local s = coop8_session and coop8_session()

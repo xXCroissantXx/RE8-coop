@@ -26,12 +26,22 @@ def main(c):
     if c in sp.copy_pids():
         sp.log(f"{c}: already running")
     else:
-        sp.prepare(only=c)
+        os.environ.get("COOP8_PACK") or sp.prepare(only=c)      # (split_pack.py: the package's own files)
         d = sp.COPIES[c]["dir"]
         subprocess.Popen([os.path.join(d, "re8.exe")], cwd=d, close_fds=True, creationflags=0x00000008 | 0x00000200)
         threading.Thread(target=mute, args=(c, 90), daemon=True).start()
-    if not sp.wait_gui(c, "GUITitle", 300):
-        sp.log(f"{c}: no title screen"); return 1
+    # (a system save from a game with more of the expansions than this copy has: "... data could not be found", with OK, before the title)
+    end, seen = time.time() + 300, False
+    while not seen:
+        if time.time() > end:
+            sp.log(f"{c}: no title screen"); return 1
+        shown = sp.gui_list(c)
+        seen = "GUITitle" in shown
+        if not seen and "app.GUIDialog@" in shown:
+            import mercslib as ml
+            if ml.lua(c, ml.OK_DIALOG) == "box":
+                sp.log(f"{c}: the game's message at the start: OK"); ml.press(c, "GUIDialog")
+        seen or time.sleep(2)
     mute(c)
     sp.log(f"{c}: title screen")
     for _ in range(6):

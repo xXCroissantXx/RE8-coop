@@ -2,7 +2,7 @@
 obeys its own player's only, in play and in the menus, in the background; a controller that drops out is claimed again."""
 import os, re, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
-import start_pair as sp, v8bots  # noqa: E402
+import split_on, start_pair as sp, v8bots  # noqa: E402
 bad = []
 
 
@@ -20,8 +20,7 @@ def ok(what, good, more=""):
 
 def cfg(inputs):
     os.environ["COOP8_SPLIT"] = inputs
-    for c in "AB":
-        sp.split_files(c, v8bots.data_dir(c))
+    sp.split_files("B", v8bots.data_dir("B")); split_on.on(*inputs.split(",")); L("A", "return tostring(coop8_split_begin(coop8_split.lobby.cfg))")      # (the lobby changes them only with player 2 off; here at once)
 
 
 def hold(i, t="{}"):                                       # both games see every controller, as real ones
@@ -90,6 +89,21 @@ for c in "AB":
     L(c, "SD.out[17] = nil coop8_split.test_devices = SD.list() return 1")
 time.sleep(0.4); press(17, 32); tell(); tell()
 ok("plugged in and pressed", state("A") == "have 17 16", state("A"))
+# one game on the whole screen (a menu, a scene): only its player is heard. (What decides which is stood in for; the word to the other game,
+# the controllers and "back" are the real ones)
+SHOW = "return tostring(coop8_split_show())"
+def shows(w):
+    t = time.time()
+    while time.time() - t < 6 and [L(c, SHOW) for c in "AB"] != [w, w]: time.sleep(0.1)
+    return [L(c, SHOW) for c in "AB"], round(time.time() - t, 1)
+L("A", "SPLIT_WAS = SPLIT_WAS or coop8_split_screen coop8_split_screen = function(_, _, own) return own and 2 or 1 end return 1")
+r = shows("1"); ok("player 1's game whole: both know", r[0] == ["1", "1"] and r[1] < 1.5, str(r))
+m = moved(16); ok("player 2 unseen: not heard", m["A"] < 0.05 and m["B"] < 0.05, str(m)); m = moved(17); ok("player 1 is", m["A"] > 0.3 and m["B"] < 0.05, str(m))
+L("A", "coop8_split_pick() return 1"); r = shows("2"); ok("player 2's game whole", r[0] == ["2", "2"], str(r))
+m = moved(17); ok("player 1 unseen: not heard", m["A"] < 0.05 and m["B"] < 0.05, str(m)); m = moved(16); ok("player 2 is", m["B"] > 0.3 and m["A"] < 0.05, str(m))
+press(17, 128); r = shows("1"); ok("player 1's B takes the screen back", r[0] == ["1", "1"], str(r))
+L("A", "coop8_split_screen = SPLIT_WAS return 1"); r = shows("0"); ok("both play: split again", r[0] == ["0", "0"], str(r)); time.sleep(0.3)
+m = moved(16); ok("and both are heard", m["B"] > 0.3 and m["A"] < 0.05, str(m))
 cfg("keyboard,pad"); time.sleep(1.5); tell(); tell()
 ok("a keyboard player has no controller", state("A").startswith("none") and state("B").startswith("have"), state("A") + " | " + state("B"))
 m = moved(17); ok("a controller nobody has walks nobody", m["A"] < 0.05 and m["B"] < 0.05, str(m))

@@ -274,28 +274,32 @@ To remove it: `bash uninstall-linux.sh`, then clear the launch option.
 
 ## Split screen: two players on one PC (Windows)
 
-Two people, one PC, half the screen each. You need village-coop installed, Steam running, a controller for at least one
-player, and room for two games: about **24 GB of free memory** (memory and page file together) and a strong graphics card.
-**Lighter graphics** in the window helps.
+The player beside you can join your co-op lobby. The screen is split while you play, and one picture for both of you in the
+lobby, while loading and in cutscenes you're both in. You need a controller for at least one of you,
+and room for two games: about **24 GB of free memory** (memory and page file together) and a strong graphics card.
 
-1. Double-click **Split screen.cmd** in the same folder as Install.cmd.
-2. Pick what each player uses (one keyboard and mouse at most), top and bottom or side by side, and press **Start**. The
-   first start takes a few minutes longer.
-3. A controller player's half says *press any button on your controller*: that controller is theirs from then on.
-4. Both land in the co-op lobby together. From there it's the same co-op as online, with player 1 as the host.
+1. In the main menu pick **Co-op > Host a session > Split screen**, or **Add a player on this PC** in a lobby you host.
+2. Pick what each of you uses (one keyboard and mouse at most), top and bottom, side by side or one monitor each, and
+   press **Add player 2**. A second game starts behind yours: about 40 seconds, some minutes the first time.
+3. When it says *Player 2: press any button on your controller*, do that: the controller is theirs from then on.
+4. Player 2 is in the lobby with you and Ready by themselves. **Player 2's character** shows them their own lobby, to pick one,
+   until they pick Ready (player 1 gets the screen back with Esc or B). From there it's the same co-op as online, with you as the host.
 
-**Stop** closes both games. If one closes by itself, the other goes on, and the window offers to start it again.
+Each of you has your own pause menu, bag and map, in your own half. Scenes you do something in stay split. In a cutscene on
+one picture, player 1 skips for both. With one monitor each, each game simply stays on its own monitor.
 
-- **Split screen has its own saves.** Player 1's begin as a copy of your normal saves, taken at the first start. After
-  that the two are apart: your normal saves are never changed, and split-screen progress isn't in the normal game. *Copy
-  my normal saves again* starts over from your newest ones (the old split-screen saves are backed up). Player 2 gets a
-  co-op save of their own at the first typewriter, as an online guest does.
-- It makes **two copies of the game's folder** beside the real one, named *... - split screen player 1* and *player 2*. They
-  share the big files with the game, so each takes only about 250 MB. The game must be on an NTFS drive.
-- **Before you uninstall or move the game** in Steam, run Uninstall.cmd: the two copies share the game's files, so while they
-  are there the space isn't freed. (Too late? Delete the two folders by hand.)
-- Nothing goes over the internet between the two games. Steam Cloud backs up the split-screen saves like your others.
-- Not in this version: three or four players on one PC, online friends joining a split-screen game, Linux and Steam Deck.
+**Remove player 2** (in the lobby, or in play under Pause > Co-op > Session) closes their game and gives you the whole screen
+back, with your own settings. If their game closes by itself, the same place has **Bring player 2 back**.
+
+- **You play on your normal saves**, as you do online. **Player 2 has their own**, and gets a co-op save at their first
+  typewriter, as an online guest does.
+- If two games are too much for the PC, set **Graphics** to *Lighter for both* and lower the frame rate on the same page.
+- It makes **a copy of the game's folder** beside the real one, named *... - split screen player 2*. It shares the big files
+  with the game, so it takes only about 250 MB. The game must be on an NTFS drive.
+- **Before you uninstall or move the game** in Steam, run Uninstall.cmd: the copy shares the game's files, so while it is
+  there the space isn't freed. (Too late? Delete that folder by hand.)
+- Not in this version: friends online in the same session, three or four players on one PC, adding a player in the middle of
+  play, Linux and Steam Deck.
 
 ## If something's wrong
 

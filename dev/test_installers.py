@@ -27,7 +27,7 @@ NAME = "village-coop-v" + VERSION
 DIST = os.environ.get("COOP8_DIST") or os.path.join(ROOT, "dist")
 ZIP = os.path.join(DIST, NAME + ".zip")
 TGZ = os.path.join(DIST, NAME + "-linux.tar.gz")
-WIN_FILES = ["Install.cmd", "Uninstall.cmd", "Split screen.cmd", "install-village-coop.ps1", "split-screen.ps1", "INSTALL.txt", "THIRD-PARTY.txt"]
+WIN_FILES = ["Install.cmd", "Uninstall.cmd", "install-village-coop.ps1", "split-screen.ps1", "INSTALL.txt", "THIRD-PARTY.txt"]
 LIN_FILES = ["install-linux.sh", "uninstall-linux.sh", "INSTALL.txt", "THIRD-PARTY.txt"]
 with open(os.path.join(ROOT, "dev", "build_zip.py"), encoding="utf-8") as f:
     BUNDLE_DOTNET = re.search(r"^BUNDLE_DOTNET = (True|False)$", f.read(), re.M).group(1) == "True"
@@ -130,10 +130,11 @@ def group_pkg(r):
             r.check(f"Windows zip: one top folder {NAME}/", all(n.startswith(NAME + "/") for n in names))
             files = {n[len(NAME) + 1:]: n for n in names if n.startswith(NAME + "/")}
             check_package(r, "Windows zip", files, z.read, WIN_FILES, WIN_BUNDLED, NET_EXE, (".sh", "-win-x64.zip"),
-                          "install-village-coop.ps1", crlf, ["Extract All", "Install.cmd", "Split screen.cmd", "-linux.tar.gz"])
+                          "install-village-coop.ps1", crlf, ["Extract All", "Install.cmd", "-linux.tar.gz"])
+            r.check("Windows zip: no launcher of its own for split screen", not [f for f in files if "Split screen" in f] and b"Split screen.cmd" not in b"".join(z.read(files[f]) for f in files if f.endswith((".md", ".txt", ".ps1", ".cmd"))))
             third = z.read(files["THIRD-PARTY.txt"]) if "THIRD-PARTY.txt" in files else b""
             r.check("Windows zip: THIRD-PARTY.txt credits re7mp for split screen", b"re7mp" in third and b"Copyright (c) 2026 kingkiller1195" in third)
-            for c in ("Install.cmd", "Uninstall.cmd", "Split screen.cmd", "install-village-coop.ps1", "split-screen.ps1"):
+            for c in ("Install.cmd", "Uninstall.cmd", "install-village-coop.ps1", "split-screen.ps1"):
                 data = z.read(files[c]) if c in files else b""
                 ok = data and data.isascii() and (crlf(data) or not c.endswith(".cmd"))
                 r.check(f"Windows zip: {c} is ASCII" + (" with CRLF line ends" if c.endswith(".cmd") else ""), ok)
@@ -446,9 +447,13 @@ def group_win(r):
 
         # split screen's copies beside the game: gone with the mod, but for the notes that belong to their saves; a folder that
         # only has the name isn't touched
-        c1, c2 = (g1 + f" - split screen player {n}" for n in (1, 2))
+        c1, c2 = g1 + " - split screen player 2", g1 + " - split screen player 1"
+        helper = "reframework/village-coop/split-screen.ps1"
+        r.check("installed: split screen's helper", get(g1, helper) == get(pkg, "split-screen.ps1"))
+        put(g1, helper, b"an older one"); code, out = ps(pkg, g1, *zd, *net)
+        r.check("updated: the new helper", code == 0 and get(g1, helper) == get(pkg, "split-screen.ps1"), tail(out))
         for f in ("village-coop-split-copy.txt", "re8.exe", "dinput8.dll", "reframework/autorun/coop8_menu.lua", "reframework/data/coop8_kit.txt"):
-            put(c1, f, b"player=1\r\n")
+            put(c1, f, b"player=2\r\n")
         put(c2, "holiday.jpg", b"mine")
         put(g1, "reframework/autorun/coop8_old.lua", b"-- left by an older version\n")
         put(g1, "reframework/autorun/other_mod.lua", b"-- someone else's script\n")
@@ -458,7 +463,8 @@ def group_win(r):
                 code == 0 and not left, left or tail(out))
         have = sorted(os.path.relpath(os.path.join(d, f), c1).replace(os.sep, "/") for d, _, fs in os.walk(c1) for f in fs)
         r.check("uninstall: split screen's copy gone but for its notes, and where its saves are is said",
-                have == ["reframework/data/coop8_kit.txt", "village-coop-split-copy.txt"] and "win64_save_split1" in out, have or tail(out))
+                have == ["reframework/data/coop8_kit.txt", "village-coop-split-copy.txt"] and "win64_save_split2" in out, have or tail(out))
+        r.check("uninstall: the helper gone, and its empty folder", get(g1, helper) is None and not os.path.exists(os.path.join(g1, "reframework", "village-coop")))
         r.check("uninstall: a folder that isn't split screen's left", os.path.isfile(os.path.join(c2, "holiday.jpg")))
         r.check("uninstall: the settings and another mod's script left", get(g1, CONFIG) is not None
                 and get(g1, "reframework/autorun/other_mod.lua") is not None)

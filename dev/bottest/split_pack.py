@@ -1,11 +1,13 @@
-"""split_pack.py (dev test, REAL SAVES into the two split-screen folders: the owner approved those 2026-12-26): the real package and its launcher
-on a game folder of its own, C:\\RE8-split-test (hard links to the installed game's big files; the installed game and its mod aren't touched).
+"""split_pack.py (dev test): the real package in a game folder of its own, C:\\RE8-split-test (hard links to the installed game's big files; the installed
+game and its mod aren't touched). Player 1's game there saves NOTHING (the save guard); player 2's copy, made by the package's own helper, saves into
+win64_save_split2 only (the owner approved that folder 2026-12-26).
     python -I split_pack.py make                 the folder, and every save backed up
-    python -I split_pack.py install <package>    Install.cmd of the unpacked package, and the dev bridge
-    python -I split_pack.py do "<steps>"         the launcher without its window: start;ready;dump;stop ... (split-screen.ps1 -Do play)
+    python -I split_pack.py install <package>    Install.cmd of the unpacked package, the dev bridge and the save guard
+    python -I split_pack.py ini FullScreen 180   how player 1's game starts (config.ini), as on the owner's PC
+    python -I split_pack.py start                player 1's game to its main menu
     python -I split_pack.py check                the normal saves and the installed game as they were
 """
-import hashlib, json, os, shutil, subprocess, sys, threading, time
+import hashlib, json, os, re, shutil, subprocess, sys, threading, time
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 os.environ["COOP8_PACK"] = "1"
 import split_real, v8bots  # noqa: E402
@@ -48,32 +50,53 @@ def make():
                 continue
             to = os.path.join(GAME, rel, f); os.makedirs(os.path.dirname(to), exist_ok=True); n += 1
             (shutil.copy2 if f.lower().endswith(SMALL) else os.link)(os.path.join(dp, f), to)
+    with open(os.path.join(GAME, "steam_appid.txt"), "w") as f:      # (without it Steam starts the installed game instead of this one)
+        f.write("1196590")
     print(n, "files; the saves are backed up")
 
 
 def install(pkg):
     r = subprocess.run(["cmd", "/c", os.path.join(pkg, "Install.cmd"), "-GameDir", GAME, "-NoPause"], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=100)
     print("installer exit", r.returncode, "|", " | ".join(r.stdout.strip().splitlines()[-4:]))
-    shutil.copy2(os.path.join(HERE, "..", "coop8_dev.lua"), os.path.join(GAME, "reframework", "autorun"))
+    for f in ("coop8_dev.lua", "coop8_saveguard.lua"):
+        shutil.copy2(os.path.join(HERE, "..", f), os.path.join(GAME, "reframework", "autorun"))
+    with open(os.path.join(GAME, "reframework", "data", "coop8_nosave.txt"), "w") as f:
+        f.write("test: saving blocked\n")
     with open(os.path.join(BASE, "package.txt"), "w") as f:
         f.write(os.path.abspath(pkg))
 
 
-def do(steps, *more):
-    pkg = open(os.path.join(BASE, "package.txt")).read()
-    if "start" in steps:
-        threading.Thread(target=mute, daemon=True).start()
-    with open(os.path.join(BASE, "said.txt"), "w+", encoding="utf-8", errors="replace") as f:
-        r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", os.path.join(pkg, "split-screen.ps1"), "-NoWindow", "-Do", "play", "-GameDir", GAME,
-                            "-Steps", steps, "-Bounds", "0,0,1600,900", *more], stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
-        f.seek(0)
-        print("exit", r.returncode, f.read().strip())
+def ini(mode, display):
+    p = os.path.join(GAME, "config.ini"); t = open(p, encoding="utf-8", newline="").read()
+    for k, v in (("WindowMode", mode), ("FullScreenDisplayMode", display)):
+        t, n = re.subn(r"(?m)^(%s\s*=\s*).*?(\r?)$" % k, lambda m: m[1] + v + m[2], t); print(k, v, n)
+    open(p, "w", encoding="utf-8", newline="").write(t)
 
 
-def mute():
-    while True:
-        subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", os.path.join(HERE, "mute_bots.ps1")], capture_output=True)
-        time.sleep(4)
+def running(folder):
+    r = subprocess.run(["powershell", "-NoProfile", "-Command", "Get-Process re8 -ErrorAction SilentlyContinue | ForEach-Object { \"$($_.Id)|$($_.Path)\" }"], capture_output=True, text=True).stdout
+    return [int(l.split("|")[0]) for l in r.splitlines() if l.strip().lower().endswith("|" + os.path.join(folder, "re8.exe").lower())]
+
+
+def watch():
+    """the installed game opening while ours starts is a mistake of this test: said loudly, and ours is given up"""
+    for _ in range(30):
+        time.sleep(1)
+        if running(REAL):
+            print("THE INSTALLED GAME WAS OPENED: stopping this test. It is left as it is", running(REAL), flush=True); os._exit(9)
+
+
+def start():
+    if not os.path.exists(os.path.join(GAME, "reframework", "data", "coop8_nosave.txt")) or not os.path.exists(os.path.join(GAME, "reframework", "autorun", "coop8_saveguard.lua")):
+        raise SystemExit("no save guard in player 1's game: not started")
+    if not os.path.exists(os.path.join(GAME, "steam_appid.txt")):
+        raise SystemExit("no steam_appid.txt: Steam would open the installed game instead (it did, 2026-12-26): not started")
+    before = running(REAL)
+    if before:
+        raise SystemExit(f"the installed game is running ({before}): not started")
+    threading.Thread(target=watch, daemon=True).start()
+    import title_only
+    sys.exit(title_only.main("A"))
 
 
 def check():
@@ -84,4 +107,4 @@ def check():
 
 
 if __name__ == "__main__":
-    {"make": make, "install": install, "do": do, "check": check}[sys.argv[1]](*sys.argv[2:])
+    {"make": make, "install": install, "ini": ini, "start": start, "check": check}[sys.argv[1]](*sys.argv[2:])

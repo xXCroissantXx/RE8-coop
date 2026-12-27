@@ -116,7 +116,7 @@ function Get-ModVersion($menu) {   # the VERSION line of a coop8_menu.lua, or $n
 }
 $NewVersion = Get-ModVersion (Join-Path $Here "reframework\autorun\coop8_menu.lua")
 if (-not $Uninstall) {   # the whole package next to the script: not started from inside the zip, nothing left out
-    $missing = @(($OurFiles + "reframework\data\coopnet_config.json") | Where-Object { -not (Test-Path -LiteralPath (Join-Path $Here $_)) })
+    $missing = @(($OurFiles + "split-screen.ps1" + "reframework\data\coopnet_config.json") | Where-Object { -not (Test-Path -LiteralPath (Join-Path $Here $_)) })
     if (-not $NewVersion -or $missing.Count) {
         $what = if ($missing.Count) { " ($($missing[0]) is missing)" } else { "" }
         Fail "The installer's files aren't all next to it${what}: was it started from inside the zip, or not fully extracted? Unzip first: right-click the village-coop zip > Extract All... > Extract; in the window that opens, open the village-coop folder and double-click Install.cmd."
@@ -167,6 +167,7 @@ if ($running) { Fail "Resident Evil Village is running. Close the game and run t
 $Rf = Join-Path $GameDir "reframework"
 $Autorun = Join-Path $Rf "autorun"
 $VersionFile = Join-Path $Rf "data\village-coop-version.txt"
+$Helper = "reframework\village-coop\split-screen.ps1"      # split screen: the game starts it when a player on this PC is added in the lobby
 $OurNames = $OurFiles | ForEach-Object { Split-Path $_ -Leaf }
 function Remove-OldScripts {   # coop8_*.lua this version doesn't have: left by older versions
     foreach ($o in @(Get-ChildItem -LiteralPath $Autorun -Filter "coop8_*.lua" -File -ErrorAction SilentlyContinue)) {
@@ -178,10 +179,11 @@ function Remove-OldScripts {   # coop8_*.lua this version doesn't have: left by 
 }
 
 if ($Uninstall) {
-    # split screen's two copies of the game (beside it) first: its script knows them, and stops while they run
+    # player 2's copy of the game (split screen's, beside the game) first: its script knows it, and stops while it runs
     $split = Join-Path $Here "split-screen.ps1"
+    if (-not (Test-Path -LiteralPath $split)) { $split = Join-Path $GameDir $Helper }
     if (Test-Path -LiteralPath $split) {
-        $said = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $split -NoWindow -Do remove -GameDir $GameDir)
+        $said = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $split -Do remove -GameDir $GameDir)
         if ($LASTEXITCODE -ne 0) { Fail "$($said -join ' ') Nothing was removed." }
         foreach ($l in $said) { Say $l }
     }
@@ -190,10 +192,12 @@ if ($Uninstall) {
         if ((Get-FileHash -LiteralPath $d -Algorithm SHA256).Hash.ToLower() -in (@($OurDinput) + $OldDinputs)) { Remove-Item -LiteralPath $d; Say "Removed REFramework's dinput8.dll." }
         else { Warn "dinput8.dll is not the one this installer puts there (another mod?): left alone." }
     }
-    foreach ($f in $OurFiles + $DevFiles + "reframework\data\village-coop-version.txt") {
+    foreach ($f in $OurFiles + $DevFiles + $Helper + "reframework\data\village-coop-version.txt") {
         $p = Join-Path $GameDir $f
         if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force; Say "Removed $f" }
     }
+    $hd = Split-Path (Join-Path $GameDir $Helper)
+    if ((Test-Path -LiteralPath $hd) -and -not @(Get-ChildItem -LiteralPath $hd -Force).Count) { Remove-Item -LiteralPath $hd }
     Remove-OldScripts
     $baks = @(Get-ChildItem -LiteralPath $GameDir -Filter "dinput8.dll.backup*" -File -ErrorAction SilentlyContinue | Sort-Object Name | ForEach-Object { $_.Name })
     if ($baks.Count -gt 0) { Say "Kept from before: $($baks -join ', ') (the dinput8.dll files this installer replaced). Rename one to dinput8.dll to use it again." }
@@ -311,6 +315,9 @@ try {
         [IO.Directory]::CreateDirectory((Split-Path $dst)) | Out-Null
         Copy-Item -LiteralPath (Join-Path $Here $f) -Destination $dst -Force
     }
+    $dst = Join-Path $GameDir $Helper
+    [IO.Directory]::CreateDirectory((Split-Path $dst)) | Out-Null
+    Copy-Item -LiteralPath (Join-Path $Here "split-screen.ps1") -Destination $dst -Force
     foreach ($f in $DevFiles) { $p = Join-Path $GameDir $f; if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force; Say "Removed development tool $f" } }
     Remove-OldScripts
     Say "village-coop files installed."

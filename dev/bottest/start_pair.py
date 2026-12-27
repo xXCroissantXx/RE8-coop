@@ -106,12 +106,13 @@ def take_save_fingerprints():
 
 
 def split_files(c, data, **more):
-    """Split screen (coop8_split.lua): the marker and the launcher's settings, only with COOP8_SPLIT="keyboard,pad" (player 1's and
-    player 2's input; copy A is player 1, B is player 2). Without it both are taken away: a copy with a marker saves elsewhere."""
+    """Split screen (coop8_split.lua), only with COOP8_SPLIT="keyboard,pad" (player 1's and player 2's input). Copy A is player 1: an
+    ordinary game, as Steam starts it (fresh_split.sh switches split screen on in it). Copy B is player 2: the marker and the helper's
+    settings. Without COOP8_SPLIT both are taken away: a copy with a marker saves elsewhere."""
     inputs, player = os.environ.get("COOP8_SPLIT"), "AB".find(c) + 1
     marker, cfg = os.path.join(data, "coop8_split_copy.txt"), os.path.join(data, "coop8_split.txt")
-    if not inputs or not player:
-        for p in (marker, cfg, os.path.join(data, "coop8_split_status.txt")):
+    if not inputs or player != 2:
+        for p in [marker, cfg] + [os.path.join(data, f"coop8_split_{n}.txt") for n in ("status", "want", "helper")]:     # (never "before": what player 1's game has to be put back to)
             if os.path.exists(p):
                 os.remove(p)
         return
@@ -202,7 +203,8 @@ def prepare(only=None):
         if info.get("more"):
             cfg["peerPorts"] = info["more"]
         if os.environ.get("COOP8_SPLIT") and c in "AB":
-            cfg = {"mode": "local", "localPlayer": "AB".find(c) + 1, "sendHz": 30, "steamChannel": 7}
+            cfg = {"mode": "steam", "peerSteamId": "", "sendHz": 30, "steamChannel": 7} if c == "A" else \
+                {"mode": "local", "localPlayer": 2, "sendHz": 30, "steamChannel": 7}
         # a bad connection on the test link (CoopNet.cs udpSim): COOP8_UDPSIM="<latency ms>,<jitter ms>,<loss %>"
         sim = os.environ.get("COOP8_UDPSIM", "")
         if sim:

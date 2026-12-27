@@ -29,13 +29,12 @@ for c in "AB":
         shutil.copy2(os.path.join(sp.PROJECT, "dev", n), auto)
     with open(os.path.join(d, "reframework", "data", "coop8_nosave.txt"), "w") as f:
         f.write("bot run: saving blocked\n")
-    # (the installer sets Steam, the players' link; the copies share one Steam account, so theirs is the test link)
-    cfg = os.path.join(d, "reframework", "data", "coopnet_config.json")
-    with open(cfg, encoding="utf-8-sig") as f:
-        j = json.load(f)
-    j["mode"] = "udp"
-    with open(cfg, "w", encoding="utf-8") as f:
-        json.dump(j, f, indent=2)
+    # (the installer sets Steam, the players' link, and keeps the rest; the copies share one Steam account, so theirs is the whole test link:
+    #  after a split-screen test A's file had no ports, and A talked to itself, 2026-12-27)
+    sp.split_files(c, os.path.join(d, "reframework", "data"))
+    with open(os.path.join(d, "reframework", "data", "coopnet_config.json"), "w", encoding="utf-8") as f:
+        json.dump({"mode": "udp", "bindHost": "127.0.0.1", "localPort": sp.COPIES[c]["port"], "peerHost": "127.0.0.1", "peerPort": sp.COPIES[c]["peer"],
+                   "sendHz": 30, "peerSteamId": "", "steamChannel": 7}, f, indent=2)
     if r.returncode or not os.path.exists(os.path.join(auto, "coop8_saveguard.lua")):
         sys.exit("not started")
 

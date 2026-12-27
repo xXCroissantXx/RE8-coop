@@ -30,7 +30,7 @@ def sound(c, how):
     time.sleep(1.6)
 
 opts = {c: lua(c, OPTS) for c in "AB"}
-for c in "AB": sound(c, "p1")
+sound("B", "p1")      # (player 1's game is an ordinary one: nothing is taken from it)
 a, b = seen("A"), seen("B")
 check("player 1 hears everything", a == [10.0] * 4, a)
 check("player 2's game: no voices, no music, effects as they were", b == [0.0, 0.0, 10.0, 10.0], b)

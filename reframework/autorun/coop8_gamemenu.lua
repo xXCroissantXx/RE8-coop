@@ -412,6 +412,11 @@ function coop8_gamemenu_open(menu, page)
     end
     return true
 end
+-- does the page shown wait for an answer (split screen: then its player has to see it)
+function coop8_gamemenu_asks(menu)
+    local p = menu == "main" and coop8_gamemenu_gen == GEN and top() or nil
+    return p ~= nil and p.asks == true
+end
 function coop8_gamemenu_back(menu)
     if coop8_gamemenu_gen ~= GEN or menu ~= "main" or #S.pages == 0 then return false end
     table.remove(S.pages)

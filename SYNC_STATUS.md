@@ -1249,26 +1249,47 @@ What claybtv's RE4 mod 1.1 has that we hadn't (dev/re8_coop_map/other_mods.md; i
 * **Not tested:** joining by code from another Steam account (all test games share one), a vote with 3 or 4 players, a real key press on the skip.
 
 ## Split screen: two players on one PC (v0.8.0, 2026-12-26)
-Two copies of the game run side by side and play over a link inside the PC. `split-screen.ps1` (opened with `Split screen.cmd`) makes the copies, places the
-windows, starts and stops them; `coop8_split.lua` does the game's side and is idle in a normal game (no `reframework/data/coop8_split_copy.txt`, nothing runs).
-* **Copies:** two folders beside the game, big files as hard links (almost no space), small settings files and the mod's notes each copy's own.
-* **Saves:** player n's game saves only in `win64_save_split<n>`; a write anywhere else is refused, also when a copy is opened without the launcher.
-  The game lists only saves Steam knows, so the launcher registers the copied files with Steam. A save that is only lying in the folder isn't shown.
+Player 1 adds player 2 from the co-op lobby (Host a session > Split screen, or "Add a player on this PC" in a lobby). Player 1 stays in their own game;
+player 2 plays a second copy of it, and both play over a link inside the PC. `coop8_split.lua` runs it from player 1's game (`S.lobby`), the plugin
+starts the hidden helper `reframework/village-coop/split-screen.ps1`, and that makes the copy, opens and closes it and places the windows.
+* **The copy:** one folder beside the game, big files as hard links (almost no space), small settings files and the mod's notes its own.
+* **Split only while they play** (owner 2026-12-26: "I don't think cutscenes or the main menu ... should be split screen just when actual gameplay is
+  happening", pause menus stay separate). Ten times a second each game says where it stands (`coop8_split_at`: play, scene, menu, load, ask), as "scr" in
+  its member data; player 1's decides (`coop8_split_screen`: 0 split, 1 or 2 that game whole), and the helper sizes that game to the monitor and puts it
+  over the other. What a game can't tell counts as play, so it is on the screen. A resize costs the game 0.2 to 0.3 s once.
+  A game that isn't on the screen doesn't hear its player (`coop8_split_deaf`). Player 2's then goes past the title, picks Ready and leaves the loading
+  screen by itself (`by_itself`); a question it has of its own gets the whole screen. "Player 2's character" shows their lobby until their Ready.
+  With one picture, player 1's Skip counts for both, whatever the vote setting. One monitor each: none of this ("scr" says 3).
+  A new game's opening is a film, not an event: app.MovieManagerApp.get_IsPlayingFullScreenMovie says so (in play already then).
+  After The Mercenaries the game opens its Bonuses list in both games: player 2's closes by itself (the pad's "back" answered in isInputRequested).
+  Nobody waits unseen (review 2026-12-26): player 2 left at the menu while player 1 plays gets their half ("wait": 8 s with nothing under way, at once
+  after they played), a question there too; player 1 takes the whole screen back with Esc or B; a failed "Bring player 2 back" keeps their seat.
+* **Saves:** player 1 plays on their own saves. Player 2's game saves only in `win64_save_split2`; a write anywhere else is refused, also when the copy is
+  opened by hand. The game lists only saves Steam knows, so the helper registers the copied files. A save that is only lying in the folder isn't shown.
+* **Player 1's game gives way and gets everything back:** window, full screen, HDR, frame rate and Lighter graphics are noted in
+  `coop8_split_before.txt` first, and put back on Remove, when player 2's game is gone, and at the next start after a crash or a kill.
+* **Notes between game and helper:** `coop8_split_want.txt` (what player 1 wants, with an id) and `coop8_split_helper.txt` (how far it is). A helper that
+  is killed is started again and takes over; player 1's game gone for 10 s closes player 2's.
+* **Player 2's window is left alone until the mod's scripts run in it.** Taken out of its frame and resized before the game's first picture, the game
+  crashed every time about 5 s in (4 of 4; left alone, 0 of 3). A crash is noticed by the game's own CrashReport.exe, and the stopped game is ended.
 * **Controllers:** the engine merges all pads; `HIDPadManager.doUpdate` is fed the player's own one afterwards. Player 1's game decides who has which.
 * **Link and lobby:** a "local" mode in the plugin (127.0.0.1, ports 27790 + player); player 1 hosts, player 2 joins by itself, also after a restart.
+  Not together with friends online yet: the Steam session is left when player 2 is added.
 * **Sound:** music and voices from player 1's game, effects from both. The game gives the engine its volumes anew every frame (`WwiseManagerApp.
   updateSoundOption`), so ours go in right after it; the player's options are never touched. Measured with Windows' own meter (t_split_sound.py).
-* **Tests:** rule tests t_split_rules, t_split_pads_rules, t_split_lobby; t_split_picture.py, t_split_pads.py, t_split_sound.py, t_split_game.py (fresh_split.sh);
-  dev/test_splitscreen.py for the launcher; split_pack.py runs the real package in a game folder of its own (C:/RE8-split-test).
+* **Tests:** rule tests t_split_rules, t_split_pads_rules, t_split_lobby; t_split_link.py, t_split_live.py, t_split_picture.py, t_split_pads.py,
+  t_split_sound.py, t_split_game.py (fresh_split.sh, split_on.py); dev/test_splitscreen.py for the helper; split_pack.py + t_split_add.py run the real
+  package in a game folder of its own (C:/RE8-split-test; it needs steam_appid.txt, or Steam opens the installed game instead).
 * **Only a person can test:** two real controllers, keyboard plus controller, unplugging one, vibration.
 * **Found with it, in v0.6.0 to v0.7.0 too: Shadows of Rose started from the co-op lobby began the main story** (Ethan's house, as Ethan, in both
   games). The lobby's castle hall switches the story's chapters on, and they stayed on for her start; a bonus gets them off now, as the menu has them
   (coop8_lobbyscene.lua; t_lobby_rose.py, t_split_game.py rose). The older test started her story without the hall loaded, so it passed.
 * **Found with it, online too: a friend who only ever played as a guest couldn't follow the host's Continue** ("you have no save to continue", left at
   the menu). The game's menu offers Continue only with an autosave, and a guest's co-op saves go to a player's slot. Load Game with a used slot of the
-  main story counts now, and the load is always aimed at a slot then (coop8_lobby_saved, aim_own; t_nosave_start.lua, t_coopsave_menu.lua, and the
-  launcher's own two games).
-* **The real package, 2026-12-26** (split_pack.py: own game folder, real launcher, real saves into the two split folders): first start 100 s for both
-  games, later ones about 40 s; new game, 13 minutes of play at 60 fps, saves only in each player's folder, player 2's game killed and reopened, the
-  launcher killed and reopened, Continue, Lighter graphics on and off, a copy opened by hand. Normal saves and the installed game byte for byte as before.
-  The game sets its own window size once while starting: the open launcher puts it back.
+  main story counts now, and the load is always aimed at a slot then (coop8_lobby_saved, aim_own; t_nosave_start.lua, t_coopsave_menu.lua, and
+  split screen's own two games).
+  **Real package, 2026-12-27** (dev/bottest/whole_chain.sh, the installed copy, normal saves identical after each round): added, picked, a question
+  of player 2's, removed, added again; New Game, Continue, The Mercenaries and Shadows of Rose (19/19 and 19/19); player 2 at the menu while player 1
+  plays, dropped out, brought back and removed in play. Stand-in controllers only; no real ones, no real players yet.
+  Test traps: t_split_game.py "continue" needs "new" before it on the test copies (player 2's menu still offers a save it drew before the saves
+  were hidden); the inputs can't be changed while split screen is on (the lobby doesn't offer it), so t_split_pads.py calls coop8_split_begin.
