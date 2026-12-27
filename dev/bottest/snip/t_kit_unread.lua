@@ -15,7 +15,7 @@ check("no record yet: an empty one", next(read("own", function() return nil end,
 check("there, but it can't be read: none", read("own", function() return nil end, yes), nil)
 check("there, but it reads as nothing: none", read("own", function() return "" end, yes), nil)
 check("a save in doubt: an empty one", next(read("none", function() error("not asked") end, yes)), nil)
-check("our own record is found on the disk", disk("coop8_kit.txt"), true)
+check("our own record is found on the disk", disk(coop8_kit_own_file()), true)
 check("a slot's record that isn't there", disk("coop8_kit_slot987.txt"), false)
 check("a bag that can't be read", snap({ call = function() error("gone") end }), nil)
 return (bad == 0 and "PASS " or "FAIL ") .. (#out - bad) .. "/" .. #out .. string.char(10) .. table.concat(out, string.char(10))

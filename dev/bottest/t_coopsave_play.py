@@ -22,7 +22,7 @@ def st():
 
 def record(name, n):
     """the kit's record as the weapons are now, with this Lei"""
-    lua("A", "local r = coop8_kit_parse(fs.read('coop8_kit.txt') or '') or {} for _, s in pairs(r) do s.money = %d end "
+    lua("A", "local r = coop8_kit_parse(fs.read(coop8_kit_own_file()) or '') or {} for _, s in pairs(r) do s.money = %d end "
              "fs.write('%s', coop8_kit_serialize(r)) return 1" % (n, name))
 
 
