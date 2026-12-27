@@ -1247,3 +1247,28 @@ What claybtv's RE4 mod 1.1 has that we hadn't (dev/re8_coop_map/other_mods.md; i
 * **v0.7.0's real package** in copies A and B (pkg_smoke.py, 2026-12-26): 36 scripts as packaged, main menu suite 10/10, co-op at slot 3 with save marks 5/5,
   Tougher without a setting 11/11, the vote 13/13, no new crash dump, saves unchanged. Installers 38/38, 29/29, 27/27.
 * **Not tested:** joining by code from another Steam account (all test games share one), a vote with 3 or 4 players, a real key press on the skip.
+
+## Split screen: two players on one PC (v0.8.0, 2026-12-26)
+Two copies of the game run side by side and play over a link inside the PC. `split-screen.ps1` (opened with `Split screen.cmd`) makes the copies, places the
+windows, starts and stops them; `coop8_split.lua` does the game's side and is idle in a normal game (no `reframework/data/coop8_split_copy.txt`, nothing runs).
+* **Copies:** two folders beside the game, big files as hard links (almost no space), small settings files and the mod's notes each copy's own.
+* **Saves:** player n's game saves only in `win64_save_split<n>`; a write anywhere else is refused, also when a copy is opened without the launcher.
+  The game lists only saves Steam knows, so the launcher registers the copied files with Steam. A save that is only lying in the folder isn't shown.
+* **Controllers:** the engine merges all pads; `HIDPadManager.doUpdate` is fed the player's own one afterwards. Player 1's game decides who has which.
+* **Link and lobby:** a "local" mode in the plugin (127.0.0.1, ports 27790 + player); player 1 hosts, player 2 joins by itself, also after a restart.
+* **Sound:** music and voices from player 1's game, effects from both. The game gives the engine its volumes anew every frame (`WwiseManagerApp.
+  updateSoundOption`), so ours go in right after it; the player's options are never touched. Measured with Windows' own meter (t_split_sound.py).
+* **Tests:** rule tests t_split_rules, t_split_pads_rules, t_split_lobby; t_split_picture.py, t_split_pads.py, t_split_sound.py, t_split_game.py (fresh_split.sh);
+  dev/test_splitscreen.py for the launcher; split_pack.py runs the real package in a game folder of its own (C:/RE8-split-test).
+* **Only a person can test:** two real controllers, keyboard plus controller, unplugging one, vibration.
+* **Found with it, in v0.6.0 to v0.7.0 too: Shadows of Rose started from the co-op lobby began the main story** (Ethan's house, as Ethan, in both
+  games). The lobby's castle hall switches the story's chapters on, and they stayed on for her start; a bonus gets them off now, as the menu has them
+  (coop8_lobbyscene.lua; t_lobby_rose.py, t_split_game.py rose). The older test started her story without the hall loaded, so it passed.
+* **Found with it, online too: a friend who only ever played as a guest couldn't follow the host's Continue** ("you have no save to continue", left at
+  the menu). The game's menu offers Continue only with an autosave, and a guest's co-op saves go to a player's slot. Load Game with a used slot of the
+  main story counts now, and the load is always aimed at a slot then (coop8_lobby_saved, aim_own; t_nosave_start.lua, t_coopsave_menu.lua, and the
+  launcher's own two games).
+* **The real package, 2026-12-26** (split_pack.py: own game folder, real launcher, real saves into the two split folders): first start 100 s for both
+  games, later ones about 40 s; new game, 13 minutes of play at 60 fps, saves only in each player's folder, player 2's game killed and reopened, the
+  launcher killed and reopened, Continue, Lighter graphics on and off, a copy opened by hand. Normal saves and the installed game byte for byte as before.
+  The game sets its own window size once while starting: the open launcher puts it back.

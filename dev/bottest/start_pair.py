@@ -105,6 +105,25 @@ def take_save_fingerprints():
     log("save fingerprints taken")
 
 
+def split_files(c, data, **more):
+    """Split screen (coop8_split.lua): the marker and the launcher's settings, only with COOP8_SPLIT="keyboard,pad" (player 1's and
+    player 2's input; copy A is player 1, B is player 2). Without it both are taken away: a copy with a marker saves elsewhere."""
+    inputs, player = os.environ.get("COOP8_SPLIT"), "AB".find(c) + 1
+    marker, cfg = os.path.join(data, "coop8_split_copy.txt"), os.path.join(data, "coop8_split.txt")
+    if not inputs or not player:
+        for p in (marker, cfg, os.path.join(data, "coop8_split_status.txt")):
+            if os.path.exists(p):
+                os.remove(p)
+        return
+    t = {"v": 1, "player": player, "players": 2, "inputs": inputs, "fps": 60, "light": 0, "sound": "p1", "time": int(time.time())}
+    t.update(more)
+    with open(cfg + ".tmp", "w") as f:
+        f.write("".join(f"{k}={v}\n" for k, v in t.items()) + "end=1\n")
+    os.replace(cfg + ".tmp", cfg)
+    with open(marker, "w") as f:
+        f.write(f"player={player}\n")
+
+
 def prepare(only=None):
     # only="A" or "B": that copy alone (rejoin.py; 2026-11-28 preparing both rewrote the running copy's CoopNet.cs,
     # REFramework reloaded its plugin mid-game and the restarted copy's first events were lost)
@@ -141,6 +160,7 @@ def prepare(only=None):
                     os.path.join(PROJECT, "reframework", "autorun", "coop8_tough.lua"),
                     os.path.join(PROJECT, "reframework", "autorun", "coop8_results.lua"),
                     os.path.join(PROJECT, "reframework", "autorun", "coop8_vote.lua"),
+                    os.path.join(PROJECT, "reframework", "autorun", "coop8_split.lua"),
                     os.path.join(PROJECT, "reframework", "autorun", "coop8_gamemenu.lua"),
                     os.path.join(PROJECT, "reframework", "autorun", "coop8_lobby.lua"),
                     os.path.join(PROJECT, "reframework", "autorun", "coop8_pausemenu.lua"),
@@ -174,12 +194,15 @@ def prepare(only=None):
             p = os.path.join(data, fn)
             if os.path.exists(p):
                 os.remove(p)
+        split_files(c, data)
         with open(os.path.join(data, "coop8_nosave.txt"), "w") as f:
             f.write("bot run: saving blocked\n")
         cfg = {"mode": "udp", "bindHost": "127.0.0.1", "localPort": info["port"], "peerHost": "127.0.0.1",
                "peerPort": info["peer"], "sendHz": 30, "peerSteamId": "", "steamChannel": 7}
         if info.get("more"):
             cfg["peerPorts"] = info["more"]
+        if os.environ.get("COOP8_SPLIT") and c in "AB":
+            cfg = {"mode": "local", "localPlayer": "AB".find(c) + 1, "sendHz": 30, "steamChannel": 7}
         # a bad connection on the test link (CoopNet.cs udpSim): COOP8_UDPSIM="<latency ms>,<jitter ms>,<loss %>"
         sim = os.environ.get("COOP8_UDPSIM", "")
         if sim:

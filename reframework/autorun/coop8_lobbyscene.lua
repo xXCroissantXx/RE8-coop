@@ -38,8 +38,8 @@
 --
 -- The game starting (SceneTransitionManager.request...Jump: New Game, a load, the guest's start) with the hall still
 -- up would load its own chapters over ours: every such request is hooked, and the hall is let go in that call, before
--- the game does anything. "Chapter" itself is then left as it is (the game wants it on); at the menu it is put back
--- off, as it was found.
+-- the game does anything. "Chapter" itself is then left as it is (the story wants it on; a bonus wants it off, and gets
+-- it so); at the menu it is put back off, as it was found.
 --
 --   coop8_lobbyscene_use(on)     coop8_stage.lua, each frame the lobby's scene shows (on) and once when it goes (off)
 --   coop8_lobbyscene_place()     the hall's place for the stage ({ x, y, z, cam_up, ... }) once it is ready, else nil
@@ -224,6 +224,13 @@ function coop8_lobbyscene_on_jump(what)
     if S.state == "off" then return end
     release()
     S.state, S.waiting = "off", nil
+    -- (a bonus - Shadows of Rose, The Mercenaries - wants the story's chapters off, as the menu has them: left on, her new game
+    -- began in the main story, in Ethan's house. Lobby and hall up, 2026-12-26)
+    if S.chapters_ours and tostring(what) == "requestBonusContentJump" then
+        local f = safe(find, CHAPTERS)
+        if up(f) then pcall(f.call, f, "deactivate") end
+        S.chapters_ours = false
+    end
     S.close_chapters = S.chapters_ours == true        -- (done only if we are still at the menu after the hold)
     S.hold_until = os.clock() + JUMP_HOLD
     log("the hall is let go: the game starts (" .. tostring(what) .. ")")

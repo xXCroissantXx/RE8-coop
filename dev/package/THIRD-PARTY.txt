@@ -40,6 +40,11 @@ In the bundled folder
   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
   SOFTWARE.
 
+In the split screen (split-screen.ps1, coop8_split.lua)
+  The copies' rules, the windows' places, handing copied saves to Steam and the in-game steps follow re7mp's split
+  screen, under the MIT License (above) with its own copyright line:
+    Copyright (c) 2026 kingkiller1195. https://github.com/kingkiller1195/re7mp
+
 Microsoft .NET Runtime 10 (not in this package)
   REFramework's C# add-on runs the mod's network part (CoopNet.cs) on Microsoft's .NET 10 runtime. When it is
   missing, the installer downloads Microsoft's official .NET 10.0.15 runtime from https://builds.dotnet.microsoft.com

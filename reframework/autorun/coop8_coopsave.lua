@@ -365,7 +365,9 @@ function coop8_coopsave_difficulty_cancelled()        -- (GUIMainMenu.onCancelDi
 end
 local function aim_own(stamps)
     local slot, newest = coop8_coopsave_own(C.list, stamps), coop8_coopsave_own({}, stamps)
-    coop8_coopsave_load_next(slot ~= newest and slot or nil)          -- (no co-op save is newer: the game finds it itself)
+    -- (no co-op save is newer: the game finds it itself; but its Continue wants an autosave, and co-op saves never go there)
+    if newest and not stamps[MAIN.auto] then slot = slot or newest elseif slot == newest then slot = nil end
+    coop8_coopsave_load_next(slot)
 end
 -- The main menu's Continue, joining: which "coop" (the host's world comes: our co-op save with them, for its things) or "own"
 function coop8_coopsave_aim(which, host)

@@ -62,6 +62,7 @@ public class CoopNet
         public int localPort { get; set; } = 27777;
         public string peerHost { get; set; } = "127.0.0.1";
         public int peerPort { get; set; } = 27777;
+        public int localPlayer { get; set; } = 0;           // "local" mode (split screen): 1 or 2; its ports are 27790 + that
         public List<int> peerPorts { get; set; } = new List<int>();   // (dev) friends 2 and 3 of the "udp" link, on peerHost
         public int sendHz { get; set; } = 30;
         public string peerSteamId { get; set; } = "";   // friend's SteamID64, "steam" mode
@@ -834,9 +835,19 @@ public class CoopNet
             try { Steam.Init(s_cfg.steamChannel); s_steamReady = true; API.LogInfo("[CoopNet] Steam ready: " + (Steam.Legacy ? "legacy P2P (SteamNetworking005)" : "SteamNetworkingMessages")); }
             catch (Exception e) { API.LogWarning("[CoopNet] Steam unavailable: " + e.Message); }
             if (s_steamReady) BackupSaves("launch");   // a fresh copy every time the mod starts
-            if (s_steamReady) Steam.SetPresence("coop_re8", Version);   // friends' Connect lists show us
-            if (s_steamReady) { Steam.SetPresence("coop_re8_lobby", ""); Steam.InitLobbies(); }   // no session left from a crash
-            s_session = new CoopSession(new SteamLobby(), Version, () => s_sessionClock.Elapsed.TotalSeconds);
+            if (s_steamReady && !IsLocal) Steam.SetPresence("coop_re8", Version);   // friends' Connect lists show us
+            if (s_steamReady && !IsLocal) { Steam.SetPresence("coop_re8_lobby", ""); Steam.InitLobbies(); }   // no session left from a crash
+            if (IsLocal)
+            {
+                // split screen (2026-12-26): the other game on this PC, and a session that is simply there (LocalLobby)
+                if (s_cfg.localPlayer != 1 && s_cfg.localPlayer != 2) throw new InvalidOperationException("local mode needs localPlayer 1 or 2");
+                s_cfg.bindHost = s_cfg.peerHost = "127.0.0.1";
+                s_cfg.localPort = LocalPort + s_cfg.localPlayer; s_cfg.peerPort = LocalPort + 3 - s_cfg.localPlayer;
+                s_cfg.peerPorts = new List<int>();
+                CoopSession.MaxMembers = 2;
+                s_localLobby = new LocalLobby(s_cfg.localPlayer, Version, b => SendUdp(1, b), () => s_sessionClock.Elapsed.TotalSeconds);
+            }
+            s_session = new CoopSession(s_localLobby ?? (ILobbySteam)new SteamLobby(), Version, () => s_sessionClock.Elapsed.TotalSeconds);
             foreach (var stale in new[] { "coopnet_sessions.txt", "coopnet_invites.txt" })
                 try { File.Delete(Path.Combine(s_dataDir, stale)); } catch (Exception) { }
             WriteSessionFiles();
@@ -887,10 +898,18 @@ public class CoopNet
         s_ioThread?.Join(1000);
         try { if (s_session != null && s_session.Active) s_session.Leave(null); } catch (Exception) { }   // our lobby goes with us
         try { if (s_timerRaised) timeEndPeriod(1); } catch (Exception) { }
-        if (s_steamReady) { Steam.SetPresence("coop_re8", ""); Steam.SetPresence("coop_re8_to", ""); Steam.SetPresence("coop_re8_lobby", ""); }
+        if (s_steamReady && !IsLocal) { Steam.SetPresence("coop_re8", ""); Steam.SetPresence("coop_re8_to", ""); Steam.SetPresence("coop_re8_lobby", ""); }
         if (IsSteam) Steam.Shutdown();
         API.LogInfo("[CoopNet] stopped");
     }
+
+    // Split screen ("local"): the "udp" link to the other game on this PC. Nothing goes to Steam's friends or lobbies.
+    const int LocalPort = 27790;
+    static LocalLobby s_localLobby;
+    static bool IsLocal => s_cfg != null && s_cfg.mode == "local";
+    internal static string LocalPartyLines(int player) => $"@P 0 {player.ToString(Inv)}\n@P 1 {(3 - player).ToString(Inv)}\n";
+    // The folder in Steam's "remote" that this game saves in (coop8_split.lua sets it in the game)
+    internal static string SaveDirFor(string mode, int player) => mode == "local" ? "win64_save_split" + player.ToString(Inv) : "win64_save";
 
     static ulong s_peerSteam;   // friend 1
 
@@ -1004,6 +1023,12 @@ public class CoopNet
             API.LogInfo("[CoopNet] " + s_lastCommand);
             ApplySessionLink();
             WriteSessionFiles();
+            WriteStatus("running");
+            return;
+        }
+        if (IsLocal && parts.Length > 0 && parts[0] != "backup" && parts[0] != "report")
+        {
+            s_lastCommand = "split screen: not '" + parts[0] + "'";       // (friends, bots: never saved to a copy's settings)
             WriteStatus("running");
             return;
         }
@@ -2047,7 +2072,7 @@ public class CoopNet
                 if (s_snapInS[k] != null) { s_snapLast[k] = s_snapInS[k]; s_snapInS[k] = null; dirty = true; }
                 if (s_rxDirty[k]) { s_rxDirty[k] = false; dirty = true; }
             }
-            var party = PartyLines(IsSteam, s_slot, s_udpPeer, SelfText(), s_sessionLinked);
+            var party = IsLocal ? LocalPartyLines(s_cfg.localPlayer) : PartyLines(IsSteam, s_slot, s_udpPeer, SelfText(), s_sessionLinked);
             if (!dirty && party == s_partyLast) return;
             s_partyLast = party;
             var sb = new StringBuilder();
@@ -2105,6 +2130,7 @@ public class CoopNet
             var local = Steam.UserDataFolder();
             if (string.IsNullOrEmpty(local)) { s_lastBackup = "no Steam user folder"; return; }
             var remote = Path.Combine(Path.GetDirectoryName(local.TrimEnd('\\', '/')), "remote");
+            if (IsLocal) remote = Path.Combine(remote, SaveDirFor(s_cfg.mode, s_cfg.localPlayer));      // (split screen: its own only)
             if (!Directory.Exists(remote)) { s_lastBackup = "no save folder yet"; return; }
             var root = Path.Combine(s_dataDir, "save_backups");
             var name = $"{DateTime.Now:yyyyMMdd_HHmmss}_{reason}";
@@ -2258,6 +2284,7 @@ public class CoopNet
     internal static void OnPacket(byte[] data, string from, int slot)
     {
         if (slot < 1 || slot > MaxSlots) return;
+        if (LocalLobby.IsPacket(data)) { s_localLobby?.On(data); return; }
         if (data.Length >= 4 && data[0] == PartyMagic[0] && data[1] == PartyMagic[1] && data[2] == PartyMagic[2] && data[3] == PartyMagic[3])
         {
             OnParty(Encoding.UTF8.GetString(data, 4, data.Length - 4));
@@ -2636,6 +2663,7 @@ public class CoopNet
                 if (s_session != null)
                 {
                     s_session.Tick();
+                    s_localLobby?.Tick();
                     ApplySessionLink();
                     WriteSessionFiles();
                 }
@@ -2653,7 +2681,7 @@ public class CoopNet
                     lastStatus.Restart();
                     WriteStatus("running");
                 }
-                if (s_steamReady && lastFriends.ElapsedMilliseconds > 2000)
+                if (s_steamReady && !IsLocal && lastFriends.ElapsedMilliseconds > 2000)
                 {
                     lastFriends.Restart();
                     WriteFriends();
@@ -2733,7 +2761,7 @@ public class CoopNet
         {
             var local = s_steamReady ? Steam.UserDataFolder() : null;
             if (string.IsNullOrEmpty(local)) return s_saveFiles;
-            var dir = Path.Combine(Path.GetDirectoryName(local.TrimEnd('\\', '/')), "remote", "win64_save");
+            var dir = Path.Combine(Path.GetDirectoryName(local.TrimEnd('\\', '/')), "remote", SaveDirFor(s_cfg.mode, s_cfg.localPlayer));
             if (!File.Exists(Path.Combine(dir, "data00-1.bin"))) return s_saveFiles;
             s_saveFiles = (Directory.GetFiles(dir, "*.bin").Length - 1).ToString();
         }
@@ -3555,6 +3583,116 @@ internal interface ILobbySteam
     string PersonaName(ulong id);
 }
 
+// Split screen (2026-12-26): the two games' own "lobby" on this PC, in place of Steam's. Player 1 has it, player 2 is in it while player 1's
+// game is heard. Each game says all it has - whether it is in, the host's words (D) and its own (M) - when any of it changes and every
+// 0.5 s, as "R8L1" + lines; so a lost packet or a game started again needs no more than the next one.
+internal sealed class LocalLobby : ILobbySteam
+{
+    internal const ulong Id = (1UL << 56) | (8UL << 52) | 1;         // (reads as a lobby's number)
+    const double Every = 0.5, GoneAfter = 5;
+    const int MaxPacket = 4096;
+    static readonly byte[] Magic = { (byte)'R', (byte)'8', (byte)'L', (byte)'1' };
+    static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
+    readonly int _me;
+    readonly string _ver;
+    readonly Action<byte[]> _send;
+    readonly Func<double> _now;
+    readonly object _lock = new object();                       // (packets come in on the socket's thread)
+    readonly SortedDictionary<string, string> _data = new SortedDictionary<string, string>(StringComparer.Ordinal), _mine = new SortedDictionary<string, string>(StringComparer.Ordinal);
+    Dictionary<string, string> _theirs = new Dictionary<string, string>();
+    double _heardAt = double.NegativeInfinity, _saidAt = double.NegativeInfinity;
+    bool _in, _changed = true;
+    ulong _create, _join;
+
+    public LocalLobby(int player, string version, Action<byte[]> send, Func<double> clock) { _me = player; _ver = version; _send = send; _now = clock; }
+
+    internal static bool IsPacket(byte[] d) => d.Length >= 4 && d[0] == Magic[0] && d[1] == Magic[1] && d[2] == Magic[2] && d[3] == Magic[3];
+    internal void On(byte[] d)
+    {
+        if (!IsPacket(d) || d.Length > MaxPacket) return;
+        var t = new Dictionary<string, string>();
+        foreach (var line in Encoding.UTF8.GetString(d, 4, d.Length - 4).Split('\n'))
+        {
+            int e = line.IndexOf('=');
+            if (e > 0) t[line.Substring(0, e)] = line.Substring(e + 1);
+        }
+        if (!t.TryGetValue("from", out var from) || from != (3 - _me).ToString(Inv) || !t.TryGetValue("ver", out var ver) || ver != _ver) return;
+        lock (_lock) { _theirs = t; _heardAt = _now(); }
+    }
+    internal void Tick()
+    {
+        double now = _now();
+        byte[] pkt;
+        lock (_lock)
+        {
+            if (!_changed && now - _saidAt < Every && now >= _saidAt) return;
+            _changed = false; _saidAt = now;
+            var sb = new StringBuilder("R8L1from=").Append(_me.ToString(Inv)).Append("\nver=").Append(_ver).Append("\nin=").Append(_in ? 1 : 0);
+            if (_me == 1) foreach (var kv in _data) sb.Append("\nD ").Append(kv.Key).Append('=').Append(kv.Value);
+            foreach (var kv in _mine) sb.Append("\nM ").Append(kv.Key).Append('=').Append(kv.Value);
+            pkt = Encoding.UTF8.GetBytes(sb.ToString());
+        }
+        if (pkt.Length <= MaxPacket) _send(pkt);
+    }
+    bool Heard => _now() - _heardAt < GoneAfter;
+    string Theirs(string key) { lock (_lock) return Heard && _theirs.TryGetValue(key, out var v) ? v : ""; }
+    void Put(SortedDictionary<string, string> d, string key, string value)
+    {
+        value = (value ?? "").Replace('\r', ' ').Replace('\n', ' ');
+        lock (_lock) { if (d.TryGetValue(key, out var was) && was == value) return; d[key] = value; _changed = true; }
+    }
+    void SetIn(bool on) { lock (_lock) { if (_in != on) { _in = on; _changed = true; } } }
+
+    public bool Ready => true;
+    public ulong SelfId => (ulong)_me;
+    public string SelfName => PersonaName(SelfId);
+    public string PersonaName(ulong id) => "Player " + id.ToString(Inv);
+    public ulong CreateLobby(int type, int maxMembers) => _create = 1;
+    public ulong JoinLobby(ulong lobby) => _join = 2;
+    public void LeaveLobby(ulong lobby) => SetIn(false);
+    public bool TryCallResult(ulong call, int callbackId, int size, out bool failed, out byte[] data)
+    {
+        failed = false; data = null;
+        if (call == _create && _create != 0)
+        {
+            _create = 0; SetIn(true);
+            data = new byte[16]; BitConverter.GetBytes(1).CopyTo(data, 0); BitConverter.GetBytes(Id).CopyTo(data, 8);
+            return true;
+        }
+        // (in once player 1's game has said it has the session)
+        if (call != _join || _join == 0 || Theirs("in") != "1" || Theirs("D coop8") != "1") return false;
+        _join = 0; SetIn(true);
+        data = new byte[24]; BitConverter.GetBytes(Id).CopyTo(data, 0); BitConverter.GetBytes(1u).CopyTo(data, 16);
+        return true;
+    }
+    public string GetLobbyData(ulong lobby, string key)
+    {
+        if (_me != 1) return Theirs("D " + key);
+        lock (_lock) return _data.TryGetValue(key, out var v) ? v : "";
+    }
+    public bool SetLobbyData(ulong lobby, string key, string value) { if (_me == 1) Put(_data, key, value); return _me == 1; }
+    public string GetLobbyMemberData(ulong lobby, ulong member, string key)
+    {
+        if (member != SelfId) return Theirs("M " + key);
+        lock (_lock) return _mine.TryGetValue(key, out var v) ? v : "";
+    }
+    public void SetLobbyMemberData(ulong lobby, string key, string value) => Put(_mine, key, value);
+    public ulong GetLobbyOwner(ulong lobby) => 1;
+    List<ulong> Here()
+    {
+        var l = new List<ulong>();
+        for (int p = 1; p <= 2; p++) if (p == _me ? _in : Theirs("in") == "1") l.Add((ulong)p);
+        return l;
+    }
+    public int GetNumLobbyMembers(ulong lobby) => Here().Count;
+    public ulong GetLobbyMemberByIndex(ulong lobby, int index) { var l = Here(); return index >= 0 && index < l.Count ? l[index] : 0; }
+    public ulong RequestLobbyList(string version, string code) => 0;
+    public ulong GetLobbyByIndex(int index) => 0;
+    public bool InviteUserToLobby(ulong lobby, ulong invitee) => false;
+    public void SetPresence(string key, string value) { }
+    public IReadOnlyList<LobbyFriend> Friends() => Array.Empty<LobbyFriend>();
+}
+
 // Which friend sits in which slot (1-3) through a session (2026-12-22). One who stays keeps theirs; one who leaves leaves
 // a hole, and the next to come takes the first; nobody else's data has to be let go. "first" (a guest's host) has slot 1
 // for itself, also while it isn't in the list yet.
@@ -3618,6 +3756,7 @@ internal sealed class CoopSession
     // The co-op lobby (2026-12-21): each game's own character, view, ready and difficulty as Steam lobby member data
     // ("session me <key> <value>"), kept here and set again on entering a lobby; every member's read each MembersEvery.
     static readonly string[] MeKeys = { "look", "view", "ready", "diff", "ver" };
+    readonly bool _local;                      // split screen: the session is simply there, for as long as both games run ("pads": whose controller)
     readonly Dictionary<string, string> _me = new Dictionary<string, string>();
     string _hostChapter = "-";        // the lobby's "chapter": where its host plays ("-": at the menu)
     string _place = "-";              // the lobby's "place", its host's word: the picture and chapter they play, or played last
@@ -3627,7 +3766,7 @@ internal sealed class CoopSession
     public int Changes { get; private set; }        // grows whenever StateText() changes
     public int FindChanges { get; private set; }    // grows whenever the found list changes
 
-    public CoopSession(ILobbySteam steam, string version, Func<double> clock) { _s = steam; _ver = version; _now = clock; }
+    public CoopSession(ILobbySteam steam, string version, Func<double> clock) { _s = steam; _ver = version; _now = clock; _local = steam is LocalLobby; }
 
     public string State => _state;
     public bool Active => _state == "creating" || _state == "hosting" || _state == "joining" || _state == "joined";
@@ -3680,6 +3819,7 @@ internal sealed class CoopSession
         var a = (args ?? "").Trim();
         int sp = a.IndexOf(' ');
         string verb = sp < 0 ? a : a.Substring(0, sp), rest = sp < 0 ? "" : a.Substring(sp + 1).Trim();
+        if (_local && verb != "data" && verb != "me") return "session: split screen, not '" + verb + "'";
         switch (verb)
         {
             case "host": return Host(rest);
@@ -3698,7 +3838,7 @@ internal sealed class CoopSession
     {
         int sp = rest.IndexOf(' ');
         string key = sp < 0 ? rest : rest.Substring(0, sp), val = sp < 0 ? "" : rest.Substring(sp + 1).Trim();
-        if (Array.IndexOf(MeKeys, key) < 0 || val == "") return "session: me look|view|ready|diff|ver <value>";
+        if ((Array.IndexOf(MeKeys, key) < 0 && !(_local && key == "pads")) || val == "") return "session: me look|view|ready|diff|ver <value>";
         val = Short(val, 24);
         _me[key] = val;
         if ((_state == "hosting" || _state == "joined") && _lobby != 0) _s.SetLobbyMemberData(_lobby, key, val);
@@ -3798,9 +3938,20 @@ internal sealed class CoopSession
     }
     public void Leave(string error) => End("none", error);
 
+    // Split screen: player 1 has the session, player 2 is on the way in until player 1's game is there
+    void StartLocal()
+    {
+        _type = "local"; _error = "-"; _callAt = _now();
+        _callIsCreate = _s.SelfId == 1;
+        _state = _callIsCreate ? "creating" : "joining";
+        _call = _callIsCreate ? _s.CreateLobby(0, MaxMembers) : _s.JoinLobby(LocalLobby.Id);
+        Changes++;
+    }
+
     public void Tick()
     {
         double now = _now();
+        if (_local && !Active) StartLocal();
         for (int i = _orphans.Count - 1; i >= 0; i--)
         {
             var o = _orphans[i];
@@ -3822,7 +3973,7 @@ internal sealed class CoopSession
                 _call = 0;
                 if (create) Created(failed, data); else Entered(failed, data);
             }
-            else if (now - _callAt > Timeout || now < _callAt) End("failed", "no answer from Steam");
+            else if (!_local && (now - _callAt > Timeout || now < _callAt)) End("failed", "no answer from Steam");
         }
         if (_findCall != 0)
         {
@@ -3836,7 +3987,7 @@ internal sealed class CoopSession
             }
             else if (now - _findAt > Timeout || now < _findAt) { _findCall = 0; _find = "failed"; FindChanges++; }
         }
-        if ((_state == "hosting" || _state == "joined") && (now - _membersAt >= MembersEvery || now < _membersAt))
+        if ((_state == "hosting" || _state == "joined") && (now - _membersAt >= (_local ? 0.2 : MembersEvery) || now < _membersAt))
         {
             _membersAt = now;
             ReadMembers();
@@ -3889,7 +4040,7 @@ internal sealed class CoopSession
         }
         _owner = _s.GetLobbyOwner(_lobby);
         var t = _s.GetLobbyData(_lobby, "type");
-        _type = Array.IndexOf(TypeNames, t) >= 0 ? t : "-";
+        _type = _local ? "local" : Array.IndexOf(TypeNames, t) >= 0 ? t : "-";
         var code = _s.GetLobbyData(_lobby, "code");
         _code = _type == "code" && IsCode(code) ? code : "-";
         _state = "joined";
@@ -3918,7 +4069,7 @@ internal sealed class CoopSession
         {
             ulong owner = _s.GetLobbyOwner(_lobby);
             // the host left (Steam hands the lobby to the one left, us) or quit
-            if (owner == _s.SelfId || !list.Contains(_owner)) { End("none", "the host left"); return; }
+            if (owner == _s.SelfId || !list.Contains(_owner)) { End("none", _local ? null : "the host left"); if (_local) StartLocal(); return; }
         }
         var others = list.FindAll(m => m != _s.SelfId);
         bool sameOthers = others.Count == _others.Count && others.TrueForAll(m => _others.Contains(m));
@@ -3944,7 +4095,7 @@ internal sealed class CoopSession
         {
             string name = m == _s.SelfId ? _s.SelfName : _s.PersonaName(m);
             string Val(string k) => Short(_s.GetLobbyMemberData(_lobby, m, k), 24);
-            rows.Add($"{m.ToString(Inv)}\t{Short(name, 32)}\t{(m == owner ? 1 : 0)}\t{Val("look")}\t{Val("view")}\t{Val("ready")}\t{Val("diff")}");
+            rows.Add($"{m.ToString(Inv)}\t{Short(name, 32)}\t{(m == owner ? 1 : 0)}\t{Val("look")}\t{Val("view")}\t{Val("ready")}\t{Val("diff")}" + (_local ? "\t" + Val("pads") : ""));
         }
         bool same = rows.Count == _memberRows.Count;
         for (int i = 0; same && i < rows.Count; i++) same = rows[i] == _memberRows[i];

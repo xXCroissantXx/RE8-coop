@@ -695,6 +695,7 @@ local mouse_td = sdk.find_type_definition("via.hid.Mouse")
 local function pointer(ox, oy, g)
     local f = coop8_stage_pointer_fake
     if type(f) == "table" then return f.x, f.y, f.down == true end
+    if coop8_split_keys and not coop8_split_keys() then return nil end
     if reframework and reframework.is_drawing_ui and safe(reframework.is_drawing_ui, reframework) == true then return nil end
     if coop8_menu_state and coop8_menu_state.open then return nil end
     local p = safe(imgui.get_mouse)

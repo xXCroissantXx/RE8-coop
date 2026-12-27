@@ -680,10 +680,10 @@ end
 -- bots can't replay it. So if Tab is pressed in play with no game screen open and the inventory doesn't show 1.5 s
 -- later, what decides it goes in the log (at most once a minute): the game's menu restraints, the flows that are on,
 -- the active inventory, and ours (a scene, the join, key items waiting). Keyboard only; read-only.
-I.inv_key_down = I.inv_key_down or function() return safe(reframework.is_key_down, reframework, 0x09) == true end
+I.inv_key_down = I.inv_key_down or function() return (coop8_split_keys == nil or coop8_split_keys()) and safe(reframework.is_key_down, reframework, 0x09) == true end
 -- (2026-12-20) Shift held at the press: Shift+Tab is Steam's overlay shortcut, and Shift is the game's sprint; the bots
 -- showed the overlay coming up and every Tab after it going to the overlay, not the game
-I.inv_shift_down = I.inv_shift_down or function() return safe(reframework.is_key_down, reframework, 0x10) == true end
+I.inv_shift_down = I.inv_shift_down or function() return (coop8_split_keys == nil or coop8_split_keys()) and safe(reframework.is_key_down, reframework, 0x10) == true end
 local function inv_diag(now)
     local gm = sdk.get_managed_singleton("app.GUIManager")
     local im = sdk.get_managed_singleton("app.InventoryManager")

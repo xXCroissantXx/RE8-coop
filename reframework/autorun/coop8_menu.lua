@@ -14,7 +14,7 @@ local function safe(f, ...) local ok, r = pcall(f, ...) if ok then return r end 
 local ref_log = log
 local function log(msg) if ref_log then pcall(ref_log.info, "[coop8_menu] " .. tostring(msg)) end end
 
-local VERSION = "0.7.0"
+local VERSION = "0.8.0"
 coop8_version = VERSION      -- (for the other scripts: sent to the friend with every hello, coop8_join.lua)
 local OPEN_KEY = 0x78     -- F9
 local SETTINGS_FILE = "coop8_menu.json"
@@ -222,7 +222,9 @@ end
 
 -- Sessions (v0.4, coop8_lobby.lua): the "Session" line opens a page with the session's lines; pages from the lobby
 -- script (Host a session, Search sessions...) stack on M.stack and are drawn like the menu's own lines.
+local function split() return coop8_split_on ~= nil and coop8_split_on() == true end      -- (split screen: nothing to host, join or leave)
 local function session_value()
+    if split() then return "Split screen" end
     local s = coop8_session and coop8_session()
     if not s or s.state == "none" or s.state == "failed" then return "none" end
     if s.state == "hosting" then return ({ public = "Public", friends = "Friends only", invite = "Invite only" })[s.type] or "hosting" end
@@ -483,6 +485,11 @@ local ITEMS = {
     { label = function() return "Close" end, hint = "F9 (or both sticks in) opens this again.", run = function() M.open = false end },
 }
 local MAIN_ITEMS = ITEMS
+local function split_items(items)
+    local t = {}
+    for _, it in ipairs(items) do if it ~= LEAVE and it.label() ~= "Join a friend" then t[#t + 1] = it end end
+    return t
+end
 -- The pause menu's Co-op page (coop8_pausemenu.lua, 2026-11-30): the same lines in the game's own list, six at most
 -- (its rows): Go to my friend, Give an item, Session, Settings (a page of their own), then Join a friend - or, while a
 -- friend is linked (or a session holds us), Leave co-op in its row - and Back. Session and Join a friend open the
@@ -515,7 +522,7 @@ function coop8_menu_pause_page()
         return {
             go_item(pause_open, pause_pop),
             give_item(pause_open, pause_pop, pause_refresh, 6),
-            { label = function() return "Session", session_value() end, hint = "Host or find a co-op session; invites.",
+            { label = function() return "Session", session_value() end, hint = split() and "The two of you, on this PC." or "Host or find a co-op session; invites.",
               run = function() pause_open({ title = "Session", build = function()
                   local lines = coop8_lobby_session_lines and coop8_lobby_session_lines("pmenu") or {}
                   lines[#lines + 1] = pause_back()
@@ -528,11 +535,11 @@ function coop8_menu_pause_page()
                       pause_group("On screen", "Friend's body, friend marker, enemy health, co-op messages.", BODY, MARKER, ENEMY_BAR, MSGS),
                       look_item(pause_open, pause_pop), pause_back() }
               end }) end },
-            linked_now() and LEAVE or { label = "Join a friend", hint = "Steam friends playing with this mod. Join any time; you go to their chapter.",
+            split() and pause_back() or linked_now() and LEAVE or { label = "Join a friend", hint = "Steam friends playing with this mod. Join any time; you go to their chapter.",
               run = function()
                   if coop8_lobby_pages and coop8_lobby_pages.join_friend then pause_open(coop8_lobby_pages.join_friend("pmenu", 6)) end
               end },
-            pause_back(),
+            not split() and pause_back() or nil,
         }
     end }
 end
@@ -580,9 +587,9 @@ local function current_items()
         local t = { MAIN_ITEMS[1], guest and CATCH or nil }
         if ask then t[#t + 1] = coop8_hostworld_line(coop8_menu_open_page, coop8_menu_back_page) end
         for i = 2, #MAIN_ITEMS do t[#t + 1] = MAIN_ITEMS[i] end
-        return t
+        return split() and split_items(t) or t
     end
-    return MAIN_ITEMS
+    return split() and split_items(MAIN_ITEMS) or MAIN_ITEMS
 end
 -- (bot tests) the lines as they are now: { label, value, run }
 function coop8_menu_items_now()
@@ -592,7 +599,8 @@ function coop8_menu_items_now()
 end
 
 -- Input ------------------------------------------------------------------------------------------------------------
-local function down(vk) return safe(reframework.is_key_down, reframework, vk) == true end
+-- (split screen: the keys are the keyboard player's, the controller is this player's own: coop8_split.lua)
+local function down(vk) return (coop8_split_keys == nil or coop8_split_keys()) and safe(reframework.is_key_down, reframework, vk) == true end
 local function pressed(vk)
     local d = down(vk)
     local was = M.keys[vk]
@@ -607,6 +615,8 @@ local PAD = { up = 1, down = 2, a = 131072, b = 262144, a_raw = 32, b_raw = 128,
 local pad_td = sdk.find_type_definition("via.hid.GamePad")
 local function pad_buttons()
     if M.pad_test then return M.pad_test end
+    local own = coop8_split_buttons and coop8_split_buttons()
+    if own then return own end
     local gp = safe(sdk.get_native_singleton, "via.hid.GamePad")
     if not gp or not pad_td then return 0 end
     local dev = safe(sdk.call_native_func, gp, pad_td, "getMergedDevice", 0)

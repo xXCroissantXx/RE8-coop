@@ -1,8 +1,9 @@
-# village-coop v0.7.0 (test build): play Resident Evil Village together
+# village-coop v0.8.0 (test build): play Resident Evil Village together
 
 An online co-op prototype for **Resident Evil Village on Steam**, over Steam (no port forwarding). You and up
 to three friends each run your own game; the mod keeps the games one world. The main story, Shadows of Rose and The
-Mercenaries can be played together. (This page mostly says "your friend": with 3 or 4 of you it goes for each of them.)
+Mercenaries can be played together. Two of you can also share one Windows PC, in
+[split screen](#split-screen-two-players-on-one-pc-windows). (This page mostly says "your friend": with 3 or 4 of you it goes for each of them.)
 
 What is shared:
 
@@ -202,9 +203,9 @@ can play together: the connection goes through Steam either way.
 ## Install or update on Windows
 
 1. Close the game.
-2. Download **village-coop-v0.7.0.zip** from the release page, right-click it > **Extract All...** > Extract.
+2. Download **village-coop-v0.8.0.zip** from the release page, right-click it > **Extract All...** > Extract.
    (Install.cmd doesn't work from inside the zip: it says so if you try.)
-3. In the window that opens, open the **village-coop-v0.7.0** folder and double-click **Install.cmd**. It:
+3. In the window that opens, open the **village-coop-v0.8.0** folder and double-click **Install.cmd**. It:
    - finds Resident Evil Village in your Steam libraries;
    - installs **REFramework** (the tested nightly-01480 build, in the zip's `bundled` folder; each file's SHA-256 is
      checked before use);
@@ -220,7 +221,7 @@ can play together: the connection goes through Steam either way.
 4. Start the game from Steam. **The first start takes a few minutes longer** while REFramework sets itself up.
 
 **Updating:** download the new version's zip and do the same (Extract All, then Install.cmd). It shows
-"Updating village-coop v0.6.5 -> v0.7.0", replaces the old files and keeps your settings. You both need the same
+"Updating village-coop v0.7.0 -> v0.8.0", replaces the old files and keeps your settings. You both need the same
 version.
 
 ## Install or update on Linux / SteamOS (Steam Deck)
@@ -228,7 +229,7 @@ version.
 1. Close the game. On a Steam Deck, switch to **Desktop Mode** (Steam button > Power > Switch to Desktop).
 2. Start the game once from Steam and quit at the title screen if you never played it on this machine (this makes
    the game's Proton folder).
-3. Download **village-coop-v0.7.0-linux.tar.gz** from the release page, extract it anywhere (on the Deck:
+3. Download **village-coop-v0.8.0-linux.tar.gz** from the release page, extract it anywhere (on the Deck:
    right-click > Extract > Extract archive here), open a terminal in the extracted folder (Konsole: right-click in
    the folder > Open Terminal Here) and run:
 
@@ -271,6 +272,31 @@ To remove it: `bash uninstall-linux.sh`, then clear the launch option.
 3. If your friend stops sending (game closed, loading), their character hides after 3 seconds and comes back on
    its own.
 
+## Split screen: two players on one PC (Windows)
+
+Two people, one PC, half the screen each. You need village-coop installed, Steam running, a controller for at least one
+player, and room for two games: about **24 GB of free memory** (memory and page file together) and a strong graphics card.
+**Lighter graphics** in the window helps.
+
+1. Double-click **Split screen.cmd** in the same folder as Install.cmd.
+2. Pick what each player uses (one keyboard and mouse at most), top and bottom or side by side, and press **Start**. The
+   first start takes a few minutes longer.
+3. A controller player's half says *press any button on your controller*: that controller is theirs from then on.
+4. Both land in the co-op lobby together. From there it's the same co-op as online, with player 1 as the host.
+
+**Stop** closes both games. If one closes by itself, the other goes on, and the window offers to start it again.
+
+- **Split screen has its own saves.** Player 1's begin as a copy of your normal saves, taken at the first start. After
+  that the two are apart: your normal saves are never changed, and split-screen progress isn't in the normal game. *Copy
+  my normal saves again* starts over from your newest ones (the old split-screen saves are backed up). Player 2 gets a
+  co-op save of their own at the first typewriter, as an online guest does.
+- It makes **two copies of the game's folder** beside the real one, named *... - split screen player 1* and *player 2*. They
+  share the big files with the game, so each takes only about 250 MB. The game must be on an NTFS drive.
+- **Before you uninstall or move the game** in Steam, run Uninstall.cmd: the two copies share the game's files, so while they
+  are there the space isn't freed. (Too late? Delete the two folders by hand.)
+- Nothing goes over the internet between the two games. Steam Cloud backs up the split-screen saves like your others.
+- Not in this version: three or four players on one PC, online friends joining a split-screen game, Linux and Steam Deck.
+
 ## If something's wrong
 
 Send each other these two files from the game folder. They hold no passwords, but they do show both players' Steam
@@ -302,7 +328,8 @@ Things to check:
 ## Turn it off
 
 Windows: double-click **Uninstall.cmd**. Linux / SteamOS: `bash uninstall-linux.sh`. It removes REFramework's
-`dinput8.dll` (only if it's the one this installer put there) and the mod's files. Your saves and settings are never
+`dinput8.dll` (only if it's the one this installer put there), the mod's files, and split screen's two copies of the game
+(except their notes about the split-screen saves, a few small files). Your saves and settings are never
 touched, and Microsoft .NET stays installed (other programs may use it).
 
 ## Credits
@@ -310,6 +337,7 @@ touched, and Microsoft .NET stays installed (other programs may use it).
 - Built on **Molded Together** (RE7 online co-op, MIT) by xXCroissantXx & Kingkiller1195: the network plugin
   (`CoopNet.cs`, ported to Village's older Steam networking) and the ghost's design (animation recipe,
   interpolation and clip choice).
+- Split screen follows **re7mp** by kingkiller1195 (MIT): the copies, the windows, the saves in Steam, and the in-game steps.
 - The spawn recipe for a drawable character follows **EMV Engine** by alphazolam (MIT).
 - **REFramework** by praydog (MIT): its tested build travels unchanged in the packages' `bundled` folder; see
   THIRD-PARTY.txt. Microsoft's .NET runtime is Microsoft's, downloaded from Microsoft when needed.

@@ -192,6 +192,7 @@ end
 -- The game's mouse buttons this frame: held, pressed or released (via.hid.MouseButton flags).
 local mouse_td = sdk.find_type_definition("via.hid.Mouse")
 local function mouse_buttons()
+    if coop8_split_keys and not coop8_split_keys() then return 0 end
     local ms = safe(sdk.get_native_singleton, "via.hid.Mouse")
     local dev = ms and mouse_td and safe(sdk.call_native_func, ms, mouse_td, "get_MergedDevice")
     if not dev then return 0 end
@@ -582,11 +583,12 @@ end
 local PAD_B, PAD_B_RAW = 262144, 128
 local pad_td = sdk.find_type_definition("via.hid.GamePad")
 local function back_pressed()
-    local k = (safe(reframework.is_key_down, reframework, 0x1B) == true) or (safe(reframework.is_key_down, reframework, 0x08) == true)
+    local k = (coop8_split_keys == nil or coop8_split_keys()) and (safe(reframework.is_key_down, reframework, 0x1B) == true or safe(reframework.is_key_down, reframework, 0x08) == true)
+    local own = coop8_split_buttons and coop8_split_buttons()      -- (split screen: this player's controller only)
     local b = 0
     local gp = safe(sdk.get_native_singleton, "via.hid.GamePad")
     local dev = gp and pad_td and safe(sdk.call_native_func, gp, pad_td, "getMergedDevice", 0)
-    b = math.floor(tonumber(dev and safe(dev.call, dev, "get_Button")) or 0)
+    b = own or math.floor(tonumber(dev and safe(dev.call, dev, "get_Button")) or 0)
     local by_key = k or (b & PAD_B) == PAD_B or (b & PAD_B_RAW) == PAD_B_RAW
     local by_mouse = (mouse_buttons() & MOUSE_R) == MOUSE_R
     local down = by_key or by_mouse

@@ -145,6 +145,7 @@ local function cursor_for(n, other)
 end
 local mouse_td = sdk.find_type_definition("via.hid.Mouse")
 local function mouse_left()
+    if coop8_split_keys and not coop8_split_keys() then return false end
     local ms = safe(sdk.get_native_singleton, "via.hid.Mouse")
     local dev = ms and mouse_td and safe(sdk.call_native_func, ms, mouse_td, "get_MergedDevice")
     if not dev then return false end

@@ -15,8 +15,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 with open(os.path.join(ROOT, "reframework", "autorun", "coop8_menu.lua"), encoding="utf-8") as f:
     VERSION = re.search(r'local VERSION = "([0-9.]+)"', f.read()).group(1)
 NAME = "village-coop-v" + VERSION
-DIST = os.path.join(ROOT, "dist")
-CACHE = os.path.join(DIST, "cache")
+DIST = os.environ.get("COOP8_DIST") or os.path.join(ROOT, "dist")      # (elsewhere: a trial build beside a released one)
+CACHE = os.path.join(ROOT, "dist", "cache")
 
 REF = "https://github.com/praydog/REFramework-nightly/releases/download/nightly-01480-d8f215acbb7c69edfe959a8c60730f6910b12e52/"
 NET = "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.15/"
@@ -40,7 +40,7 @@ MOD += ["reframework/data/coop8/" + f for f in sorted(os.listdir(os.path.join(RO
 BUNDLE_DOTNET = False
 PACKAGES = [   # (package, its installer, the installer's files, INSTALL.txt from dev/package, the third-party files the
                #  installer may use (it pins their hashes), text line end)
-    (NAME + ".zip", "install-village-coop.ps1", ["Install.cmd", "Uninstall.cmd", "install-village-coop.ps1"],
+    (NAME + ".zip", "install-village-coop.ps1", ["Install.cmd", "Uninstall.cmd", "Split screen.cmd", "install-village-coop.ps1", "split-screen.ps1"],
      "INSTALL-windows.txt", ["REFramework.zip", "csharp-api.zip", "dotnet-runtime-10.0.15-win-x64.exe"], b"\r\n"),
     (NAME + "-linux.tar.gz", "install-linux.sh", ["install-linux.sh", "uninstall-linux.sh"],
      "INSTALL-linux.txt", ["REFramework.zip", "csharp-api.zip", "dotnet-runtime-10.0.15-win-x64.zip"], b"\n"),
@@ -71,7 +71,7 @@ for f, marker in (("dev/package/THIRD-PARTY.txt", "(not in this package)"),
                   ("dev/package/INSTALL-windows.txt", "downloads Microsoft's .NET 10 installer"),
                   ("dev/package/INSTALL-linux.txt", "downloaded from Microsoft")):
     assert (marker in text(f)) != BUNDLE_DOTNET, f"{f} doesn't match BUNDLE_DOTNET = {BUNDLE_DOTNET}: reword it (and README.md)"
-for f in ("install-village-coop.ps1", "Install.cmd", "Uninstall.cmd"):
+for f in ("install-village-coop.ps1", "split-screen.ps1", "Install.cmd", "Uninstall.cmd", "Split screen.cmd"):
     with open(os.path.join(ROOT, f), "rb") as fh:
         assert fh.read().isascii(), f + " must stay ASCII (Windows PowerShell 5.1 reads a file without a BOM as ANSI)"
 

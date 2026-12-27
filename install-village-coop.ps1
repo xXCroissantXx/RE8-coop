@@ -85,6 +85,7 @@ $OurFiles = @(
     "reframework\autorun\coop8_tough.lua",
     "reframework\autorun\coop8_results.lua",
     "reframework\autorun\coop8_vote.lua",
+    "reframework\autorun\coop8_split.lua",
     "reframework\autorun\coop8_join.lua",
     "reframework\autorun\coop8_gamemenu.lua",
     "reframework\autorun\coop8_lobby.lua",
@@ -177,6 +178,13 @@ function Remove-OldScripts {   # coop8_*.lua this version doesn't have: left by 
 }
 
 if ($Uninstall) {
+    # split screen's two copies of the game (beside it) first: its script knows them, and stops while they run
+    $split = Join-Path $Here "split-screen.ps1"
+    if (Test-Path -LiteralPath $split) {
+        $said = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $split -NoWindow -Do remove -GameDir $GameDir)
+        if ($LASTEXITCODE -ne 0) { Fail "$($said -join ' ') Nothing was removed." }
+        foreach ($l in $said) { Say $l }
+    }
     $d = Join-Path $GameDir "dinput8.dll"
     if (Test-Path -LiteralPath $d) {
         if ((Get-FileHash -LiteralPath $d -Algorithm SHA256).Hash.ToLower() -in (@($OurDinput) + $OldDinputs)) { Remove-Item -LiteralPath $d; Say "Removed REFramework's dinput8.dll." }

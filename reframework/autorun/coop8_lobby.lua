@@ -23,7 +23,9 @@ local function safe(f, ...) local ok, r = pcall(f, ...) if ok then return r end 
 local ref_log = log
 local function log(msg) if ref_log then pcall(ref_log.info, "[coop8_lobby] " .. tostring(msg)) end end
 
-local TYPE_NAME = { public = "Public", friends = "Friends only", invite = "Invite only", code = "With a code" }
+local TYPE_NAME = { public = "Public", friends = "Friends only", invite = "Invite only", code = "With a code", ["local"] = "Split screen" }
+-- split screen (coop8_split.lua): the session is simply there while both games run - nobody hosts, joins, invites or leaves
+local function split() return coop8_split_on ~= nil and coop8_split_on() == true end
 local MSG_FOR = 10                    -- s a failure / "the host left" stays on the page
 local L = coop8_lobby_data or {}
 coop8_lobby_data = L
@@ -94,7 +96,7 @@ function coop8_lobby_members_parse(t)
         if #f >= 7 then
             local function v(x) if x == nil or x == "" or x == "-" then return nil end return x end
             out[#out + 1] = { id = f[1], name = v(f[2]), host = f[3] == "1", look = v(f[4]), view = v(f[5]), ready = f[6] == "1",
-                diff = v(f[7]), me = t.self ~= nil and f[1] == t.self }
+                diff = v(f[7]), pads = v(f[8]), me = t.self ~= nil and f[1] == t.self }
         end
     end
     return out
@@ -183,6 +185,7 @@ local function friends()
     return L.friends or {}
 end
 local function name_of(id)
+    if split() and (id == "1" or id == "2") then return "Player " .. id end
     for _, f in ipairs(friends()) do if f.id == id then return f.name end end
     return nil
 end
@@ -522,7 +525,7 @@ local function code_step()
     local P = L.code_shown
     if not P or not showing(P.menu, P.page) then return end
     for d = 0, 9 do
-        local now = safe(reframework.is_key_down, reframework, 0x30 + d) == true or safe(reframework.is_key_down, reframework, 0x60 + d) == true
+        local now = (coop8_split_keys == nil or coop8_split_keys()) and (safe(reframework.is_key_down, reframework, 0x30 + d) == true or safe(reframework.is_key_down, reframework, 0x60 + d) == true)
         if now and not digit_was[d] then coop8_lobby_code_digit(d) end
         digit_was[d] = now
     end
@@ -804,7 +807,9 @@ function coop8_lobby_info()
     local card
     if s.state == "hosting" then
         local waiting = coop8_lobby_not_ready()
-        if players < 2 then
+        if players < 2 and split() then
+            card = { cap = "Split screen", head = "Waiting for player 2", sub = "Their game is starting." }
+        elseif players < 2 then
             card = { cap = "Your session", head = "Waiting for players", sub = (s.type == "code" and known(s.code) and "Give your friends the code " .. s.code or "Invite a friend") .. ", or start alone: they join you later." }
         elseif #waiting > 0 then
             card = { cap = "Your session", head = "Waiting for " .. table.concat(waiting, ", "), sub = "Start when everyone is ready, or start anyway." }
@@ -838,7 +843,9 @@ function coop8_lobby_session_lines(menu)
     if s.error ~= "-" and s.error ~= L.err_seen then L.err_seen, L.err_t = s.error, os.clock() end
     if s.error == "-" then L.err_seen = nil end
     local recent = L.err_seen ~= nil and os.clock() - (L.err_t or -100) < MSG_FOR
-    if s.state == "none" or s.state == "failed" then
+    if split() and s.state ~= "hosting" and s.state ~= "joined" then
+        lines[#lines + 1] = note("Waiting for player " .. (coop8_split_player and coop8_split_player() == 1 and s.state ~= "joining" and 2 or 1), "Their game is starting.")
+    elseif s.state == "none" or s.state == "failed" then
         if recent then
             local what = s.error == "the host left" and "The host left the session"
                 or ((L.last == "join" and "Couldn't join: " or "Couldn't start the session: ") .. s.error)
@@ -873,10 +880,10 @@ function coop8_lobby_session_lines(menu)
             lines[#lines + 1] = char_line(menu)
         elseif g.kind == "story" then lines[#lines + 1] = look_line(menu) end
         if owned() then lines[#lines + 1] = game_line(menu) end
-        lines[#lines + 1] = { label = "Invite a friend", hint = "Friends with the mod who are online.",
-            run = function() open(menu, invite_friend_page(menu, max)) end }
-        lines[#lines + 1] = { label = "Leave session", hint = "Ends the session.",
-            run = function() coop8_net_command("session leave") say("You left the session") end }
+        if not split() then lines[#lines + 1] = { label = "Invite a friend", hint = "Friends with the mod who are online.",
+            run = function() open(menu, invite_friend_page(menu, max)) end } end
+        if not split() then lines[#lines + 1] = { label = "Leave session", hint = "Ends the session.",
+            run = function() coop8_net_command("session leave") say("You left the session") end } end
     elseif s.state == "joined" and menu == "main" then
         local host = s.owner_name ~= "-" and s.owner_name or "the host"
         lines[#lines + 1] = { label = "Ready", value = function() return coop8_lobby_ready() and "Ready" or "Not ready" end,
@@ -885,22 +892,22 @@ function coop8_lobby_session_lines(menu)
         local g = coop8_lobby_game()
         if g.kind == "story" then lines[#lines + 1] = look_line(menu)
         elseif g.kind == "merc" and coop8_mercs_known() then lines[#lines + 1] = char_line(menu) end
-        lines[#lines + 1] = { label = "Leave session", hint = "Leaves the session.",
-            run = function() coop8_net_command("session leave") say("You left the session") end }
+        if not split() then lines[#lines + 1] = { label = "Leave session", hint = "Leaves the session.",
+            run = function() coop8_net_command("session leave") say("You left the session") end } end
     elseif s.state == "hosting" then
         local who = s.peer ~= "-" and (name_of(s.peer) or (s.peer_name ~= "-" and s.peer_name) or "Someone") or nil
         lines[#lines + 1] = note("Session: " .. (s.type == "code" and s.code ~= "-" and s.code and "code " .. s.code or TYPE_NAME[s.type] or s.type) .. " - " .. math.max(1, s.members) .. "/" .. (s.max or 2),
-            who and (who .. " is in your session.") or "Waiting for someone to join. You can start alone: they join you later.")
+            who and (who .. " is in your session.") or split() and "Waiting for player 2: their game is starting." or "Waiting for someone to join. You can start alone: they join you later.")
         for _, l in ipairs(start_lines(menu)) do lines[#lines + 1] = l end
-        lines[#lines + 1] = { label = "Invite a friend", hint = "Friends with the mod who are online.",
-            run = function() open(menu, invite_friend_page(menu, max)) end }
-        lines[#lines + 1] = { label = "Leave session", hint = "Ends the session. Your game keeps going.",
-            run = function() coop8_net_command("session leave") say("You left the session") end }
+        if not split() then lines[#lines + 1] = { label = "Invite a friend", hint = "Friends with the mod who are online.",
+            run = function() open(menu, invite_friend_page(menu, max)) end } end
+        if not split() then lines[#lines + 1] = { label = "Leave session", hint = "Ends the session. Your game keeps going.",
+            run = function() coop8_net_command("session leave") say("You left the session") end } end
     elseif s.state == "joined" then
         local host = s.owner_name ~= "-" and s.owner_name or "the host"
         lines[#lines + 1] = note("Session with " .. host, "Waiting for " .. host .. " to start: your game starts with theirs.")
-        lines[#lines + 1] = { label = "Leave session", hint = "Leaves the session. Your game keeps going.",
-            run = function() coop8_net_command("session leave") say("You left the session") end }
+        if not split() then lines[#lines + 1] = { label = "Leave session", hint = "Leaves the session. Your game keeps going.",
+            run = function() coop8_net_command("session leave") say("You left the session") end } end
     end
     -- the world check's line (coop8_check.lua) while linked, if the page has a row for it
     local wl = coop8_check_session_line and coop8_check_session_line()
@@ -938,7 +945,7 @@ function coop8_lobby_root_page()
         local lines = coop8_lobby_session_lines("main")
         local st = coop8_session().state
         page.title = (st == "hosting" or st == "joined") and "Co-op lobby" or "Co-op"
-        if st == "none" or st == "failed" then
+        if (st == "none" or st == "failed") and not split() then
             lines[#lines + 1] = { label = "Join a friend", hint = "Steam friends playing with the mod, outside sessions.",
                 run = function() open("main", join_friend_page("main", 7)) end }
         end
@@ -1195,13 +1202,13 @@ end
 -- leaves the game alone and says so once.
 local CONTINUE_TYPE = MENU_TYPE.continue
 L.handled = L.handled or {}
+-- Has this player a save of the main story? The menu offers Continue only with an autosave; a guest's co-op saves are in the player's slots,
+-- so a friend who only ever played as a guest has Load Game and no Continue (2026-12-26: they stayed at the menu, "no save to continue").
+-- Load Game may be there for the other story's saves only: the table of slots says (nil: not read). Pure.
+function coop8_lobby_saved(continue, load, stamps) return continue == true or load == true and stamps ~= nil and next(stamps) ~= nil end
 local function has_save()
-    local m = main_menu()
-    local l = m and safe(m.get_field, m, "selectMenuList")
-    for i = 0, (l and safe(l.call, l, "get_Count") or 0) - 1 do
-        if safe(m.call, m, "getMenuType", i) == CONTINUE_TYPE then return true end
-    end
-    return false
+    local t = menu_types()
+    return coop8_lobby_saved(t[CONTINUE_TYPE], t[MENU_TYPE.load], coop8_coopsave_stamps and safe(coop8_coopsave_stamps))
 end
 local function tps_now() return tps_choice() == true end
 local function to_game_list() for _ = 1, 8 do if coop8_gamemenu_state and coop8_gamemenu_state("main") == "page" then coop8_gamemenu_back("main") end end end

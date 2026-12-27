@@ -50,6 +50,13 @@ local ok, err = pcall(function()
     C.list, stamps = LIST, nil
     check("the slots can't be read: as the game does", aimed("coop", "h1"), -1)
     stamps = USED
+    -- (no autosave: the game's own Continue finds nothing, so the slot is always named; split screen's player 2, 2026-12-26)
+    C.list, stamps = {}, { [1] = 40, [6] = 50 }
+    check("no autosave, own saves: the newest", aimed("own", "h1"), 6)
+    C.list, stamps = LIST, { [7] = 50, [12] = 40 }
+    check("no autosave, a co-op save with them", aimed("coop", "h1"), 7)
+    check("no autosave, only co-op saves, on our own: the newest", aimed("own", "h1"), 7)
+    stamps = USED
     -- joining in play: our things as they are now (true), or the co-op save's
     local function join(host) local keep = coop8_coopsave_join(host) return tostring(keep) .. " " .. coop8_coopsave_to_load(-1) end
     check("from our own game, a co-op save there", join("h1"), "false 7")

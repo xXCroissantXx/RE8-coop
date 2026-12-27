@@ -4,6 +4,28 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
+// Two split-screen games: each one's lobby stand-in sends to the other's, while both are up
+class LocalPair
+{
+    public bool Up1 = true, Up2 = true, Heard = true; public int Sent;
+    public double Now = 100;
+    public readonly LocalLobby L1, L2; public readonly CoopSession S1, S2;
+    public LocalPair()
+    {
+        L1 = new LocalLobby(1, "0.90", b => { Sent++; if (Up1 && Up2 && Heard) L2.On(b); }, () => Now);
+        L2 = new LocalLobby(2, "0.90", b => { Sent++; if (Up1 && Up2 && Heard) L1.On(b); }, () => Now);
+        S1 = new CoopSession(L1, "0.90", () => Now); S2 = new CoopSession(L2, "0.90", () => Now);
+    }
+    public void Go(double seconds)
+    {
+        for (double end = Now + seconds; Now < end; Now += 1.0 / 30)
+        {
+            if (Up1) { S1.Tick(); L1.Tick(); }
+            if (Up2) { S2.Tick(); L2.Tick(); }
+        }
+    }
+}
+
 class FakeSteam : ILobbySteam
 {
     public bool Ready { get; set; } = true;
@@ -1794,6 +1816,84 @@ static class Tests
             Expect(bad, From(9999) == 0, "a stranger's port: " + From(9999));
             peers[2] = null;
             Expect(bad, From(9999) == 1, "with one friend every packet is theirs, as before: " + From(9999));
+            return bad;
+        });
+        Run("local_lobby_two", () =>
+        {
+            // split screen: two games on one PC, player 1 the host, player 2 in it, with nobody asking for a session
+            var w = new LocalPair(); var bad = new List<string>();
+            w.Go(2);
+            var (a, b) = (Kv(w.S1.StateText()), Kv(w.S2.StateText()));
+            Expect(bad, Get(a, "state") == "hosting" && Get(b, "state") == "joined", "states " + Get(a, "state") + ", " + Get(b, "state"));
+            Expect(bad, Get(a, "self") == "1" && Get(a, "owner") == "1" && Get(b, "self") == "2" && Get(b, "owner") == "1", "ids " + Get(a, "self") + Get(a, "owner") + Get(b, "self") + Get(b, "owner"));
+            Expect(bad, Get(a, "type") == "local" && Get(b, "type") == "local", "types " + Get(a, "type") + ", " + Get(b, "type"));
+            foreach (var k in new[] { a, b })
+            {
+                Expect(bad, Get(k, "members") == "2", "members " + Get(k, "members"));
+                Expect(bad, Get(k, "member1").StartsWith("1\tPlayer 1\t1\t") && Get(k, "member2").StartsWith("2\tPlayer 2\t0\t"), "rows " + Get(k, "member1") + " / " + Get(k, "member2"));
+            }
+            Expect(bad, Get(b, "ownerName") == "Player 1", "owner name " + Get(b, "ownerName"));
+            w.S2.Command("me look chris"); w.S2.Command("me ready 1"); w.S1.Command("me pads 17 16"); w.S1.Command("data game merc 3"); w.S1.Command("data chapter Chapter2_1");
+            w.Go(1);
+            (a, b) = (Kv(w.S1.StateText()), Kv(w.S2.StateText()));
+            var row = Get(a, "member2").Split('\t');
+            Expect(bad, row.Length == 8 && row[3] == "chris" && row[5] == "1" && row[7] == "-", "player 2 as player 1 sees them: " + string.Join("|", row));
+            row = Get(b, "member1").Split('\t');
+            Expect(bad, row.Length == 8 && row[7] == "17 16", "player 1's controllers' word: " + string.Join("|", row));
+            Expect(bad, Get(b, "game") == "merc 3" && Get(b, "chapter") == "Chapter2_1", "the host's word: " + Get(b, "game") + ", " + Get(b, "chapter"));
+            // nobody leaves, hosts or joins something else; the word comes within a second, and quiet games send no more than their heartbeat
+            foreach (var c in new[] { "leave", "host public", "join " + L1, "find", "invite " + Pal }) { w.S1.Command(c); w.S2.Command(c); }
+            Expect(bad, w.S1.State == "hosting" && w.S2.State == "joined", "commands that aren't for split screen: " + w.S1.State + ", " + w.S2.State);
+            int n = w.Sent; w.Go(5);
+            Expect(bad, w.Sent - n <= 24, "packets in 5 quiet seconds: " + (w.Sent - n));
+            return bad;
+        });
+        Run("local_lobby_gone_and_back", () =>
+        {
+            var w = new LocalPair(); var bad = new List<string>();
+            w.Go(2);
+            w.S2.Command("me look rose");
+            w.Heard = false; w.Go(3);
+            Expect(bad, Get(Kv(w.S1.StateText()), "members") == "2", "a short silence: " + Get(Kv(w.S1.StateText()), "members"));
+            w.Go(4);
+            Expect(bad, w.S1.State == "hosting" && Get(Kv(w.S1.StateText()), "members") == "1", "player 2 gone: " + w.S1.State + " " + Get(Kv(w.S1.StateText()), "members"));
+            Expect(bad, w.S2.State == "joining" && Get(Kv(w.S2.StateText()), "error") == "-", "player 1 gone: " + w.S2.State + " " + Get(Kv(w.S2.StateText()), "error"));
+            w.Go(60);
+            Expect(bad, w.S2.State == "joining", "a minute alone: " + w.S2.State + " " + Get(Kv(w.S2.StateText()), "error"));
+            w.Heard = true; w.Go(2);
+            Expect(bad, w.S1.State == "hosting" && w.S2.State == "joined" && Get(Kv(w.S1.StateText()), "members") == "2", "back: " + w.S1.State + ", " + w.S2.State);
+            Expect(bad, Get(Kv(w.S1.StateText()), "member2").Contains("\trose\t"), "their character is known again: " + Get(Kv(w.S1.StateText()), "member2"));
+            // player 2's game started before player 1's
+            var v = new LocalPair { Up1 = false }; v.Go(20);
+            Expect(bad, v.S2.State == "joining", "player 2 first: " + v.S2.State);
+            v.Up1 = true; v.Go(2);
+            Expect(bad, v.S1.State == "hosting" && v.S2.State == "joined", "then player 1: " + v.S1.State + ", " + v.S2.State);
+            return bad;
+        });
+        Run("local_packets_and_junk", () =>
+        {
+            var bad = new List<string>();
+            var l = new LocalLobby(1, "0.90", _ => { }, () => s_now);
+            foreach (var junk in new[] { "R8L1", "R8L1\n\n=\nfrom=", "R8L1from=1\nin=1\nver=0.90", "R8L1from=9\nin=1", "R8L1from=x" }) l.On(U(junk));
+            Expect(bad, l.GetNumLobbyMembers(LocalLobby.Id) <= 1, "junk isn't a player");
+            Expect(bad, LocalLobby.IsPacket(U("R8L1from=2")) && !LocalLobby.IsPacket(U("R8E1x")) && !LocalLobby.IsPacket(U("R8")), "which packets are ours");
+            Expect(bad, CoopSession.IsLobbyId(LocalLobby.Id), "the lobby's number is one");
+            return bad;
+        });
+        Run("local_party_lines", () =>
+        {
+            var bad = new List<string>();
+            string one = CoopNet.LocalPartyLines(1), two = CoopNet.LocalPartyLines(2);
+            Expect(bad, one == "@P 0 1\n@P 1 2\n", one.Replace("\n", "|")); Expect(bad, two == "@P 0 2\n@P 1 1\n", two.Replace("\n", "|"));
+            return bad;
+        });
+        Run("local_save_folder", () =>
+        {
+            // CoopNet counts and backs up the saves of the folder this game uses
+            var bad = new List<string>();
+            Expect(bad, CoopNet.SaveDirFor("steam", 0) == "win64_save" && CoopNet.SaveDirFor("udp", 1) == "win64_save", "online: " + CoopNet.SaveDirFor("steam", 0));
+            Expect(bad, CoopNet.SaveDirFor("local", 1) == "win64_save_split1" && CoopNet.SaveDirFor("local", 2) == "win64_save_split2", "split screen: " + CoopNet.SaveDirFor("local", 2));
+            Expect(bad, CoopNet.SaveDirFor("local", 0) == "win64_save_split0", "never the normal folder: " + CoopNet.SaveDirFor("local", 0));
             return bad;
         });
         Console.WriteLine(s_failed == 0 ? "ALL PASS" : s_failed + " FAILED");
