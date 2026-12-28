@@ -462,9 +462,7 @@ function coop8_coopsave_point()
     if next(list) == nil then return nil end
     local step = 0
     for flow, node in pairs(list) do
-        local a, b = flow:match("^c0?(%d+)_(%d)_Main$")
-        if not a then a = flow:match("^c0?(%d+)_Main$") end
-        if a and "Chapter" .. a .. (b and "_" .. b or "") == ch or coop8_rose_chapter(ch) and flow == main_flow(ch) then step = math.max(step, math.tointeger(tonumber(node)) or 0) end
+        if flow == main_flow(ch) then step = math.max(step, math.tointeger(tonumber(node)) or 0) end
     end
     return ch, step, list
 end

@@ -492,7 +492,8 @@ open it".
   over, the fade takes 12 frames and the rate is 0: 0.37-0.49 m, standing within half a second, with a knife and a handgun. The feet move
   no faster than with the game's own clip (8-9 m/s at most against 12.5), and the friend's game shows the body stopping at the same place.
   A sprint that goes over into a walk never plays that clip (probed).
-  Other weapons use the same clip names and were not run. `t_sprint_stop.py` (10 checks), `t_tps_pace`.
+  Every weapon (2026-12-27, `t_sprint_guns.py`, 18 of them, handguns to the grenade launcher, bombs and the axe): 0.35-0.53 m, each with its own clip.
+  Chris in Chapter3_1 has Ethan's settings and clips: 0.29 / 0.30 m against first person's 0.33 / 0.34, the same speed. `t_sprint_stop.py` (10 checks), `t_tps_pace`.
   Sideways, backward and aiming were measured 2026-12-01
   (same pace; aiming set to first person's then) and not again.
 
@@ -594,7 +595,7 @@ Not fixed: the friend's crash in the first lycan siege (its dump hasn't arrived)
 | Friend's hit reactions | hit clips (600-981) play on the legs layer and are sent as `wlegs` | bot-tested 2026-11-28: a hit on the bot played clip 644 on its own Ethan and on its body in the other game |
 | Enemies that move and attack (lycans chasing) | sharing works for spawn/health/death; the copies follow the real ones through a fight (bots, the barn 2026-12-01: no copy over 3 m off for more than 0.2 s, `t_barn_follow.py`); not checked by eye in a playtest yet. The friend's finished spawn points and its other marks (`coop8_enemies.friend_done`, pending...) are forgotten when the friend loads or starts a New Game (`eworld load` / `new`). After the friend's Restart (game over or pause menu: back to their last checkpoint, `eworld retry`) their kills and finishes still waiting for an enemy to come out here are kept, and their game takes back the ones its Restart undid (`eundo <id>`: once its story has caught up with yours and the point stayed unfinished 10 s). Bots 2026-12-02: `t_eworld_load.py`, `t_eworld_retry.py` (a real game over and Restart), `t_eworld_forget`, `t_eworld_kind`, `t_enemy_recheck_rules`. Before, a lycan could go missing in one game after a reload, and a Restart went out as a load (the game's Restart calls its load 0.04 s later), so kills from before the checkpoint were forgotten |
 | A lycan in the body of a dead one | the game keeps lycan bodies and uses them again. One that died as a copy kept its AI off, and in that game no hit hurt the next lycan in it (found by bots 2026-12-16; every version up to v0.5.10). Its AI goes back on when the body comes out again (`wake_body`). `t_reuse_e2e.py` (failed before, passes both ways), `t_kill_e2e.py` |
-| Bosses | bot-tested to the end by two players 2026-12-23/24 (see the boss sections below): Heisenberg, Miranda, Urias, Angie, Moreau, Lady Dimitrescu's last form, the cellar daughter, the Executioner, Rose's last boss. Damage and aim put in by script. Not fought: the daughter of the concert hall / library (the walk never brings her out), the armoury daughter only in part, the boss of Chapter10_2_5 only walked past |
+| Bosses | bot-tested to the end by two players 2026-12-23/24 (see the boss sections below): Heisenberg, Miranda, Urias, Angie, Moreau, Lady Dimitrescu's last form, the cellar daughter, the Executioner, Rose's last boss. Damage and aim put in by script. the armoury daughter 2026-12-27. Not fought: the daughter of the library (no script brings her out, see `t_library.py`), the boss of Chapter10_2_5 only walked past |
 | Merchant (Duke), shop, crafting, upgrades | each player's own by design (owner 2026-11-30); your Lei, weapons and upgrades are kept across worlds and loads (`coop8_kit.lua`, see above); supplies can be handed over (Give an item). The shop itself isn't shared |
 | Saving / loading in co-op | saving is blocked in test copies; real saves not planned yet |
 | Climbing DOWN a ladder (bot only) | `Ladder.DownStartEvent(player)` gets the bot on from the top (real climb-on motion); the input that moves it down isn't found (walk + force always climbs up; stick values don't change it; answering the stick-direction vec2 crashed the copy). A real friend's climb down shows on their body through the pose stream |
@@ -1306,3 +1307,34 @@ starts the hidden helper `reframework/village-coop/split-screen.ps1`, and that m
   plays, dropped out, brought back and removed in play. Stand-in controllers only; no real ones, no real players yet.
   Test traps: t_split_game.py "continue" needs "new" before it on the test copies (player 2's menu still offers a save it drew before the saves
   were hidden); the inputs can't be changed while split screen is on (the lobby doesn't offer it), so t_split_pads.py calls coop8_split_begin.
+
+## Before the next playtest (bots, 2026-12-27; in v0.8.2)
+
+* **A joining player's own hits were lost.** For the ~12 s of a join only words on a list go out (coop8_join_allows), and the hits its player landed on
+  an enemy weren't on it: the enemy's health was put back to the host's. They go out now while our own player's hit is being told and only once the
+  guest is in this host's own world and in the host's chapter (coop8_join_our_hit, in_hosts_world; `borrowed` alone also holds in another chapter and in
+  another host's game: review). `t_join_hits.lua` (rule test, 33 checks, failed first) and in a real fight: `dragon3.sh`.
+* **Three and four players** (`t_party.py vote tough`): the skip vote is counted alike in every game, the last vote skips, a player who isn't watching
+  doesn't hold it up; Tougher's share of the damage is right for 3 and 4 and the enemy's health is the same everywhere. All pass.
+* **Lady Dimitrescu's dragon form with three** (`dragon3.sh`, ~14 min): the third player joins into the fight, a hit during the join counts, she dies in
+  all three games and the story goes on in all three. 15/15 and 5/5.
+* **A friend in the short chapter before the last one was taken out of it** (Chapter3_122, `c03_122_Main`, scenes c32e000 and c32e101; between Chris's
+  chapter and the last). It had no name here (coop8_flow_chapter said "Chapter3", never loaded, so coop8_current_chapter gave nil): when the host was
+  first in Chapter3_2, its scene c32e103_10 pulled the friend 106 m off, onto a map that wasn't loaded there. It has its name, place (301.5) and scenes
+  now. `t_ch3122_names.lua` (21 checks, failed first), `two_ch3122.sh <folder> lead` in two games: taken out once before, never after; both reach the last chapter.
+* **The hammer, the arrow, the gun, the curtain and the ceiling (the owner, watching the replay) were the replay's fault, not the mod's**: a scene
+  plays without its things when its place isn't loaded. route_walk.py warped a player to 0 0 0 (a story node without a place) right before the barn's last scene, and
+  started the first house's from 40 m off. Standing there, as in play, all of them are there in both games; from 0 0 0 the hammer and the arrow are gone, as
+  seen (`two_scenes.sh <folder> near|far|zero`, pictures and mesh lists). A friend far off is brought to the one who starts the scene, as designed.
+* **The whole main story replayed by two games** (`full_walk.sh`, ten chapters, 2 h 30): no crash, no step where the two stay apart but the one above. What still
+  differs is what pushing steps leaves out (a door ajar, the doll bench's blood, animals in one house), the same as on 2026-12-24.
+* **Shadows of Rose replayed by two games**, its eight chapter parts: no step stuck, no crash (Chapter10_1 ran into the walk's 9 minutes after 39 steps, as before).
+* **The armoury's daughter** (em1261_Spawn_Witch_04) beaten by both, `t_armoury.py` 14/14: warm, she takes nothing (the game's rule: `app.WitchColdArea`); the wall
+  (sm83_227_Wall_00_Break) blown in the game that does not run her comes down in the other ("gbroken"), the cold gets in, she freezes to death in both.
+* **The library's daughter stays unchecked** (`t_library.py`, `lib_step.py`): from the owner's castle save, with the room loaded and both standing in it, her story line
+  (c02_2_Sub_LibraryBattle) goes 100 to 1000 in both games together, but she never comes out. The skylight there (sm80_415_Skylight_00_OpenClose) is her cold zone's prop. Needs somebody playing up to her.
+* **The full run on the final code** (`night3.sh`, `results/night_082`): everything passes but `t_mech_down.py`, once (5/11): player 1's whole game stood still (nobody took damage, the friend's
+  body stayed at its old place), cause unknown, its log overwritten by the next start. Ten repeats with fresh games: 13/13 each. night3.sh keeps the games' logs of a failed part now.
+* Lady Dimitrescu's last form with three players again on the final code: `dragon3.sh` 15/15 and 5/5.
+* Test traps: a guest takes the world only from its *friend 1* (over Steam always the host; test copy C needs COOP8_HOST_B=1 to have that); scripted hits
+  (addManualDamage) share one slot per enemy, so two in the same moment overwrite each other in their own game: that is the test, not the mod.

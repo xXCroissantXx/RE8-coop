@@ -1335,11 +1335,14 @@ local function tell_hit(id, e, hp, now, ours)
     local did = coop8_enemies_tell(e, hp)
     if not did then return end
     e.sent_t = now
-    if coop8_send_event then
+    local function tell()
         if many() then coop8_send_event(coop8_enemies_word(E.order, id, ours == true), true) end
         if ours then coop8_send_event(string.format("ehd %s %.1f", id, did)) end
         coop8_send_event(string.format("ehp %s %.1f", id, hp))
         E.sent = E.sent + 1
+    end
+    if coop8_send_event then
+        if ours and coop8_join_our_hit then coop8_join_our_hit(tell) else tell() end      -- (told while joining too: coop8_join.lua)
     end
 end
 -- Heisenberg's form (0 in the mech fight, 1 on foot, 2 his finale) goes by his health, but only his own damage code moves it on: his health
@@ -1811,7 +1814,11 @@ local function poll(now)
             -- of the friend's damage wasn't - our player could still land the kill there, and the friend's enemy lived
             -- on while ours lay dead); a kill the friend already has comes back to kill_here, which stops at a dead one
             local by_friend = e.friend_kill_t and now - e.friend_kill_t < APPLY_GUARD
-            if not by_friend and coop8_send_event then coop8_send_event("ekill " .. id) E.mine[id] = true E.sent = E.sent + 1 end
+            if not by_friend and coop8_send_event then
+                local function tell() coop8_send_event("ekill " .. id) end
+                if attacked and coop8_join_our_hit then coop8_join_our_hit(tell) else tell() end
+                E.mine[id] = true E.sent = E.sent + 1
+            end
             if coop8_enemy_died then pcall(coop8_enemy_died, id, by_friend == true) end      -- (coop8_results.lua)
         elseif hp and known and (hp < known - 0.5 or e.own_hit) and not dead and (attacked or not e.target) then
             e.own_hit = nil

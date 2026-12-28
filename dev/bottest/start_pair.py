@@ -33,6 +33,8 @@ COPIES = {"A": {"dir": v8bots.TEST_GAME2, "port": 27973, "peer": 27974},
 if "C" in v8bots.COPIES:                   # three games (COOP8_THREE): A is friend 1 of both others
     COPIES["A"]["more"], COPIES["B"]["more"] = [27975], [27975]
     COPIES["C"] = {"dir": v8bots.COPIES["C"], "port": 27975, "peer": 27973, "more": [27974]}
+    if os.environ.get("COOP8_HOST_B"):      # (B is the host: over Steam a guest's host is always its friend 1, only friend 1's world is taken)
+        COPIES["C"].update(peer=27974, more=[27973])
 if "D" in v8bots.COPIES:                   # four (COOP8_FOUR)
     for _c in "ABC":
         COPIES[_c]["more"] = COPIES[_c]["more"] + [27976]

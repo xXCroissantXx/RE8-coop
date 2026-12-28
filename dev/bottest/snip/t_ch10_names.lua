@@ -6,7 +6,7 @@ local function eq(what, got, want)
     if got ~= want then bad[#bad + 1] = what .. ": " .. tostring(got) .. ", want " .. tostring(want) end
 end
 if type(coop8_flow_chapter) ~= "function" then return "FAIL coop8_flow_chapter missing" end
-for flow, ch in pairs({ c01_Main = "Chapter1", c02_1_BarnMain = "Chapter2_1", c02_7_Main = "Chapter2_7", c03_122_Main = "Chapter3",
+for flow, ch in pairs({ c01_Main = "Chapter1", c02_1_BarnMain = "Chapter2_1", c02_7_Main = "Chapter2_7", c03_122_Main = "Chapter3_122",
     c10_0_Main = "Chapter10_0", c10_1_CorePuzzle = "Chapter10_1", c10_2_1_Main = "Chapter10_2_1", c10_2_5_Main = "Chapter10_2_5",
     c10_2_Boss = "Chapter10_2", c10_10_Main = "Chapter10_10", c10_13_Main = "Chapter10_13" }) do
     eq(flow, coop8_flow_chapter(flow), ch)

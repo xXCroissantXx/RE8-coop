@@ -29,7 +29,7 @@ def st(c):
     s = ch_start.state(c)
     f = re.findall(r"(c0\d_\w+?_Main)=(\d+)", s.get("flows", ""))
     s["at"] = f[0] if f else None
-    s["where"] = f[0][0][:-5] if f else None          # (the loaded story: coop8_current_chapter has no name for c03_122)
+    s["where"] = f[0][0][:-5] if f else None          # (the loaded story)
     return s
 
 

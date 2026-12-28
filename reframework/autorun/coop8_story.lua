@@ -152,6 +152,12 @@ function coop8_story_scene_other_chapter(scene_name, mine)
         return rose ~= rm and rose ~= "0" and tostring(scene_name):match("^c%d+e") ~= nil
     end
     local a, b = tostring(scene_name):match("^c(%d)(%d)e")
+    -- (2026-12-27: Chapter3_122, the short one between Chris's and the last, has the last one's numbers: c32e000 and c32e101. A friend still
+    -- in it was taken into the last chapter's first scene, its map not loaded, and never came out of it.)
+    if a == "3" and b == "2" and (mine == "Chapter3_122" or mine == "Chapter3_2") then
+        local e = tostring(scene_name):match("^c32e(%d+)")
+        return (e == "000" or e == "101") ~= (mine == "Chapter3_122")
+    end
     local ma, mb = tostring(mine):match("^Chapter(%d+)_?(%d*)$")
     if not a or not ma then return false end
     if a ~= ma then return true end

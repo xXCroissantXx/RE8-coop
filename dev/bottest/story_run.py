@@ -29,7 +29,7 @@ def lua(c, code, timeout=30):
 
 def alive():
     out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq re8.exe"], capture_output=True, text=True).stdout
-    return out.count("re8.exe")
+    return min(2, out.count("re8.exe"))      # (a third and fourth copy may be up as well)
 
 
 def snap(c):

@@ -1,7 +1,8 @@
 #!/bin/bash
 # night3.sh (dev only): the whole check before a version is offered (~1 h 45): bash night3.sh <results folder>
 cd "$(dirname "$0")"; O="$1"; mkdir -p "$O"
-say() { echo "$(date +%T) $1: $(grep "FAIL\|TIMEOUT\|Traceback\|== .*PASS\|[0-9]*/[0-9]*$" "$O/$1.txt" | tail -${2:-3} | cut -c1-240 | tr '\n' '|')" >> "$O/summary.txt"; }
+say() { echo "$(date +%T) $1: $(grep "FAIL\|TIMEOUT\|Traceback\|== .*PASS\|[0-9]*/[0-9]*$" "$O/$1.txt" | tail -${2:-3} | cut -c1-240 | tr '\n' '|')" >> "$O/summary.txt"
+    if grep -q "^FAIL\|TIMEOUT\|Traceback" "$O/$1.txt"; then for d in "" 2 3; do cp "/c/RE8-coop-test$d/re2_framework_log.txt" "$O/$1.log_test$d.txt" 2>/dev/null; done; fi; }   # (the next start overwrites the games' logs)
 for c in A B; do bash suite_setup.sh > "$O/setup_$c.txt" 2>&1; python -I -u run_tests.py $c > "$O/suite_$c.txt" 2>&1; say suite_$c 8; done
 { bash fresh.sh | tail -1; python -I tps_continue.py A 3 | tail -1; python -I load_slot.py B 3 | tail -1; timeout 200 python -I -X utf8 -u t_sprint_stop.py; } > "$O/sprint_stop.txt" 2>&1; say sprint_stop
 bash mech_all.sh > "$O/mech_all.txt" 2>&1; say mech_all 6

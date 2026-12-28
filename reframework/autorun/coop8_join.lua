@@ -9,7 +9,7 @@
 -- The joiner:
 --   1. sends nothing of its own state (story steps, chapter changes, doors, enemies, items: coop8_join_allows) so
 --      its save can't move the host's game, and doesn't answer the hello with its state; the host answers with all
---      of its own, plus "chapternow <chapter>";
+--      of its own, plus "chapternow <chapter>" (but in the host's own world its player's hits are told: in_hosts_world);
 --   2. goes to the host's chapter if it is behind (the story module's chapter follow, all its checks). If it is
 --      AHEAD, it never pulls the host forward: both see a message and nothing moves;
 --   3. in the host's chapter, asks for everything again ("joinsync") and waits until no story step is left to
@@ -108,10 +108,29 @@ end
 local ALLOW = { "^hello", "^join", "^erank ", "^goalsask$", "^gparts ", "^wequip ", "^wres ", "^wpose ", "^wsnd ", "^wshot ", "^wrkt ", "^wrke ",
     "^wlegs ", "^wext ", "^wjack ", "^wpick ", "^wcarry ", "^wmech ", "^wcsnd ", "^wback ", "^wparts ", "^lobbystart ", "^look ", "^merc ", "^idrop ", "^idropok ", "^hp ", "^edown ", "^worldask ", "^modver ",
     "^down$", "^up$", "^gameover$", "^aroom ", "^skipvote " }       -- (audit 2026-12-18: the joiner's down / up / real death, coop8_revive.lua)
+-- (2026-12-27) and, once it is in the host's world, its own player's hits and kills: held back for the ~12 s of a usual join, they were never
+-- told (a boss's health was put back to the host's). Only while such a hit is being told: coop8_join_our_hit(f) runs f.
+local HITS = { ehn = true, ehd = true, ehp = true, ekill = true }
+-- In this host's world, and in the chapter the host is in? H.borrowed alone stays true when the host leaves, for the next chapter and in
+-- another host's game: a kill there would have waited in that game and killed its enemy as it came (review 2026-12-27).
+local function in_hosts_world()
+    local H, S = coop8_hostworld, coop8_coopsave
+    if not (H and H.borrowed == true and S and S.coop == true and S.host ~= nil) then return false end
+    if J.phase == "behind" or J.phase == "ahead" or J.host_chapter == nil then return false end
+    return coop8_current_chapter ~= nil and coop8_current_chapter() == J.host_chapter
+        and coop8_coopsave_host ~= nil and coop8_coopsave_host() == S.host
+end
+function coop8_join_our_hit(f)
+    J.our_hit = true
+    local ok, err = pcall(f)
+    J.our_hit = nil
+    if not ok then error(err, 0) end
+end
 function coop8_join_allows(text)
     if coop8_join_gen ~= GEN or J.role ~= "joiner" then return true end
-    for _, p in ipairs(ALLOW) do if tostring(text):find(p) then return true end end
-    return false
+    text = tostring(text)
+    for _, p in ipairs(ALLOW) do if text:find(p) then return true end end
+    return J.our_hit == true and HITS[text:match("^%S+") or ""] == true and in_hosts_world()
 end
 
 -- The two games' mod versions (audit 2026-12-18). Nothing compared them: CoopNet's own version has said 0.80 since

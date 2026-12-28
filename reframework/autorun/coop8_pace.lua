@@ -39,7 +39,9 @@
 -- AngleFollowSec (0.2 / 1.0: how the third-person body turns toward where it walks) stays the game's: it is how the
 -- body looks, not how fast the player goes.
 -- It applies whenever we play in third person, with or without a friend (owner: third person matched to first).
--- Only Ethan's third-person settings were measured: another third-person character is left as the game has it.
+-- Chris in his own chapter (pl2000) has the same settings (PlayerConfigurePl1001) and the same clips: matched as Ethan is (2026-12-27: stop 0.29 /
+-- 0.30 m, first person 0.33 / 0.34). Every weapon has its own end clip, all named *_Sprint_L_End / _R_End: 0.35-0.53 m (t_sprint_guns.py).
+-- A third-person character with other settings (Rose) is left as the game has it.
 -- The game rebuilds the settings on every load (back to 0.5, set again within a second), so nothing outlives a load
 -- or reaches a first-person game; the game's value is also put back when the scripts are reset.
 
@@ -60,7 +62,7 @@ local FIRST_PERSON = {
     ["movementParam.SprintEndFirstSpeedRate"] = 0.0,                   -- pace added at the end of a sprint (the game's 0.3)
 }
 local STOP_FROM = 0.48                             -- of the end clip: from here on its steps are over
-local MEASURED = "app.PlayerConfigurePl1001"      -- Ethan in third person: the one whose settings were measured
+local MEASURED = "app.PlayerConfigurePl1001"      -- Ethan and Chris in third person: the one whose settings were measured
 local CHECK_EVERY = 1.0                            -- s
 
 coop8_pace = coop8_pace or {}

@@ -41,6 +41,7 @@ function coop8_flow_chapter(name)
     if b then return "Chapter10_" .. b .. "_" .. c end
     b = name:match("^c10_(%d+)_")
     if b then return "Chapter10_" .. b end
+    if name:find("^c03_122_") then return "Chapter3_122" end        -- (the short one after Chris's: no name for it left a friend behind, 2026-12-27)
     local a
     a, b = name:match("^c0?(%d+)_(%d)_")
     if not a then a = name:match("^c0?(%d+)_") end
@@ -49,6 +50,7 @@ end
 -- a chapter's place as a number (Chapter1 = 100, Chapter2_1 = 201, Chapter10_2_3 = 1002.3); 0: not a chapter
 function coop8_chapter_rank(name)
     name = tostring(name)
+    if name == "Chapter3_122" then return 301.5 end                  -- (between 3-1 and 3-2)
     local a, b, c = name:match("^Chapter(%d+)_?(%d*)$")
     if not a then a, b, c = name:match("^Chapter(%d+)_(%d+)_(%d)$") end
     if not a then return 0 end
@@ -103,6 +105,7 @@ end
 function coop8_chapter_label(name)
     if name == "Mercenaries" then return "The Mercenaries" end
     if coop8_chapter_rank(name) == 0 then return "-" end
+    if name == "Chapter3_122" then return "Chapter 3" end
     local rose = tostring(name):match("^Chapter10_(.+)$")
     if rose then return "Shadows of Rose " .. (rose:gsub("_", "-")) end
     return (tostring(name):gsub("^Chapter", "Chapter "):gsub("_", "-"))

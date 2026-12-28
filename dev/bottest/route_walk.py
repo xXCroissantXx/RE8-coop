@@ -29,6 +29,9 @@ SKIP_SCENES = os.environ.get("SKIP") == "1"      # (scenes of Shadows of Rose sk
 SLOW_WAITS = ("FsmStateCheck", "WaitGameEventEnd", "EnemyDeadCheck", "WaitEmBattleEnd", "Wait", "EventSkipAfterCareCheck", "FSMEventTimingCheckAction")
 SLOW_WAIT = 6 if QUICK else 25
 NEVER_PUSH = set()
+# Where a player stands in a real game as this step's scene begins: both go there first. Pushed from 25-40 m off, the place wasn't loaded and the scene
+# played without it (the first house: no gun, curtain, roof or table; the owner, 2026-12-24 and 27; two_scenes.sh near / far).
+STAND = {("c02_1_BarnMain", "110"): (-6.5, -44.6, 157.5)}
 # Story strands the walk must never push (2026-11-28): the castle's handcuffed bedroom. Pushing it left Ethan hanging
 # cuffed on a grey screen with nothing to free him; the bots can't do the struggle yet. The walk stops there.
 NEVER_PUSH_FLOWS = {"c02_2_Sub_BedRoomHandCuffs"}
@@ -313,7 +316,9 @@ def main(argv):
                 if name.endswith("_Main") and node != "0":
                     last_main = (name, node)
             trees = route.get((flow, cur), [])
-            zones = [t for t in trees if t["zone"] != "-" and "TriggerInAction" in t["comps"] and not t["waits"]]
+            # (a zone at 0 0 0 is a node without a place: a warp there, 150 m off, unloaded the barn as its last scene began - no hammer, no arrow)
+            placed = lambda t: any(abs(float(v)) > 0.01 for v in t["zone"].split()[:3])
+            zones = [t for t in trees if t["zone"] != "-" and "TriggerInAction" in t["comps"] and not t["waits"] and placed(t)]
             pre_a = snap("A")
             if pre_a is None:
                 issues.append((f"{flow} {cur}", "A doesn't answer")); break
@@ -327,7 +332,7 @@ def main(argv):
                     how = f"zone {z['tree']} at {x} {y} {zz}"; break
             if how is None:
                 # the step's other trigger zones (a zone that sets a state, starts a scene...): walk into each
-                zs = route.get(("Z", flow, cur), [])
+                zs = [z for z in route.get(("Z", flow, cur), []) if z["zone"] != "-" and placed(z)]
                 zs.sort(key=lambda z: (0 if "FsmStateSet" in z["waits"] else 1 if "GameEventSet" in z["waits"] else 2))
                 for z in ([] if (flow, cur) in deadly else zs[:5]):
                     x, y, zz = z["zone"].split()[:3]
@@ -378,6 +383,10 @@ def main(argv):
                     return 0
             # (a scene still running after settle() can't be skipped: a state you play in, like carrying the baby;
             #  pushing through that one has always been fine)
+            if how is None and (flow, cur) in STAND:
+                for c in "AB":
+                    lua(c, "return B.warp(%f, %f, %f)" % STAND[flow, cur])
+                time.sleep(20)
             if how is None:
                 lua("A", f'return SR.send_next("{flow}")')
                 now_node = wait_node(flow, cur, 8)
@@ -409,7 +418,9 @@ def main(argv):
                     far = ((ax - bx) ** 2 + (az - bz) ** 2) ** 0.5 > 15 or abs(ay - by) > 3
                 except ValueError:
                     far = True
-            if ok and "," in pos and far:
+            # (never out of its own chapter: its end never came then, Chapter3_122, 2026-12-27)
+            same = lua("A", "return tostring(coop8_current_chapter())")[1].strip() == lua("B", "return tostring(coop8_current_chapter())")[1].strip()
+            if ok and "," in pos and far and same:
                 lua("B", f"return B.warp({pos})")
                 time.sleep(4)          # the area around B streams in
             sa, sb = snap("A"), snap("B")

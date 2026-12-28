@@ -6,6 +6,7 @@ from t_boss import *  # noqa: F401,F403
 ID = "c02_2_EnemySet_MutationMadamBoss/em1230_SpawnInfo"
 SN = f"BOSS_ID='{ID}' " + open("snip/_dragon.lua", encoding="utf-8").read()
 ZONES = {2: (-139.1, 28.2, -34.4), 4: (-135.4, 28.6, -28.5), 5: (-134.5, 42.0, -31.3)}
+THREE = os.environ.get("WHO") == "ABC"      # (a third player hits her as well: dragon3.sh)
 HIT = float(os.environ.get("HIT", "150"))
 
 
@@ -45,11 +46,14 @@ while time.time() - t0 < float(os.environ.get("FIGHT_S", "480")) and alive_now()
         for c in "AB": winshot.main(["", c, f"results/dragon_w{tries}_{c}.png", "0.5"])
         if tries > 8: break
     if all(x["busy"] == "false" for x in v):
-        for c in ("A", "B", "AB")[k % 3]: lua(c, f"return B.hurt('{ID}', {HIT})")
+        for c in (("A", "B", "C", "ABC") if THREE else ("A", "B", "AB"))[k % (4 if THREE else 3)]: lua(c, f"return B.hurt('{ID}', {HIT})")
         k += 1
     time.sleep(1.0)
 check("she never stood still for long", worst < 16, "%.0f s" % worst)
 check("beaten, and the story goes on in both", over, [x["main"] for x in v])
 for c in "AB": winshot.main(["", c, f"results/dragon_end_{c}.png", "0.5"])
+if THREE:
+    c = st("C"); print("C:", c)
+    check("the third player's story goes on too", until("C", "return tostring((coop8_story_flows() or {}).c02_2_Main)", 30, v[0]["main"]), (c["main"], v[0]["main"]))
 check("both games run", alive_now()); check("saves unchanged", saves() == before)
 sys.exit(done("DRAGON"))
