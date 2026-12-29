@@ -1383,3 +1383,4 @@ starts the hidden helper `reframework/village-coop/split-screen.ps1`, and that m
   drawers, host's world, Rose, Mercenaries, three players all passed. After them (`night_fix.sh`): both suites the same, 10 storms and 4 ordinary
   doll rounds passed, `doll_words.py` 1 in 28 logs (rightly said: the test itself had her out there), three players passed. The doll's first fault (two spots for
   good) did not come up again on v0.8.2's script today in 14 rounds, 13 of them judged, so today's rounds alone don't show that fix: yesterday's log and `t_body_tell` do.
+* **v0.8.3** (2026-12-29): the fixes above, packaged. Notes in `dev/release_notes_v0.8.3.md`.
