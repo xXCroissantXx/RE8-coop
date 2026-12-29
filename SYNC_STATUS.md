@@ -484,8 +484,8 @@ open it".
 
   The pace was already the same. Third person started and stopped a walk quicker by two settings (AccelSec 0.20,
   DeccelSec 0.10 against 0.25 / 0.25): the mod now sets first person's values in a third-person game, and a walk
-  measures the same in both views. The pace fully under water is set to first person's too (0.5 -> 0.35), from the
-  settings alone: not measured in water. `t_tps_pace` passes in both views (set, put back, set again).
+  measures the same in both views. The pace fully under water is set to first person's too (0.5 -> 0.35), on the
+  game's live copy (since 2026-12-28; the setting before that): not measured in water. `t_tps_pace` passes in both views (set, put back, set again).
   **The stop from a sprint, matched 2026-12-27** (owner: "Fix both"). It was third person's end clip: 1.1 m further on with the left foot
   in front, 1.75 m with the right, against 0.46 m in first person (no keys: `stop_probe.py`, every frame). Three parts: the clip's own steps,
   the sprint fading out over 20 frames, and the game's SprintEndFirstSpeedRate 0.3. The clip now starts at 48 % of itself, where its steps are
@@ -538,7 +538,8 @@ Then, before release (owner 2026-12-20: "fix all those issues first"):
 - No pause in co-op: with a friend linked, app.PauseManager.updatePauseState / updatePauseForModule get the pause
   request bits without the in-game ones (the pause menu asks 1, the inventory 32): the world, enemies and cutscenes go
   on under the pause menu, the inventory and the map, while PauseProxy and the screens still see their pause, so they
-  open and close as usual (clearing PauseProxy's own bits left the pause menu unable to close). The System pause stays;
+  open and close as usual (clearing PauseProxy's own bits left the pause menu unable to close). The System pause stays,
+  but for a minimised window (2026-12-28, last section);
   alone nothing changes (`t_nopause_rule` 8/8, `t_nopause_e2e.py` with real keys).
 - The hand-bite lycan (and any actor a cutscene spawns itself) is never brought out on the friend's word: it stood
   invisible in the host's game (`t_story_chars`).
@@ -598,7 +599,7 @@ Not fixed: the friend's crash in the first lycan siege (its dump hasn't arrived)
 | Bosses | bot-tested to the end by two players 2026-12-23/24 (see the boss sections below): Heisenberg, Miranda, Urias, Angie, Moreau, Lady Dimitrescu's last form, the cellar daughter, the Executioner, Rose's last boss. Damage and aim put in by script. the armoury daughter 2026-12-27. Not fought: the daughter of the library (no script brings her out, see `t_library.py`), the boss of Chapter10_2_5 only walked past |
 | Merchant (Duke), shop, crafting, upgrades | each player's own by design (owner 2026-11-30); your Lei, weapons and upgrades are kept across worlds and loads (`coop8_kit.lua`, see above); supplies can be handed over (Give an item). The shop itself isn't shared |
 | Saving / loading in co-op | saving is blocked in test copies; real saves not planned yet |
-| Climbing DOWN a ladder (bot only) | `Ladder.DownStartEvent(player)` gets the bot on from the top (real climb-on motion); the input that moves it down isn't found (walk + force always climbs up; stick values don't change it; answering the stick-direction vec2 crashed the copy). A real friend's climb down shows on their body through the pose stream |
+| Climbing DOWN a ladder | Works, seen by the friend within 0.3 m all the way, first and third person (`t_ladder_down.py`, 2026-12-28). A bot's input for it: PlayerComponent.isWalkRequested true and inputDir (the stick's angle) 180; both read by PlayerMovementEventAction (`snip/_ladder_keys.lua`) |
 | Handcuffed section (chase before the castle) | played by the bots 2026-12-24 (`truck.sh` gets there with real keys at the truck): each player's own chase and machine; the story waits for whoever still wears cuffs |
 | Castle Dimitrescu (the owner's slot 4: Chapter2_2, the safe room and the Duke, c02_2_Main 500) | 2026-11-30, both bots in the castle (A third person, B first): the in-game suite in B 47 pass, 10 skip, 7 fail - all seven tied to the village save (its doors, gate, barricade, cages, a hard-coded next chapter) or a weapon in hand (`t_fp_live` now skips without one); characters, drops (an herb out on the castle's ground), the kit, give, marker and the Duke pass. A castle door (sm81_078 at -83.9, -11.9, -20.3) opened in B opened in A 0.8 s later, and both shut by themselves 3 s later. Found: the Duke was taken over by the enemy sync (fixed, see above). Not reached in the save: the daughters, Lady Dimitrescu's chase, the moroaicas |
 | Third-person-only cutscenes for a first-person player | not possible safely: the third-person world (`DLCRoot_GE/DLC05/.../ChapterTPS`) isn't loaded in a first-person game |
@@ -1338,3 +1339,47 @@ starts the hidden helper `reframework/village-coop/split-screen.ps1`, and that m
 * Lady Dimitrescu's last form with three players again on the final code: `dragon3.sh` 15/15 and 5/5.
 * Test traps: a guest takes the world only from its *friend 1* (over Steam always the host; test copy C needs COOP8_HOST_B=1 to have that); scripted hits
   (addManualDamage) share one slot per enemy, so two in the same moment overwrite each other in their own game: that is the test, not the mod.
+
+## The last hunt before the playtest (bots, 2026-12-28; after v0.8.2)
+
+* **Fixed: a minimised window stopped that player's whole world** while the friend's went on (enemies they run stand still for the friend too). Alt+Tab out of
+  exclusive full screen minimises as well. app.GUISupport.update asks UserServiceManager.get_isNecessaryPauseOnBackground and raises the System pause (bit 0x100);
+  with a friend linked the answer is no now (coop8_pausemenu.lua). The other System pauses (a failed save, a load) don't ask it and stay. `t_minimize.py` failed 2/4
+  before, 6/6 now, and alone the game still pauses; `t_minimize_seen.py` 3/3: the minimised player is still seen where they are. Losing the focus without being
+  minimised and the Steam overlay's flag never paused (`t_focus_pause.py`, `t_overlay.py`). It looks like the freeze of the mech fight on 12-27; that it was that is not shown.
+* **The first lycan siege, again and again** (`siege_soak.sh`): six rounds with fresh games, 416 kills; 850 times an enemy brought out and 243 killed on the other game's word: no crash,
+  no script error. The friend's four crashes (v0.5.2 - v0.5.17) were on REFramework nightly-01433; v0.5.20 on ships nightly-01480, which no longer frees objects early. Not proof.
+* **The mech fight** (`mech_soak.sh`): eight rounds with fresh games, 13/13 each.
+* The under-water pace is set on the copy the game uses (a player set up only once kept the game's 0.5); a player set up twice, as every load tried does, had 0.35 in v0.8.2 already.
+* **Between the village's areas** (`t_doorway.py`, `t_lift_area.py`, `lift_back.py`, `ff_last.py`; `ref/tools/pakfind.py` read the places from the game's
+  data): there are only two doorways one walks through, 2_1 -> 2_2 and 2_2 -> 2_6 (12/12: the host through first, then the guest). The hub's others are
+  lifts: House Beneviento's up (together and one after the other), the reservoir's down and up, and the factory's to 2_7, which the story starts itself.
+* **A soft lock in the reservoir's lift, fixed**: the lever in the car was shared like any prop, and its state "Event_Up" is a scene that takes the player
+  (app.InteractEventSet). The friend's took ours to the lever and held them there; our car left without them and the game waited for good with no chapter
+  loaded (2 of 3 rides up with the host pulling about 15 s after arriving). A state that takes the player is only its own player's now
+  (`coop8_gimmicks_takes_player`, `t_state_takes`); the state it ends in still comes over. After it 7 of 7 rides, whoever pulls. In all kept logs only the
+  lever, a can (sm83_249) and the first lycan house's stairs (covered before by "#P") were ever sent such a state.
+* **A friend standing still in a lift was drawn at the bottom of the shaft** (Beneviento's, 5 of 5 when the one riding second had been in the car before):
+  in re.on_frame, after the drawing, the game gives an old place for a player who stands still in a moving car, till they move. Our place is
+  read before the drawing now (`coop8_ghost_own_place`, `t_own_place`).
+* A button pressed by script for the floor a car already stands at jams Beneviento's lift. Not checked with a real press.
+* **The factory's lift standing still is the game's own**: before the story powers it (c02_5_Main 2200) it does the same with nobody linked.
+* **The doll in 2-5 at two spots for good, fixed**: the host answers a guest's wrong word at most once a second, and one that fell in that second was never
+  made up for; or an older request in the game's queue brought her out where nobody had been told. The host now says so by itself whenever she is out
+  elsewhere than it last said (`E.tell_late`, `t_body_tell`, `t_doll_storm.py`: 11 rounds, no failure, 2 of them with nothing judged; before, 5 of 8 failed, 4 of those by the test's own bad request).
+* **The pace under water read 0 while the player is set up** and was kept as the game's own value: a 0 is left alone now (`t_pace_zero`).
+* **The one fault left in the doll's test was the test's own** (2026-12-29): it stopped looking after 16 s while she was moved twice in a row; it looks
+  on while spots still change now. (Asking for a spot she stands at loses her body for good: the tests don't any more. `t_rose_dolls.py rec` keeps a recording.)
+* **A review of these changes found that the fix above named her old spot too** (2026-12-29, never released): the host had just taken a guest's word, the old
+  spot still had her for a frame or two, and was said 8 ms after the new one; the guest took its own back there for 1 to 3 s. `doll_words.py` counts it in
+  the logs: 34 times in 56. While another spot is being asked (20 s at most) nothing is said now (`E.asked_elsewhere`, `t_body_tell`).
+* **An older one of the same kind, in v0.8.2 too, fixed**: when she came out by our own story in the very look in which a friend's waiting word was due, the
+  order was chance: half the time ours was put away as it came out, and both spots were said. What came out is noted first (`t_body_look`: 36 of 72 wrong before).
+* `t_minimize.py` watched the enemies near, and there are none where the full check runs it: 1/6 on two nights, and the summary did not show it. It
+  watches the player's body as well now (6/6, alone still paused), and `night3.sh`'s summary counts every FAIL line.
+* Known, left alone (review): a friend's state "X_PE" is played through its base state "X", which is not asked again whether it takes the player; and a state
+  name with a space is not recognised there. No prop in the kept logs has either.
+* **The whole check on this code**: `night3.sh` 2026-12-29 (before the two last doll fixes): suites 247/272 and 245/272, the rest skipped, none failed; lifts, mech,
+  drawers, host's world, Rose, Mercenaries, three players all passed. After them (`night_fix.sh`): both suites the same, 10 storms and 4 ordinary
+  doll rounds passed, `doll_words.py` 1 in 28 logs (rightly said: the test itself had her out there), three players passed. The doll's first fault (two spots for
+  good) did not come up again on v0.8.2's script today in 14 rounds, 13 of them judged, so today's rounds alone don't show that fix: yesterday's log and `t_body_tell` do.

@@ -787,6 +787,42 @@ end
 -- take ours out of our fight, nor bring the actor out here (our own scene does). Other kinds go by coop8_enemies_scene_actor alone.
 function E.scene_spot(id) return (id:match("([^/]+)$") or id):find("_c%d+e%d+_") ~= nil end
 E.told_t = E.told_t or -100
+-- The host's word on where it is, a second apart at least. Whenever it is out at another spot than the host last said, the host says
+-- so by itself (bots 2026-12-28, the doll at two spots for good): a guest's story moved her twice in 0.25 s and the second was
+-- never answered; an older request still in the game's own queue took her body, and she came out where nobody had been told.
+E.said = {}                                         -- [em] = the spot last said (nil: a word is owed)
+E.hosts = is_host
+E.late_t = 0
+function E.say_spot(id)
+    local em = E.model_of(id)
+    if em then E.said[em] = id end
+    if coop8_send_event then coop8_send_event("espawn " .. id) end
+end
+function E.tell_where(hid, now)
+    if now - E.told_t <= 1 and now >= E.told_t then E.said[E.model_of(hid)] = nil return end
+    E.told_t = now
+    E.say_spot(hid)
+end
+-- The host has just taken a guest's word and asked for it at another spot (or the word waits): the old spot still has it till the game puts
+-- it away, a frame or two later, and was said, 8 ms after the new one: the guest took its own back there for 1 to 3 s (review 2026-12-29).
+-- 20 s at most, as long as the game keeps a request: a word for a spot not loaded here waits longer.
+function E.asked_elsewhere(hid, em, now)
+    for id, r in pairs(E.spawn_retry) do if id ~= hid and E.model_of(id) == em and now - r.t < 20 then return true end end
+    for id, t in pairs(E.pending_spawn) do if id ~= hid and E.model_of(id) == em and now - t < 20 then return true end end
+    return false
+end
+function E.tell_late(now)
+    if now - E.late_t < 0.25 and now >= E.late_t or now - E.told_t <= 1 and now >= E.told_t then return end
+    E.late_t = now
+    for hid, h in pairs(E.live or {}) do
+        local em = h.inst ~= nil and E.model_of(hid)
+        if em and E.WALKS[em] and E.said[em] ~= hid and E.hosts() and E.one_body(hid) and not E.scene_spot(hid) and not E.asked_elsewhere(hid, em, now) then
+            local e = E.tracked[hid]
+            if not (e and e.dead) and safe(h.info.call, h.info, "get_isSpawned") == true
+                and safe(h.info.call, h.info, "get_isCompleted") ~= true then return E.tell_where(hid, now) end
+        end
+    end
+end
 -- our one body of id's kind out at another point is put back -> "ok"; "keep": ours stays, the friend's follows; "wait": later
 function E.free_body(id)
     if not E.one_body(id) then return "ok" end
@@ -799,10 +835,7 @@ function E.free_body(id)
             local l0 = safe(E.layer0, h.inst)
             local act = coop8_enemies_body_rule(E.came_t[hid] and now - E.came_t[hid], is_host(), (E.left[em] or {})[id] == true,
                 l0 ~= nil and safe(l0.call, l0, "get_Jacked") == true)
-            if act == "keep" and (now - E.told_t > 1 or now < E.told_t) and coop8_send_event then
-                E.told_t = now
-                coop8_send_event("espawn " .. hid)                   -- (where it is)
-            end
+            if act == "keep" then E.tell_where(hid, now) end
             if act == "take" and safe(h.info.call, h.info, "get_isSpawned") ~= true then act = "wait" end      -- (its body in hand, still coming out)
             if act ~= "take" then return act end
             if is_host() then E.own_spot(hid) end                -- (followed to a friend's spot and on: that one is left too)
@@ -850,7 +883,7 @@ local function spawn_here(id, l, why, back)         -- (back: put away here, see
     end
     if is_host() and E.one_body(id) then
         E.own_spot(id)
-        if not r0 and coop8_send_event then coop8_send_event("espawn " .. id) end      -- (said back: two words may have crossed)
+        if not r0 then E.say_spot(id) end      -- (said back: two words may have crossed)
     end
     E.came_t[id] = nil
     E.spawn_applying[id] = os.clock()
@@ -974,24 +1007,32 @@ local function recheck_ours(now, settled)
         end
     end
 end
+-- a spawn point that has come out here since the last look: said, or it was our own doing on the friend's word
+local function came_out(id, now)
+    local ap = E.spawn_applying[id]
+    if ap and now - ap < 10 then E.spawn_applying[id] = nil return end
+    if coop8_send_event then E.say_spot(id) E.presence.sent = E.presence.sent + 1 end
+    E.came_t[id] = os.clock()                       -- (our own story's: an older word for its one body is over)
+    if E.one_body(id) then E.own_spot(id) E.one_place(id, E.model_of(id)) end
+end
 local presence_t = 0
 local function poll_presence(now)
     if now - presence_t < 0.25 then return end
     presence_t = now
     local first = next(E.spawned) == nil
     local settled = coop8_settled == nil or coop8_settled(now) == true      -- (coop8_story.lua)
+    -- What walks (one body) and has just come out is noted before any waiting word is acted on: the points come in no fixed order, and
+    -- with the word first ours was put away as it came out and both spots were said in one ms (bots 2026-12-29).
+    local fresh = {}
+    if not first and (next(E.pending_spawn) ~= nil or next(E.spawn_retry) ~= nil) then
+        for id, l in pairs(E.live or {}) do
+            if E.spawned[id] == false and E.WALKS[E.model_of(id) or ""] and E.is_out(id, l) then E.spawned[id], fresh[id] = true, true came_out(id, now) end
+        end
+    end
     for id, l in pairs(E.live or {}) do
         local sp = E.is_out(id, l)
         local was = E.spawned[id]
-        if sp and was == false and not first then
-            local ap = E.spawn_applying[id]
-            if ap and now - ap < 10 then E.spawn_applying[id] = nil
-            elseif coop8_send_event then coop8_send_event("espawn " .. id) E.presence.sent = E.presence.sent + 1 end
-            if not ap or now - ap >= 10 then            -- (our own story's: an older word for its one body is over)
-                E.came_t[id] = os.clock()
-                if E.one_body(id) then E.own_spot(id) E.one_place(id, E.model_of(id)) end
-            end
-        end
+        if fresh[id] then was = false elseif sp and was == false and not first then came_out(id, now) end
         E.spawned[id] = sp
         local dn = safe(l.info.call, l.info, "get_isCompleted") == true
         if dn and E.done[id] == false and not first and not coop8_enemies_scene_actor(id) then
@@ -1063,6 +1104,7 @@ local function poll_presence(now)
     end end
     if next(E.recheck) ~= nil then recheck_ours(now, settled) end
 end
+E.poll_presence = poll_presence
 
 -- our player went down / is up again: the friend's game is told once (see coop8_enemies_down_rule)
 local function tell_down()
@@ -3017,6 +3059,7 @@ function E.forget_friend_marks(why)
     for _, k in ipairs({ "pending_kill", "pending_done", "done_copy", "friend_done", "pending_spawn", "spawn_retry", "gave_up", "unseen" }) do
         for id in pairs(E[k]) do E[k][id] = nil n = n + 1 end
     end
+    E.said = {}
     log("the friend's marks forgotten (" .. why .. "): " .. n)
 end
 -- A new run of The Mercenaries (coop8_mercs.lua; review 2026-12-22: none of the jumps above comes with one, and the crates and kills
@@ -3076,6 +3119,8 @@ re.on_frame(function()
     if not ok then log("presence error: " .. tostring(err)) end
     ok, err = pcall(free_pool_slots, now)
     if not ok then log("pool error: " .. tostring(err)) end
+    ok, err = pcall(E.tell_late, now)
+    if not ok then log("tell error: " .. tostring(err)) end
 end)
 if coop8_send_event then pcall(coop8_send_event, "erank " .. coop8_enemy_rank) end
 log("loaded (generation " .. GEN .. ")")

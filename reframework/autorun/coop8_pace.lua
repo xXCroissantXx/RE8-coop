@@ -34,8 +34,10 @@
 -- apart: the clip's own steps (1.1 m of the right one), the sprint loop blending out over 20 frames (0.65 m), and the
 -- movement parameter's SprintEndFirstSpeedRate 0.3 (0.13 m). So the clip is started where its steps are over and the body
 -- only settles (STOP_FROM of it), the blend takes 12 frames, and the rate is 0: 0.47 m, standing after 0.2 s.
--- CompleteUnderWaterSpeedRate (the pace fully under water) is 0.35 in first person and 0.5 in third: set to 0.35 as
--- well, from the settings alone - not measured in water.
+-- CompleteUnderWaterSpeedRate (the pace fully under water) is 0.35 in first person and 0.5 in third. The game copies it from
+-- the settings once, when the player is set up (PlayerMovementWaterTPS.initParameter), and only the copy counts: it is
+-- the copy that is set (2026-12-28; until v0.8.2 the setting was, which a player set up only once missed).
+-- Not measured in water.
 -- AngleFollowSec (0.2 / 1.0: how the third-person body turns toward where it walks) stays the game's: it is how the
 -- body looks, not how fast the player goes.
 -- It applies whenever we play in third person, with or without a friend (owner: third person matched to first).
@@ -56,7 +58,7 @@ local FIRST_PERSON = {
     ["playerMovementConfig.AimSpeedRate"] = 0.9,
     ["playerMovementConfig.AccelSec"] = 0.25,
     ["playerMovementConfig.DeccelSec"] = 0.25,
-    ["playerMovementWaterConfig.CompleteUnderWaterSpeedRate"] = 0.35,
+    ["water.<completeUnderWaterSpeedRate>k__BackingField"] = 0.35,     -- (on the movement's water object: see the top)
     -- (these two are not first person's values but what makes the stop as long as first person's)
     ["movement.<DashToDashEndInterFrame>k__BackingField"] = 12.0,      -- frames of blend from the sprint into its end clip (the game's 20)
     ["movementParam.SprintEndFirstSpeedRate"] = 0.0,                   -- pace added at the end of a sprint (the game's 0.3)
@@ -73,12 +75,14 @@ P.ticks = P.ticks or 0          -- looks taken (the test checks the script ran i
 P.other_seen = P.other_seen or {}
 
 -- What to write: path -> first person's value, for each value that could be read and differs. Third person only.
+-- A 0 is a player the game is still setting up (the pace under water, bots 2026-12-28): left till the next look, or it would
+-- be kept as the game's own value and put back at a script reset.
 function coop8_pace_changes(current, tps)
     local out = {}
     if not tps then return out end
     for path, want in pairs(FIRST_PERSON) do
         local v = current[path]
-        if type(v) == "number" and math.abs(v - want) > 0.001 then out[path] = want end
+        if type(v) == "number" and v ~= 0 and math.abs(v - want) > 0.001 then out[path] = want end
     end
     return out
 end
@@ -116,8 +120,9 @@ local function movement_config()
     end
     if not found then return nil end
     local param = move and safe(move.call, move, "get_playerMovementParam")
+    local water = move and safe(move.get_field, move, "PlayerMovementWater")
     return { get_field = function(_, sub)
-        if sub == "movement" then return move elseif sub == "movementParam" then return param end
+        if sub == "movement" then return move elseif sub == "movementParam" then return param elseif sub == "water" then return water end
         return found:get_field(sub)
     end }, go
 end

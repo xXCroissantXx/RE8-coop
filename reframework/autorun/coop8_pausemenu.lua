@@ -655,7 +655,7 @@ end)
 -- (coop8_join_role: host or guest) those two get the bits without the in-game ones: the world, the enemies and a cutscene
 -- go on under the pause menu, the inventory and the map, while PauseProxy and the screens still see their pause, so they
 -- open and close as usual. (Clearing PauseProxy's own bits instead left the pause menu unable to close.) The System
--- pause (the window losing focus, the Steam overlay) stays. Pure part: -> the bits PauseManager gets.
+-- pause stays, but for a minimised window (below). Pure part: -> the bits PauseManager gets.
 local INGAME_BITS = 0xFF
 function coop8_nopause_bits(bits, linked)
     if not linked or math.type(bits) ~= "integer" then return bits end
@@ -681,6 +681,26 @@ if not coop8_nopause_pm_hooked then
         end
     end
     log("no pause in co-op: hooks on PauseManager " .. tostring(coop8_nopause_pm_hooked == true))
+end
+-- A minimised window (Alt+Tab out of exclusive full screen does it too) raised the System pause: that player's whole world
+-- stood still, the enemies they run included, while the friend's went on (bots 2026-12-28; the host's freeze in the mech
+-- fight looked the same). GUISupport asks UserServiceManager whether it must pause in the background: with a friend linked
+-- the answer is no. The other System pauses (a failed save, a load) don't ask this and stay.
+if not coop8_nopause_bg_hooked then
+    local um = sdk.find_type_definition("app.UserServiceManager")
+    local m = um and um:get_method("get_isNecessaryPauseOnBackground")
+    if m then
+        coop8_nopause_bg_hooked = true
+        sdk.hook(m, function() end, function(ret)
+            local ok, on = pcall(function() return coop8_nopause_on and coop8_nopause_on() end)
+            if ok and on and (sdk.to_int64(ret) & 0xFF) ~= 0 then
+                coop8_nopause.background = (coop8_nopause.background or 0) + 1
+                return sdk.to_ptr(0)
+            end
+            return ret
+        end)
+    end
+    log("no pause for a minimised window in co-op: hook " .. tostring(coop8_nopause_bg_hooked == true))
 end
 -- (the hooks are installed once and call this global: a reload puts its own in place)
 function coop8_nopause_on() return coop8_join_role ~= nil and coop8_join_role() ~= nil end

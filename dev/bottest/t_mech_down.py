@@ -25,6 +25,13 @@ before = saves()
 for c in "AB": lua(c, "B.god_off() coop8_revive_off = nil return 1")
 lua("B", "PUT={-240.0,-31.0,215.0} " + snip("_mech_put.lua")); time.sleep(2)
 beat("A"); time.sleep(1.5)
+def why():                                                  # (2026-12-27, once: A's whole game stood still, its Lua went on. What it was doing, for the next time)
+    import subprocess
+    R = open("t_focus_pause.py", encoding="utf-8").read().split('READ = """', 1)[1].split('"""', 1)[0]
+    for c in "AB": print("  WHY", c, lua(c, R), "|", lua(c, 'local ok, r = pcall(function() local t = sdk.find_type_definition("app.PauseProxy") return string.format("status %x request %x", t:get_field("PauseStatusBits"):get_data(nil) or -1, t:get_field("PauseRequestBits"):get_data(nil) or -1) end) return tostring(r)'))
+    time.sleep(1)
+    for c in "AB": print("  WHY 1 s later", c, lua(c, R), "|", lua(c, S)); subprocess.run([sys.executable, "-I", "winshot.py", c, f"results/soft/mech_down_still_{c}.png", "0.5"])
+if lua("A", DOWN) != "true": why()
 check("A is down", lua("A", DOWN) == "true"); check("A's mech isn't destroyed", hp("A").endswith("false")); check("B knows", lua("B", "return tostring(coop8_revive.friend_down)") == "true")
 p = lua("A", AT).split(); lua("A", MOVE % (float(p[0]) + 3, p[1])); time.sleep(1); q = lua("A", AT).split()
 check("it is held in place", abs(float(q[0]) - float(p[0])) < 1.2, (p, q))

@@ -1612,11 +1612,30 @@ function coop8_ghost_crouching(player)
     end
     return crouch_c.ht ~= nil and safe(crouch_c.ht.call, crouch_c.ht, "isPlayerCrouch") == true
 end
+-- Our own place and facing for the friend, read before the frame is drawn (2026-12-28, bots in the lift to House Beneviento): in re.on_frame,
+-- after the drawing, a player who stood still in a moving car was read where they had been before they stepped in, for as long as they stood:
+-- the friend saw them at the bottom of the shaft. The frame's own update has them right. Pure: the kept place, if it's this player's and new.
+coop8_ghost_own = {}
+function coop8_ghost_own_place(o, addr, now)
+    if not addr or o.addr ~= addr or not o.at or now < o.at or now - o.at > 0.1 then return nil end
+    return o.p, o.q
+end
+re.on_pre_application_entry("PrepareRendering", coop8_guard("own place", function()
+    if coop8_ghost_gen ~= GEN then return end
+    local o = coop8_ghost_own
+    o.at = nil
+    if coop8_in_play and not coop8_in_play() then return end
+    local props = sdk.get_managed_singleton("app.PropsManager")
+    local go = props and props:get_field("<Player>k__BackingField")
+    local tr = go and go:call("get_Transform")
+    if tr then o.p, o.q, o.addr, o.at = tr:call("get_Position"), tr:call("get_Rotation"), go:get_address(), os.clock() end
+end))
 local function send_state(player, now)
     if now - last_send < 1.0 / SEND_HZ then return end
     last_send = now
     local tr = player:call("get_Transform")
-    local p, q = tr:call("get_Position"), tr:call("get_Rotation")
+    local p, q = coop8_ghost_own_place(coop8_ghost_own, safe(player.get_address, player), os.clock())
+    if not p then p, q = tr:call("get_Position"), tr:call("get_Rotation") end
     if send_prev and now > send_prev.t then
         local v = math.sqrt((p.x - send_prev.x) ^ 2 + (p.z - send_prev.z) ^ 2) / (now - send_prev.t)
         send_speed = send_speed * 0.6 + v * 0.4

@@ -25,7 +25,7 @@ if count(c) ~= 0 then fails[#fails + 1] = "unreadable: want nothing, got " .. co
 -- 0.20 / DeccelSec 0.10 against first person's 0.25 / 0.25: a walk stops in 0.15 s and 0.06 m against 0.24 s and
 -- 0.18 m; with first person's two values third person measured the same as first), and its pace fully under water is
 -- set higher (CompleteUnderWaterSpeedRate 0.5 against 0.35; not measured in water).
-local ACC, DEC, WAT = "playerMovementConfig.AccelSec", "playerMovementConfig.DeccelSec", "playerMovementWaterConfig.CompleteUnderWaterSpeedRate"
+local ACC, DEC, WAT = "playerMovementConfig.AccelSec", "playerMovementConfig.DeccelSec", "water.<completeUnderWaterSpeedRate>k__BackingField"
 c = coop8_pace_changes({ [AIM] = 0.5, [ACC] = 0.2, [DEC] = 0.1, [WAT] = 0.5 }, true)
 if not (same(c[AIM], 0.9) and same(c[ACC], 0.25) and same(c[DEC], 0.25) and same(c[WAT], 0.35)) or count(c) ~= 4 then
     fails[#fails + 1] = string.format("third person's own four -> want first person's 0.9 / 0.25 / 0.25 / 0.35, got %s / %s / %s / %s (%d)",
@@ -64,8 +64,17 @@ local function player_cfg()
     end
 end
 local pmc, conf_type, wmc = player_cfg()
+local function water_rate()        -- the copy the game goes by (2026-12-28), on the movement's water object
+    local go = sdk.get_managed_singleton("app.PropsManager"):get_field("<Player>k__BackingField")
+    for _, comp in ipairs(go:call("get_Components"):get_elements()) do
+        if comp:get_type_definition():get_full_name():find("^app%.PlayerUpdater") then
+            local m = comp:call("get_playerMovement") local w = m and safe(m.get_field, m, "PlayerMovementWater")
+            return w and safe(w.get_field, w, "<completeUnderWaterSpeedRate>k__BackingField")
+        end
+    end
+end
 local function others()        -- AccelSec, DeccelSec, the under-water rate, as they are now
-    return safe(pmc.get_field, pmc, "AccelSec"), safe(pmc.get_field, pmc, "DeccelSec"), wmc and safe(wmc.get_field, wmc, "CompleteUnderWaterSpeedRate")
+    return safe(pmc.get_field, pmc, "AccelSec"), safe(pmc.get_field, pmc, "DeccelSec"), water_rate()
 end
 -- the two that make the sprint's stop (2026-12-27): on the player's movement object and its parameter; third person only
 local function stop_values()

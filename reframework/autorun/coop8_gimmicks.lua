@@ -547,8 +547,34 @@ local function leads_nowhere(bt, state)
     end)
     return ok and found and not on
 end
+-- A state that takes the player for a scene (app.InteractEventSet: the lever in the reservoir's lift, "Event_Up"): only its own player's. The
+-- friend's took ours to the lever and held them there while our car left without them; their game then waited for good, no chapter loaded
+-- (bots 2026-12-28, 2 of 4 rides up). The state it ends in comes over by itself. Pure: a state's action types.
+function coop8_gimmicks_takes_player(acts)
+    for _, a in ipairs(acts) do if a == "app.InteractEventSet" then return true end end
+    return false
+end
+local takes_of = {}                -- "<prop's name>/<state>" -> its state takes the player
+local function takes_player(bt, id, state)
+    local key = tostring(id:match("^([^@]+)")) .. "/" .. state
+    if takes_of[key] == nil then
+        local ok, r = pcall(function()
+            for _, nd in ipairs(bt:get_tree(0):get_tree_object():get_nodes()) do
+                if tostring(nd:get_name()) == state then
+                    local acts = {}
+                    for _, a in ipairs(nd:get_actions() or {}) do acts[#acts + 1] = a:get_type_definition():get_full_name() end
+                    return coop8_gimmicks_takes_player(acts)
+                end
+            end
+        end)
+        if not ok or r == nil then return false end                        -- (not told: asked again)
+        takes_of[key] = r
+    end
+    return takes_of[key]
+end
 local function set_state(p, id, state, why)
     if coop8_gimmicks_state_own(state) then return end                     -- (an older game still sends them)
+    if takes_player(p.bt, id, state) then log(id .. ": friend's " .. state .. " is their own player's scene, not taken") return end
     if id:sub(-2) ~= "#P" then
         local own, _, over = slot_state_own(id, { bt = p.bt, lic = p.lic, state = state })
         if own then return end
