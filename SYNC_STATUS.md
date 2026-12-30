@@ -1385,7 +1385,7 @@ starts the hidden helper `reframework/village-coop/split-screen.ps1`, and that m
   good) did not come up again on v0.8.2's script today in 14 rounds, 13 of them judged, so today's rounds alone don't show that fix: yesterday's log and `t_body_tell` do.
 * **v0.8.3** (2026-12-29): the fixes above, packaged. Notes in `dev/release_notes_v0.8.3.md`.
 
-## The launcher's badges (2026-12-29, not released)
+## The launcher's badges (2026-12-29)
 
 `coop8_badges.lua`, by kingkiller1195 for the Molded Together launcher, fitted to our mod. It writes `reframework/data/coop8_badges.json` every 10 s: seconds
 together / alone for each chapter, and what was finished (story, rose, mercenaries). A game that finishes something tells the friends `bdone <what> <stage>`;
@@ -1401,3 +1401,4 @@ each that finished the same within 15 minutes is a witness (`seen`). It changes 
 * Not tried: real players, a real playthrough's end, split screen (player 2's file is in player 2's own copy of the game), a difficulty picked for Rose.
 * **The rest of the mod with it**: both suites as in v0.8.3 (247/272 and 245/272, the others skipped, none failed), three players passed, each file saying 2 friends;
   installer tests 30/30, 43/43, 29/29 on a trial build. Cost: about 0.4 ms every 2 s between chapters, nothing measurable in play.
+* **v0.8.4** (2026-12-29): v0.8.3 and the badges, packaged. Notes in `dev/release_notes_v0.8.4.md`.
