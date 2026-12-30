@@ -342,6 +342,9 @@ touched, and Microsoft .NET stays installed (other programs may use it).
   (`CoopNet.cs`, ported to Village's older Steam networking) and the ghost's design (animation recipe,
   interpolation and clip choice).
 - Split screen follows **re7mp** by kingkiller1195 (MIT): the copies, the windows, the saves in Steam, and the in-game steps.
+- The badges file for the **Molded Together launcher** (`coop8_badges.lua`) is by kingkiller1195 (MIT). The mod notes what you finished
+  together (chapters, story, Mercenaries stages) in `reframework/data/coop8_badges.json`, on your PC only, without names or Steam IDs.
+  Friends' games are told that you finished it.
 - The spawn recipe for a drawable character follows **EMV Engine** by alphazolam (MIT).
 - **REFramework** by praydog (MIT): its tested build travels unchanged in the packages' `bundled` folder; see
   THIRD-PARTY.txt. Microsoft's .NET runtime is Microsoft's, downloaded from Microsoft when needed.

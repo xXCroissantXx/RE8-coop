@@ -61,6 +61,7 @@ OUR_FILES=(
     "reframework/autorun/coop8_tough.lua"
     "reframework/autorun/coop8_results.lua"
     "reframework/autorun/coop8_vote.lua"
+    "reframework/autorun/coop8_badges.lua"
     "reframework/autorun/coop8_split.lua"
     "reframework/autorun/coop8_join.lua"
     "reframework/autorun/coop8_gamemenu.lua"
