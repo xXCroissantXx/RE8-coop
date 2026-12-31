@@ -55,6 +55,15 @@ for what, t in pairs({ ["on some ground"] = { lost = false }, ["not beside them"
     local v = see(t) if v.here == "none" then v.here = nil end if v.room == "none" then v.room = nil end
     ST(q, v, 10.0) want(what, ST(q, v, 11.0), nil)
 end
+-- a friend in a scene has no body to be seen here: where their game says they are counts then (bots 2026-12-30: moved to them for the scene, 8 s in nothing)
+local BESIDE = coop8_areas_beside or function() return "missing" end
+local me = { x = 0, y = 0, z = 0 }
+want("their body beside us", BESIDE(me, { x = 3, y = 1, z = 0 }, nil), true)
+want("no body: their word", BESIDE(me, nil, { px = 3, py = 1, pz = 0 }), true)
+want("no body, far by their word", BESIDE(me, nil, { px = 30, py = 1, pz = 0 }), false)
+want("no body, a floor above", BESIDE(me, nil, { px = 3, py = 4, pz = 0 }), false)
+want("the body goes before the word", BESIDE(me, { x = 30, y = 0, z = 0 }, { px = 3, py = 0, pz = 0 }), false)
+want("neither", BESIDE(me, nil, nil), false)
 local q = {}
 ST(q, see(), 10.0) ST(q, see(), 10.6)
 want("never comes: let go after 15 s", ST(q, see({ over = "R2" }), 26.0), "end")

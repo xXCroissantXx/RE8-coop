@@ -92,4 +92,42 @@ do      -- 3-4 players (review 2026-12-24): only the death of the one whose fina
     check("two players: the friend has no number", f(nil, 1), true)
     check("no finale of a friend's", f(1, nil), false)
 end
+-- a killing grab that drags its victim into the floor (Rose's mannequins: 2.4 m under it, bots 2026-12-30): down where they last stood
+do
+    local f = coop8_revive_sunk
+    if not f then return "FAIL coop8_revive_sunk missing" end
+    local st = { x = -286.0, y = -24.4, z = 9.6 }
+    local function is(x, y, z, stand) return f({ x = x, y = y, z = z }, stand) ~= nil end
+    check("2.4 m under the floor", is(-286.0, -26.8, 9.6, st), true)
+    check("where it stood is given back", f({ x = -286.0, y = -26.8, z = 9.6 }, st), st)
+    check("on the floor", is(-285.5, -24.4, 9.9, st), false)
+    check("a step lower", is(-285.5, -24.8, 9.9, st), false)
+    check("higher up", is(-286.0, -22.0, 9.6, st), false)
+    check("thrown somewhere else, far off", is(-280.0, -27.0, 9.6, st), false)
+    check("never stood anywhere yet", is(-286.0, -26.8, 9.6, nil), false)
+    local k = coop8_enemies_sinks
+    if not k then return "FAIL coop8_enemies_sinks missing" end
+    local b = coop8_enemies_back_to
+    if not b then return "FAIL coop8_enemies_back_to missing" end
+    local far, near, there = { x = -292.0, y = -24.4, z = 12.9 }, { x = -286.5, y = -24.4, z = 14.2 }, { x = -285.4, y = -24.4, z = 10.0 }
+    local down = { x = -285.4, y = -26.7, z = 10.0 }
+    check("dragged one down: back to where it was 4 m off", b({ far, near, there }, down), near)
+    check("the places on its way down don't count", b({ far, near, there, { x = -285.4, y = -25.6, z = 10.0 } }, down), near)
+    check("never that far off: where it began", b({ there }, down), there)
+    -- a copy: drawn up again on the friend's word already, its body still below (t: s it was there)
+    local up = { x = -285.3, y = -24.4, z = 12.2, t = 10.3 }
+    local d1 = { x = -285.4, y = -26.7, z = 10.0, t = 9.9 }
+    check("just drawn up: still dragged down", b({ far, near, there, d1, up }, up, 10.4), near)
+    check("long ago: over", b({ far, near, there, d1, up }, up, 14), nil)
+    check("still on the floor: nothing", b({ far, near, there }, there), nil)
+    check("nothing known", b({}, down), nil)
+    -- (review 2026-12-30: down a staircase it had come, the top of it counted as the floor it was under)
+    local st = {} for i = 0, 12 do st[#st + 1] = { x = i * 0.5, y = -0.3 * i, z = 0, t = 20 + i * 0.3 } end
+    check("came down a staircase: nothing", b(st, { x = 6, y = -3.6, z = 0 }), nil)
+    check("... nor for a copy", b(st, { x = 6, y = -3.6, z = 0 }, 23.7), nil)
+    check("dragged down at the foot of it: up again", b(st, { x = 6, y = -5.9, z = 0.5 }) ~= nil, true)
+    check("a mannequin comes up again", k("c10_2_2_EnemySet_01/em1401_SpawnInfo#6"), true)
+    check("Rose's faceless ones too", k("x/em1500_SpawnInfo_02#2"), true)
+    check("a lycan that jumped off a roof stays down", k("x/em1240_SpawnInfo"), false)
+end
 return (bad == 0 and "PASS " or "FAIL ") .. (#out - bad) .. "/" .. #out .. (bad > 0 and ("\n" .. table.concat(out, "\n")) or "")

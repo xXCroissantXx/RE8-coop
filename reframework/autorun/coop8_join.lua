@@ -105,8 +105,8 @@ end
 -- drops both ways (idrop / idropok, coop8_items.lua): a gift between players, no world state; held back, the host
 -- saw the joiner as Ethan for the whole join, and a host's discard came back to the host while the joiner kept it too
 -- (review).
-local ALLOW = { "^hello", "^join", "^erank ", "^goalsask$", "^gparts ", "^wequip ", "^wres ", "^wpose ", "^wsnd ", "^wshot ", "^wrkt ", "^wrke ",
-    "^wlegs ", "^wext ", "^wjack ", "^wpick ", "^wcarry ", "^wmech ", "^wcsnd ", "^wback ", "^wparts ", "^lobbystart ", "^look ", "^merc ", "^idrop ", "^idropok ", "^hp ", "^edown ", "^worldask ", "^modver ",
+local ALLOW = { "^hello", "^join", "^erank ", "^goalsask$", "^gparts ", "^wequip ", "^wres ", "^wpose ", "^wsnd ", "^wshot ", "^wrkt ", "^wrke ", "^wbomb ", "^wblast ",
+    "^wlegs ", "^wext ", "^wjack ", "^wpick ", "^wcarry ", "^wmech ", "^wcsnd ", "^wback ", "^wparts ", "^lobbystart ", "^look ", "^merc ", "^idrop ", "^idropok ", "^hp ", "^edown ", "^ehide ", "^esee ", "^worldask ", "^modver ",
     "^down$", "^up$", "^gameover$", "^aroom ", "^skipvote " }       -- (audit 2026-12-18: the joiner's down / up / real death, coop8_revive.lua)
 -- (2026-12-27) and, once it is in the host's world, its own player's hits and kills: held back for the ~12 s of a usual join, they were never
 -- told (a boss's health was put back to the host's). Only while such a hit is being told: coop8_join_our_hit(f) runs f.

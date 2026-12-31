@@ -1031,6 +1031,8 @@ function coop8_check_fix_props(c, field, value)
         end
         if not order then return false end
         if field == "Broken" and value == "1" then return (pcall(order.call, order, "PropsBreakSet", true, true, false, false)) end
+        -- (a pushed shelf: the game's order would take our player into the push's event)
+        if field == "GimmickSuccess" and coop8_gimmicks_shelf_fix and coop8_gimmicks_shelf_fix(c, value == "1") then return true end
         if field == "GimmickSuccess" and value == "1" then return (pcall(order.call, order, "PropsSuccessGimmickSet", true)) end
         if field == "GimmickProgress" and tonumber(value) then
             return (pcall(order.call, order, "PropsSetProgressGimmick", math.floor(tonumber(value))))

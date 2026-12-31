@@ -736,6 +736,97 @@ local function warp_trees(flow, node)
     end
     return out
 end
+-- A step that gives our player's control back isn't left before it has either (bots 2026-12-30, Rose's House Beneviento: c10_2_2_Main 350
+-- takes it, 370 gives it back half a second in. The friend was at 400 already, so ours was pushed on out of 370 at once, and our player
+-- never moved again). Such a step has an app.PlayerFsmSystemSetParameter in its folder, PlayerMoveStop false; the folder comes with the step.
+-- And a step that works on our player (app.PlayerFsmActionParameter) runs to its end, control back or not (the same day: 230 gives it back
+-- 2 s in and switches the third doll puzzle on after that; ours was pushed out in between, and the puzzle stayed off here for good).
+--   taken: the story has our player's control, had: it had at some time in this step, age: s since our story came to the step, trees: its
+--   { back, player, node, on }   Pure.
+local LOCK_START, LOCK_MOST = 1.5, 12
+local function giving(trees)
+    for _, t in ipairs(trees) do if t.back and t.on and t.node ~= "End" then return true end end
+    return false
+end
+local function working(trees)
+    for _, t in ipairs(trees) do if t.player and t.on and t.node ~= "End" and t.node ~= "" then return true end end
+    return false
+end
+function coop8_story_lock_wait(taken, age, trees, had)
+    if not (taken or had) or age > LOCK_MOST then return false end
+    return taken and (age < LOCK_START or giving(trees)) or working(trees)
+end
+-- And if it was left all the same (pushed: we sent the story on while it had our control), it is given back here: 5 s after the first push out of it,
+-- with no scene about and nothing in this step that gives it back. Pure.
+function coop8_story_lock_free(taken, pushed, scene, since, trees)
+    return taken and pushed and not scene and since > 5 and not giving(trees) and (since > LOCK_MOST or not working(trees))
+end
+function coop8_story_lock_note(l, name, node, now)
+    if l.pushed ~= name or l.node ~= node then l.pushed, l.node, l.t = name, node, now end
+end
+local lock = {}          -- our player's order (go, order), and the pushes while the story had their control (pushed, t)
+local function player_taken()
+    local pm = sdk.get_managed_singleton("app.PropsManager")
+    local go = pm and pm:call("get_Player")
+    if not go then lock = {} return false end
+    if lock.go ~= go:get_address() then
+        lock = { go = go:get_address() }
+        for _, c in ipairs(coop8_elements(go:call("get_Components")) or {}) do
+            if c:get_type_definition():get_full_name():find("%.PlayerConfigure") then lock.order = c:call("get_order") break end
+        end
+    end
+    local v = lock.order and coop8_elements(lock.order:get_field("IsPlayerNoneOperatable"))[1]
+    if type(v) == "userdata" then v = v:get_field("mValue") end
+    return v == true
+end
+local function lock_trees(flow, node)
+    local out = {}
+    for _, kind in ipairs({ "app.PlayerFsmSystemSetParameter", "app.PlayerFsmActionParameter" }) do
+        for _, c in ipairs(find_all_story(kind) or {}) do
+            pcall(function()
+                local go = c:call("get_GameObject")
+                local folder = go:call("get_Folder")
+                if not folder or folder:call("get_Name") ~= flow .. "_" .. node then return end
+                local back, player = false, kind == "app.PlayerFsmActionParameter"
+                local l = not player and (c:get_field("param") or c:get_field("Param"))
+                for i = 0, (l and l:call("get_Count") or 0) - 1 do back = back or l:call("get_Item", i):get_field("PlayerMoveStop") == false end
+                local bt = go:call("getComponent(System.Type)", sdk.typeof("via.behaviortree.BehaviorTree"))
+                local n = bt and bt:call("getTreeCount") > 0 and bt:call("getCurrentNodeName", 0)
+                out[#out + 1] = { back = back, player = player, node = n and tostring(n) or "", on = go:call("get_UpdateSelf") == true }
+            end)
+        end
+    end
+    return out
+end
+-- Our step on this flow has our player yet: the friend's waits (true), for a step sent on and for one jumped to (review 2026-12-30: a jump
+-- went out of it at once). And if it is left with their control taken, lock_look gives it back.
+local function step_holds_us(p, f, now)
+    if p.at_node ~= f.node then p.at_node, p.at_t, p.had = f.node, now, nil end
+    if coop8_story_warp_wait(now - p.at_t, warp_trees(p.name, f.node)) then
+        if p.warp_said ~= f.node then p.warp_said = f.node log("flow " .. p.name .. " " .. f.node .. " is carrying our player: the friend's " .. p.node .. " waits") end
+        return true
+    end
+    local ok, taken = pcall(player_taken)
+    taken = ok and taken
+    p.had = p.had or taken
+    if coop8_story_lock_wait(taken, now - p.at_t, p.had and lock_trees(p.name, f.node) or {}, p.had) then
+        if p.lock_said ~= f.node then p.lock_said = f.node log("flow " .. p.name .. " " .. f.node .. " has our player's control or works on them: the friend's " .. p.node .. " waits") end
+        return true
+    end
+    if taken then coop8_story_lock_note(lock, p.name, f.node, now) end
+    return false
+end
+local function lock_look(cur, now)
+    if not lock.pushed then return end
+    local ok, taken = pcall(player_taken)
+    if not ok or not taken or not lock.pushed then lock.pushed = nil return end     -- (another player object by now: a new order, nothing taken from it)
+    local f = cur[lock.pushed]
+    if f and lock.node ~= f.node then lock.node, lock.t = f.node, now end           -- (a step it came to by itself may be the one)
+    if coop8_story_lock_free(taken, true, coop8_scene_holds(now) or not coop8_settled(now), now - lock.t, f and lock_trees(lock.pushed, f.node) or {}) then
+        lock.pushed = nil
+        log("our player's control, taken by a step the story was pushed on from, given back: " .. tostring(pcall(lock.order.call, lock.order, "switchPlayerFullOperatable", true, 0)))
+    end
+end
 function coop8_story_pick_pending(list)
     local h = list[1]
     if not h or h.name:find("Main$") then return 1 end
@@ -766,6 +857,8 @@ local function poll_flow(now)
     end
     flow_known = {}
     for name, f in pairs(cur) do flow_known[name] = f.node end
+    local okk, errk = pcall(lock_look, cur, now)
+    if not okk and now - (lock.err_t or -100) > 10 then lock.err_t = now log("control look error: " .. tostring(errk)) end
     local first = coop8_story_pick_pending(flow_pending)
     if first > 1 then
         local q = table.remove(flow_pending, first)
@@ -869,11 +962,7 @@ local function poll_flow(now)
         -- (counted from when nothing of ours is in the way any more: a step that came during a scene of ours had its wait used up, review 2026-12-24)
         p.free_t = p.free_t or now
         if now - p.free_t < 11 and coop8_story_step_scene_wait(now - p.free_t, (friend_far(p.from) or 0) > SCENE_FAR, scene_there(p.from, now)) then return end
-        if p.at_node ~= f.node then p.at_node, p.at_t = f.node, now end
-        if coop8_story_warp_wait(now - p.at_t, warp_trees(p.name, f.node)) then
-            if p.warp_said ~= f.node then p.warp_said = f.node log("flow " .. p.name .. " " .. f.node .. " is carrying our player: the friend's " .. p.node .. " waits") end
-            return
-        end
+        if step_holds_us(p, f, now) then return end
         if p.pushed_from ~= f.node or now - (p.pushed_t or 0) > 5 then      -- once per node; again if nothing moved for 5 s
             p.pushed_from, p.pushed_t = f.node, now
             flow_applying[p.name] = next_of(f.bt, f.node)
@@ -887,6 +976,7 @@ local function poll_flow(now)
         return
     end
     if act == "jump" and not p.ahead_only and not coop8_settled(now) then return end    -- (the jump too: settled first)
+    if act == "jump" and not p.ahead_only and step_holds_us(p, f, now) then return end
     table.remove(flow_pending, 1)
     story_hop_t = now
     if act == "drop" then

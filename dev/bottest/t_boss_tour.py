@@ -2,7 +2,8 @@
 guest following; every boss that wakes on the way (the human and the mutated Dimitrescu, her daughters, Angie, Urias, Sturm...) is
 checked once: same place, each player's hit counts in both games.
     python -I t_boss_tour.py <slot4|Chapter2_3|Chapter10_3|...> [minutes]        (RESUME=1: on from where both games stand; FULL=1: every
-boss is beaten in normal hits of both, t_phases.py)"""
+boss is beaten in normal hits of both, t_phases.py; PAUSED=A or B: that game counts as paused all the time, as with the bag open: does every
+enemy still come out in it, and not only Miranda? snip/_pause_hold.lua)"""
 import os, sys
 from os.path import abspath, dirname
 sys.path.insert(0, dirname(abspath(__file__)))
@@ -69,6 +70,11 @@ def tour(ch, minutes):
         return
     for c in "AB":
         lua(c, open(join(HERE, "story_lib.lua"), encoding="utf-8").read())
+    held = os.environ.get("PAUSED")
+    if held:
+        if os.environ.get("NOFIX"): print("fix off:", lua(held, "coop8_nopause_spawn = function() return false end return 1"))   # (does the check see it at all?)
+        for c in "AB":
+            print(c, lua(c, f"PAUSE_HOLD = {'true' if c == held and not os.environ.get('NOHOLD') else 'false'} return 1") and lua(c, open(join(HERE, "snip", "_pause_hold.lua"), encoding="utf-8").read()))
     flow = next((f.split("=")[0] for f in state("B")["flows"].split() if f.split("=")[0] == (("c0" if not ch.startswith("Chapter10") else "c") + (ch if ch != "slot4" else "Chapter2_2")[7:] + "_Main")), None)
     seen, t, last, hold, stuck = {}, time.time(), None, time.time(), 0
     while time.time() - t < minutes * 60 and flow:
@@ -95,6 +101,17 @@ def tour(ch, minutes):
             if stuck > 6:
                 print("  the story doesn't go on from here"); break
         time.sleep(1)
+    if held:
+        time.sleep(4); say = {c: lua(c, "return PHOLD_SAY() .. '|' .. tostring(PHOLD_ERR)").split("|") for c in "AB"}
+        for c in "AB": print(f"  {c}: {say[c][0]} came out: {say[c][2][:700]}  error {say[c][3]}")
+        print("  paused:", lua(held, "return tostring(sdk.find_type_definition('app.PauseProxy'):get_method('get_pauseRequestBits'):call(nil)) .. ' let out ' .. tostring(coop8_nopause.spawns)"))
+        for c in "AB": open(join(HERE, "results", f"phold_{c}.txt"), "w", encoding="utf-8").write(lua(c, "return table.concat(PHOLD_LOG, string.char(10))", 20))
+        other = "B" if held == "A" else "A"; bare = lambda s: sorted(x.split("@")[0] for x in s.split())
+        only = [x for x in bare(say[other][2]) if x not in bare(say[held][2])]
+        late = {c: {x.split("@")[0]: tuple(float(v) for v in re.findall(r"(?:waited|off) ([\d.]+)", x)) for x in say[c][1].split("; ") if x} for c in "AB"}
+        print(f"  late in {other}, not paused: {late[other]}\n  only out in {other}: {only}")
+        worse = {n: v for n, v in late[held].items() if any(v[k] > late[other].get(n, (0, 0))[k] + 3 for k in (0, 1))}      # (some wait by themselves: their scene, the pool)
+        check(f"no enemy held back in {held}, paused all the time", not worse and int(say[held][0]) > 0, worse)
     print("bosses seen:", {k.split("/")[-1]: v for k, v in seen.items()}, "last step", last)
     check("both games run", alive_now())
     check("the guest is on the host's step", lua("A", f"return tostring(coop8_story_flows()['{flow}'])") == lua("B", f"return tostring(coop8_story_flows()['{flow}'])"), last)

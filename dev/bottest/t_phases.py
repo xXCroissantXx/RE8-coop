@@ -28,7 +28,7 @@ def play(name):
 
 def play_out(name, i, flow):
     node = lambda: [lua(c, f"return tostring(coop8_story_flows()['{flow}'])") for c in "AB"]
-    n0, t0, k, worst, apart, two, still, moved = node(), time.time(), 0, 0, 0, 0, 0, {}
+    n0, t0, k, worst, apart, two, still, moved, scene_two = node(), time.time(), 0, 0, 0, 0, 0, {}, 0
     last, over, off_t = None, False, None
     while time.time() - t0 < float(os.environ.get("FIGHT_S", "420")):
         if not alive_now():
@@ -44,7 +44,11 @@ def play_out(name, i, flow):
             differs = abs(float(a["hp"]) - float(b["hp"])) > 2 or a["phase"] != b["phase"] or a["form"] != b["form"]
             off_t = (off_t or time.time()) if differs else None
             if off_t: worst = max(worst, time.time() - off_t)
-            two += a["copy"] == b["copy"]
+            ev = [lua(c, "return tostring(coop8_event_running(os.clock()) == true) .. ' ' .. tostring(coop8_running_scenes and coop8_running_scenes() or '')") for c in "AB"]
+            if a["copy"] == b["copy"]:        # (while a scene runs in a game, each game plays its own on purpose: counted apart)
+                in_scene = any(e.startswith("true") for e in ev)
+                scene_two += in_scene; two += not in_scene
+                print("  %5.1f both run it, scene in A: %s, in B: %s" % (time.time() - t0, *ev), flush=True)
             r = a if a["copy"] == "false" else b
             m = (r["act"], r["clip"], r["frame"])
             if m != moved.get("m"): moved = {"m": m, "t": time.time()}
@@ -56,7 +60,7 @@ def play_out(name, i, flow):
     print("  end: %.0f s, %d rounds, story %s -> %s\n  A %s\n  B %s" % (time.time() - t0, k, n0, node(), look("A", i), look("B", i)))
     check(name + ": it was there and was fought", k > 0, "%d rounds" % k)
     check(name + ": health and phase agree (apart at most 5 s)", worst < 5, "%.1f s" % worst)
-    check(name + ": run by one game", two <= 3, two)
+    check(name + ": run by one game", two <= 3, "%d looks (and %d while a scene ran)" % (two, scene_two))
     check(name + ": never stands still", still < 12, "%.1f s" % still)
     check(name + ": beaten, or the story goes on, in both", over)
     alive(name)

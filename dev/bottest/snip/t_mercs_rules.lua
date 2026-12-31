@@ -99,6 +99,7 @@ do
     coop8_mercs_here = function() return true end
     M.run, M.peers = { id = "5" }, { { state = "in", t = os.clock() }, { state = "coming", t = os.clock() } }
     eq("the world of our own run", F(1, "crate X"), false) eq("not of one still on the way", F(2, "crate X"), true) eq("nor of a stranger", F(3, "ekill X"), true)
+    eq("nor a stranger's bomb", F(3, "wbomb 1 mine 1 2 3 1 0 0 0"), true) eq("nor what it blows up", F(3, "wblast mine 1 2 3"), true) eq("one of our own run is seen", F(1, "wblast mine 1 2 3"), false)
     eq("their body all the same", F(3, "look chris"), false) eq("and the mode's lines", F(3, "merc in 5 1"), false)
     eq("only a player in our run can come", coop8_mercs_fights and coop8_mercs_fights(1) and not coop8_mercs_fights(2), true)
     M.run = { id = "own" } eq("alone: no friend's world", F(1, "door X"), true)

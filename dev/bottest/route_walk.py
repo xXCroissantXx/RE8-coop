@@ -40,6 +40,12 @@ KILL_ALL = ("local n = 0 for id, e in pairs(coop8_enemies and coop8_enemies.trac
             "if ok then n = n + 1 end end end return n .. ' hit'")
 
 
+def patient(f, sec=90):
+    """an answer, or None after sec: a lift between two areas loads for a while, and the game has no story flows then (2026-12-30)"""
+    t = time.time(); v = f()
+    while not v and time.time() - t < sec:
+        time.sleep(2); v = f()
+    return v
 def flows(c):
     ok, text = lua(c, "local t=coop8_story_flows() local s={} for k,v in pairs(t) do s[#s+1]=k..'='..v end return table.concat(s,' ')", 20)
     return dict(p.split("=") for p in text.split()) if ok else None
@@ -282,7 +288,7 @@ def main(argv):
                         g.write(f.read())
                 except OSError:
                     pass
-            fl = flows("A")
+            fl = patient(lambda: flows("A"))
             if not fl:
                 issues.append((step, "A doesn't answer")); break
             # --stop-at FLOW=NODE: stop once that flow is at NODE or later (2026-11-28: to test at the barn siege
@@ -319,7 +325,7 @@ def main(argv):
             # (a zone at 0 0 0 is a node without a place: a warp there, 150 m off, unloaded the barn as its last scene began - no hammer, no arrow)
             placed = lambda t: any(abs(float(v)) > 0.01 for v in t["zone"].split()[:3])
             zones = [t for t in trees if t["zone"] != "-" and "TriggerInAction" in t["comps"] and not t["waits"] and placed(t)]
-            pre_a = snap("A")
+            pre_a = patient(lambda: snap("A"))
             if pre_a is None:
                 issues.append((f"{flow} {cur}", "A doesn't answer")); break
             t0 = time.time()

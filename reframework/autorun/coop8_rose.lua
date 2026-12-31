@@ -355,12 +355,12 @@ coop8_world_forget.rose = function(whose)
 end
 -- What the game saves of such a part is the last state its own marker action named, not where its tree is: set past that action, a friend's
 -- mask was saved as an empty slot, with the mask in nobody's bag. The states set here are the ones those actions name.
-local MARK = { EndFromSave = true, AllSuccessCheck = true }
+local MARK = { EndFromSave = true, AllSuccessCheck = true, DisAppear = true }
 local function mark_saved(bt, state)
     if not MARK[state] then return end
     local go = safe(bt.call, bt, "get_GameObject")
     local c = go and safe(go.call, go, "getComponent(System.Type)", sdk.typeof("app.PropsBehaviorTreeSave"))
-    if not c or not pcall(c.call, c, "AddPropsBehaviorTreeMarker", state, 0) then log("altar: " .. state .. " not marked for the save") end
+    if not c or not pcall(c.call, c, "AddPropsBehaviorTreeMarker", state, 0) then log(state .. " not marked for the save") end
 end
 local function tree_of(scene, name)
     local go = safe(scene.call, scene, "findGameObject(System.String)", name)
@@ -405,6 +405,86 @@ local function altar_step(now, ready)
     end
     log("altar, as the friend's: " .. table.concat(done, ", "))
 end
+-- The three diorama puzzles in House Beneviento (Ch10_DioramaPuzzle_00..02: two, three and four dolls; 2026-12-30, bots). A doll put in is
+-- an item slot's use (coop8_gimmicks.lua) and comes in both games. Taken out again - the wrong place, or all of them once it is solved - its item
+-- came into both bags, but the doll stood on in the friend's game, where it could be taken a second time. So that is told:
+--   doll <puzzle>/<doll> <the state it left: DollSetPoint00InteractCheck, ClearInteractCheck>
+-- and the same doll goes there, if it stands in that very place.
+local DOLL_WAIT, DOLL_FAR = 5.0, 3.0      -- (DOLL_FAR: s between looks while none of them is loaded)
+function coop8_rose_doll_out(was, node)
+    if not was or not was:find("InteractCheck$") then return nil end
+    return (node == "DisAppear" or node == "CorrectDoll" or tostring(node):find("Release$")) and was or nil
+end
+function coop8_rose_doll_take(node, left, since)
+    if node == nil then return "wait" end
+    if node == left then return "out" end
+    return since < DOLL_WAIT and "wait" or nil
+end
+-- its place is freed with it (the game does that as it is taken; the word for the slot only comes from the player who put it in)
+function coop8_rose_doll_free(left, doll, place) return left:find("^DollSetPoint") ~= nil and tostring(place):find("^" .. doll .. "%a") ~= nil end
+R.doll_was, R.doll_want, R.doll_t = {}, {}, -100
+coop8_world_jump_listeners.rose_doll = function() if coop8_rose_gen == GEN then R.doll_was, R.doll_want = {}, {} end end
+coop8_world_forget.rose_doll = function(whose)
+    if coop8_rose_gen ~= GEN then return end
+    if whose == "mine" then R.doll_was = {} else R.doll_want = {} end
+end
+local function dolls_now(scene)                       -- "<puzzle>/<doll>" -> its tree, the state it is in
+    local out = {}
+    for i = 0, 2 do
+        local pz = safe(scene.call, scene, "findGameObject(System.String)", "Ch10_DioramaPuzzle_0" .. i)
+        local c, places, all = pz and pz:call("get_Transform"):call("get_Child"), {}, nil
+        while c do
+            local n = c:call("get_GameObject"):call("get_Name")
+            if n == "Doll" then all = c elseif n:find("^DollSetPoint%d") then places[n] = c:call("get_GameObject") end
+            c = c:call("get_Next")
+        end
+        local d = all and all:call("get_Child")
+        while d do
+            local go = d:call("get_GameObject")
+            local bt = safe(go.call, go, "getComponent(System.Type)", sdk.typeof("via.behaviortree.BehaviorTree"))
+            if bt and (safe(bt.call, bt, "getTreeCount") or 0) > 0 then
+                out["0" .. i .. "/" .. go:call("get_Name")] = { bt = bt, node = safe(bt.call, bt, "getCurrentNodeName", 0), places = places }
+            end
+            d = d:call("get_Next")
+        end
+    end
+    return out
+end
+local function doll_place_free(id, d, left)
+    local go = d.places[left:match("^DollSetPoint%d%d") or ""]
+    local bt = go and safe(go.call, go, "getComponent(System.Type)", sdk.typeof("via.behaviortree.BehaviorTree"))
+    if not bt or not coop8_rose_doll_free(left, id:match("Doll%d%d"), safe(bt.call, bt, "getCurrentNodeName", 0)) then return "-" end
+    return tostring(pcall(bt.call, bt, "setCurrentNode(System.String, System.UInt32, via.behaviortree.SetNodeInfo)", "InteractOn", 0, nil))
+end
+local function doll_step(now, ready)
+    if not R.ch10 or not ready then return end
+    if not (coop8_in_play and coop8_in_play()) then R.doll_was = {} return end
+    if math.abs(now - R.doll_t) < ALTAR_EVERY or R.doll_t > now and R.doll_t - now < DOLL_FAR then return end
+    R.doll_t = now
+    if not tostring(coop8_current_chapter()):find("^Chapter10_2") then return end
+    local scene = sdk.call_native_func(sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene")
+    local all = dolls_now(scene)
+    if next(all) == nil then R.doll_t = now + DOLL_FAR - ALTAR_EVERY return end
+    for id, d in pairs(all) do
+        local w = R.doll_want[id]
+        if w then
+            w.t = w.t or now
+            local what = coop8_rose_doll_take(d.node, w.left, now - w.t)
+            if what == "out" then
+                local ok = pcall(d.bt.call, d.bt, "setCurrentNode(System.String, System.UInt32, via.behaviortree.SetNodeInfo)", "DisAppear", 0, nil)
+                if ok then mark_saved(d.bt, "DisAppear") d.node = "DisAppear" R.doll_was[id] = nil end
+                log("doll " .. id .. ": the friend took it out of " .. w.left .. ", ok=" .. tostring(ok) .. ", its place free: " .. doll_place_free(id, d, w.left))
+            end
+            if what ~= "wait" then R.doll_want[id] = nil end
+        end
+        local left = coop8_rose_doll_out(R.doll_was[id], d.node)
+        if left and coop8_send_event then
+            coop8_send_event("doll " .. id .. " " .. left)
+            log("doll " .. id .. ": taken out of " .. left .. " here, told the friend")
+        end
+        R.doll_was[id] = d.node
+    end
+end
 local function mold_step(now)
     if now - R.mold_t < MOLD_EVERY and now >= R.mold_t then return end
     R.mold_t = now
@@ -431,7 +511,7 @@ local function mold_step(now)
         if w and (now - w > MOLD_WAIT or (ready and coop8_rose_mold_spread(c, "a friend's, waited for it"))) then R.mold_wait[k] = nil end
     end
 end
-if coop8_ev_words then coop8_ev_words(coop8_ev_any, "mold altar") end
+if coop8_ev_words then coop8_ev_words(coop8_ev_any, "mold altar doll") end
 coop8_resync_providers = coop8_resync_providers or {}
 coop8_resync_providers[#coop8_resync_providers + 1] = function()
     if coop8_rose_gen ~= GEN then return nil end
@@ -443,6 +523,8 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
     if coop8_rose_gen ~= GEN then return end
     local a = tostring(text):match("^altar (.+)$")
     if a then R.altar_want = coop8_rose_altar_merge(R.altar_want, a) return end
+    local id, left = tostring(text):match("^doll (0[012]/Doll%d%d) (%w+InteractCheck)$")
+    if id then R.doll_want[id] = { left = left } return end
     local k = tostring(text):match("^mold (%x+)$")
     if not k then return end
     local c = mold_now()[k]
@@ -452,6 +534,8 @@ re.on_frame(function()
     if coop8_rose_gen ~= GEN then return end
     pcall(mold_step, os.clock())
     pcall(altar_step, os.clock(), R.ready == true)
+    local ok, err = pcall(doll_step, os.clock(), R.ready == true)
+    if not ok and R.doll_err ~= err then R.doll_err = err log("doll: " .. tostring(err)) end
 end)
 local step_t = -100
 re.on_frame(function()

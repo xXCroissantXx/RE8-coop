@@ -7,7 +7,7 @@ local function node(g) local bt = g and g:call("getComponent(System.Type)", sdk.
 for _, c in ipairs(coop8_elements(sc:call("findComponents(System.Type)", sdk.typeof("app.PropsElevatorControllerParam"))) or {}) do pcall(function()
     local p = c:call("get_GameObject"):call("get_Transform"):call("get_Position")
     local key = string.format("%s@%.1f,%.1f,%.1f", c:call("get_GameObject"):call("get_Name"), p.x, p.y, p.z)
-    local car = c:get_field("ElvGameObject"):call("get_Transform"):call("get_Position")
+    local car = (c:get_field("ElvGameObject") or c:get_field("InnerDoorGameObject")):call("get_Transform"):call("get_Position")
     local u = {}
     for _, d in ipairs(coop8_elements(c:get_field("PropsElevatorDestRefUnitList"))) do
         local n, i, o = d:get_field("DestFsmName"), d:get_field("InnerSwitchInteractGameObject"), d:get_field("OuterSwitchInteractGameObject")

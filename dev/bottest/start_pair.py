@@ -30,6 +30,8 @@ STEAM_APP = "steam://rungameid/1196590"
 # alone (its own link stays on 27970 / 27971, these use 27973 / 27974)
 COPIES = {"A": {"dir": v8bots.TEST_GAME2, "port": 27973, "peer": 27974},
           "B": {"dir": v8bots.TEST_GAME, "port": 27974, "peer": 27973}}
+if v8bots.PAIR2:
+    COPIES["A"].update(port=27977, peer=27978); COPIES["B"].update(port=27978, peer=27977)
 if "C" in v8bots.COPIES:                   # three games (COOP8_THREE): A is friend 1 of both others
     COPIES["A"]["more"], COPIES["B"]["more"] = [27975], [27975]
     COPIES["C"] = {"dir": v8bots.COPIES["C"], "port": 27975, "peer": 27973, "more": [27974]}
@@ -40,7 +42,7 @@ if "D" in v8bots.COPIES:                   # four (COOP8_FOUR)
         COPIES[_c]["more"] = COPIES[_c]["more"] + [27976]
     COPIES["D"] = {"dir": v8bots.COPIES["D"], "port": 27976, "peer": 27973, "more": [27974, 27975]}
 IDLE_NEEDED = 60.0
-SAVES_BEFORE = os.path.join(HERE, "saves_before.json")
+SAVES_BEFORE = os.path.join(HERE, "saves_before2.json" if v8bots.PAIR2 else "saves_before.json")
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -161,6 +163,7 @@ def prepare(only=None):
                     os.path.join(PROJECT, "reframework", "autorun", "coop8_areas.lua"),
                     os.path.join(PROJECT, "reframework", "autorun", "coop8_press.lua"),
                     os.path.join(PROJECT, "reframework", "autorun", "coop8_tough.lua"),
+                    os.path.join(PROJECT, "reframework", "autorun", "coop8_hide.lua"),
                     os.path.join(PROJECT, "reframework", "autorun", "coop8_results.lua"),
                     os.path.join(PROJECT, "reframework", "autorun", "coop8_vote.lua"),
                     os.path.join(PROJECT, "reframework", "autorun", "coop8_badges.lua"),
@@ -175,6 +178,7 @@ def prepare(only=None):
                     os.path.join(PROJECT, "reframework", "autorun", "coop8_mercs.lua"),
                     os.path.join(PROJECT, "reframework", "autorun", "coop8_lift.lua"),
                     os.path.join(PROJECT, "reframework", "autorun", "coop8_rocket.lua"),
+                    os.path.join(PROJECT, "reframework", "autorun", "coop8_blast.lua"),
                     os.path.join(PROJECT, "reframework", "autorun", "coop8_kit.lua"),
                     os.path.join(PROJECT, "reframework", "autorun", "coop8_marker.lua"),
                     os.path.join(PROJECT, "reframework", "autorun", "coop8_pace.lua"),

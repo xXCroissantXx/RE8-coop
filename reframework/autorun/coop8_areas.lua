@@ -12,6 +12,7 @@
 -- Not shared: requests by a player's place or for one player only (the bridges, the Duke's talk); they don't come from the story's action.
 -- Pure:
 --   coop8_areas_room(st, see, now)            -> "ask" for the friend's room, "end" the asking, or nil (st: kept between looks)
+--   coop8_areas_beside(me, drawn, told)       -> is that friend beside us
 --   coop8_areas_hear(s, key, kind, slot, now) -> what to ask for now, or nil (kept in s.off; s.ours: our own story's last word on each)
 --   coop8_areas_hold(s, ch, key, kind, slot)  -> kept for that chapter; coop8_areas_arrive(s, ch, now) -> what to ask for as we come there
 --   coop8_areas_chapter(s, read)              -> true as the chapter changes (s.chapter); another one counts when read twice
@@ -67,6 +68,12 @@ function coop8_areas_room(st, see, now)
     if now - st.t < 0.5 then return nil end
     st.t, st.asked, st.asked_t = nil, see.room, now
     return "ask"
+end
+-- me: our place; drawn: their body here ({x,y,z}); told: their game's word ({px,py,pz}). In a scene of theirs the body is hidden, and our player, moved to
+-- them for it, waited 8 s in nothing: their room wasn't asked for (bots 2026-12-30)
+function coop8_areas_beside(me, drawn, told)
+    local f = drawn or told and { x = told.px, y = told.py, z = told.pz }
+    return f ~= nil and f.x ~= nil and (me.x - f.x) ^ 2 + (me.z - f.z) ^ 2 <= 64 and math.abs(me.y - f.y) <= 2.5
 end
 -- (kept over a reload of this script; a new chapter starts anew)
 coop8_areas = coop8_areas or { ours = {}, off = {}, q = {}, applied = 0 }
@@ -165,8 +172,9 @@ local function room_look(now)
     if M.room_st.asked then see.here = room_here(M.room_st.asked)
     elseif coop8_each_friend and coop8_ghost_where then
         coop8_each_friend(function()
-            local f, room = coop8_ghost_where(), M.rooms[coop8_slot or 1]
-            if see.near or not f or not room or (p.x - f.x) ^ 2 + (p.z - f.z) ^ 2 > 64 or math.abs(p.y - f.y) > 2.5 then return end
+            local slot = coop8_slot or 1
+            local room = M.rooms[slot]
+            if see.near or not room or not coop8_areas_beside(p, coop8_ghost_where(), coop8_friend_pos and coop8_friend_pos(now, slot)) then return end
             see.near, see.room, see.here = true, room, room_here(room)
         end)
     end

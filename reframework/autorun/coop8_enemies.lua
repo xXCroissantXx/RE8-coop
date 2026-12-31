@@ -248,6 +248,15 @@ local E = coop8_enemies
 -- What the other scripts keep of a world, dropped with it (review 2026-12-21): coop8_world_forget[name] = function(whose),
 -- "mine" for what they remember of our own world, "theirs" for the friend's changes waiting here. Called below.
 coop8_world_forget = coop8_world_forget or {}
+-- coop8_world_gone_listeners[name] = function(kind): our world goes now, by a Restart too ("retry": what stays done is kept then, but what goes
+-- both ways or is counted starts afresh). At the scene change, and once more a little later.
+coop8_world_gone_listeners = coop8_world_gone_listeners or {}
+local function world_gone(kind)
+    for name, f in pairs(coop8_world_gone_listeners) do
+        local ok, err = pcall(f, kind)
+        if not ok and log then pcall(log.info, "[coop8_enemies] world gone " .. tostring(name) .. ": " .. tostring(err)) end
+    end
+end
 local function forget_world(whose)
     for name, f in pairs(coop8_world_forget) do
         local ok, err = pcall(f, whose)
@@ -305,7 +314,7 @@ E.own, E.asg, E.heard = prev_E and prev_E.own or {}, prev_E and prev_E.asg or {}
 E.LACK_S, E.SILENT_S = 10.0, 2.5
 if coop8_slot_fields then coop8_slot_fields("enemies", E, { "friend_down_t" }, function() return {} end) end
 if coop8_ev_words then
-    coop8_ev_words(coop8_ev_any, "espawn edone ekill ehp ehd ehn edown estab efinal epart")
+    coop8_ev_words(coop8_ev_any, "espawn edone ekill ehp ehd ehn edown estab efinal epart eworld")
     coop8_ev_words(coop8_ev_host, "eaggro ebody")
 end
 local function many() return coop8_many_friends ~= nil and coop8_many_friends() end
@@ -1146,7 +1155,15 @@ local function forget_grab(e)
     for _, h in ipairs(hs) do st:call("removePlayingGrappleEventSelf(System.UInt32)", h) end
     return #hs
 end
-E.rescue = {}          -- enemy id -> { why, forget }: a grab to end at the next UpdateBehavior
+-- An enemy's own half of a grab, all of it: off its list, its scene ended, its actions afresh. On the game's update only.
+local function end_half(e)
+    local n, ended = forget_grab(e), false
+    local c = e.go:call("getComponent(System.Type)", sdk.typeof("app.EventActionController"))
+    if c and c:call("isActive") == true then ended = pcall(c.call, c, "endForceActiveTask") end
+    e.up:call("get_actionUpdater"):call("restart")
+    return n, ended
+end
+E.rescue = {}          -- enemy id -> { why, forget, hard }: a grab to end at the next UpdateBehavior
 local function rescue_check(e)
     if not coop8_enemies_rescue_kind(e.id) or E.puppets[e.id] or (coop8_revive and coop8_revive.downed) then return end
     local me = player()
@@ -1163,7 +1180,15 @@ re.on_application_entry("UpdateBehavior", function()
         local ok, err = pcall(function()
             if not validate(os.clock()) then return end
             local e = E.tracked[id]
-            if e and r.forget then
+            if e and r.lift then
+                local n, ended = end_half(e)                -- (its scene played on: it stood there for good, run by both games)
+                local mc = e.go:call("getComponent(System.Type)", sdk.typeof("app.MoveController"))
+                mc:call("warp(via.vec3, via.Quaternion)", Vector3f.new(r.lift.x, r.lift.y, r.lift.z), e.go:call("get_Transform"):call("get_Rotation"))
+                log("its grab ended under the floor, up again (" .. n .. " off its list, its scene's half ended " .. tostring(ended) .. "): " .. id)
+            elseif e and r.hard then                     -- (the grab's own end did nothing: every part of it, from the enemy's side)
+                local n, ended = end_half(e)
+                log(tostring(r.why) .. " (made to: " .. n .. " off its list, its scene's half ended " .. tostring(ended) .. "): " .. id)
+            elseif e and r.forget then
                 log("its grab is long over, " .. forget_grab(e) .. " taken off its list: " .. id)
             elseif e and coop8_enemies_end_grab(e.go) then
                 log(r.why or ("the friend hit " .. id .. ", which held us: it lets go"))
@@ -1190,6 +1215,55 @@ function E.in_own_grab(e)
     local st = th and th:get_field("CharacterStatus")
     return st ~= nil and st:call("get_isInGrappleEventSelf") == true
 end
+-- Rose's enemies drag her into the floor in their killing grab and go down with her (a mannequin stayed 2.4 m under it, bots 2026-12-30). Not a
+-- lycan, whose grab may well end lower than it began. Pure.
+function coop8_enemies_sinks(id) return tostring(id):find("/em1[45]%d%d") ~= nil end
+-- So it goes back to where it was BACK_FAR off, on its own way there: ground it stood on, and room for the friend to come (put up on the spot,
+-- it had the one who was down again within a second). trail: where it has been, the oldest first, p: where it is now
+--   -> a place of the trail, or nil: it isn't under the floor (straight down from there, steeper than any stairs it came down). now: also if it was in the last seconds (a copy is drawn up again on the
+-- friend's word while its body is still below: it came out there once it ran here). Pure.
+local BACK_FAR, SUNK_AGO = 4.0, 3.0
+function coop8_enemies_back_to(trail, p, now)
+    local function sunk(q)
+        for _, t in ipairs(trail) do
+            if coop8_revive_sunk(q, t) and (t.y - q.y) ^ 2 > (t.x - q.x) ^ 2 + (t.z - q.z) ^ 2 then return true end
+        end
+        return false
+    end
+    if not sunk(p) then
+        local was = nil
+        for i = #trail, 1, -1 do
+            local t = trail[i]
+            if not now or not t.t or now - t.t > SUNK_AGO then break end
+            if sunk(t) then was = t break end
+        end
+        if not was then return nil end
+        p = was
+    end
+    for i = #trail, 1, -1 do
+        if (trail[i].x - p.x) ^ 2 + (trail[i].z - p.z) ^ 2 >= BACK_FAR ^ 2 then return trail[i] end
+    end
+    return trail[1]
+end
+-- It leaves its victim (the grab over here, or taken over from a friend who is down): back, at the next update.
+function E.sink_back(id, e)
+    if not coop8_enemies_sinks(id) or not e.trail or not coop8_revive_sunk then return end
+    local p = e.go:call("get_Transform"):call("get_Position")
+    local to = coop8_enemies_back_to(e.trail, p, E.puppets[id] and os.clock() or nil)
+    if to then E.rescue[id], e.trail = { lift = to }, { to } end
+end
+local function sink_look(id, e, in_grab)
+    if not coop8_enemies_sinks(id) then return end
+    if in_grab then e.sink_in = true return end
+    if e.sink_in then e.sink_in = nil E.sink_back(id, e) end
+    if E.rescue[id] then return end
+    local p, l = e.go:call("get_Transform"):call("get_Position"), e.trail or {}
+    local n = l[#l]
+    if not n or (n.x - p.x) ^ 2 + (n.y - p.y) ^ 2 + (n.z - p.z) ^ 2 > 0.25 then l[#l + 1] = { x = p.x, y = p.y, z = p.z } end
+    l[#l].t = os.clock()                               -- (last there)
+    if #l > 40 then table.remove(l, 1) end
+    e.trail = l
+end
 local function grab_look(id, e, now)
     if e.dead or e.grab_look and now - e.grab_look < 0.2 and now >= e.grab_look then return end
     e.grab_look = now
@@ -1197,6 +1271,7 @@ local function grab_look(id, e, now)
     E.final_look(id, e)
     E.part_look(id, e)
     local ok, on = pcall(E.in_own_grab, e)
+    pcall(sink_look, id, e, ok and on)
     if not ok or not on then e.grab_t, e.grab_copy, e.cut_n = nil, nil, nil return end
     e.grab_copy = e.grab_copy or E.puppets[id] ~= nil
     local me = player()
@@ -1443,6 +1518,23 @@ end
 -- Not at the very moment it is taken back: its AI, just switched on, never saw such an end, and it stood on with its move over (bots
 -- 2026-12-23, twice of twice). Pure.
 function coop8_enemies_move_grace(since, now) return now - since >= 0.5 end
+-- A move ended here that is still there: the baby's walk (em1380) refuses a second walk after itself, and the game never ends a walk, only
+-- replaces it. Its AI asked for the walk every frame and it stood on for good (bots 2026-12-30). Its actions start afresh then. Pure.
+function coop8_enemies_move_refused(ended, held, dead, since, now)
+    if since == nil or ended ~= true or held == true or dead == true or now < since then return nil end
+    return now - since > 0.5 and "afresh" or "wait"
+end
+-- And an attack whose clip loops, taken back in the middle: it neither has the wrong clip nor comes to its end. Rose's last boss (em1900) hung
+-- in her spirit balls with 1 health, her finale never came: nobody could go on (bots 2026-12-30). Still in that very attack (active, its own
+-- timer, runs since before we took her) 10 s on, without having gone anywhere: over. Only she and Miranda (em1320), who has the same attacks:
+-- others stand still for longer on purpose (the Executioner is under the ground for 30 s, the baby searches a room). Pure.
+local LONG_WHO, LONG_WHAT, LONG_NOT = { "/em1900", "/em1320" }, { "Attack", "Shoot", "SpiritBall" }, { "Final", "Grapple", "Event", "Down", "Tower" }
+local function has_one(name, words) for _, w in ipairs(words) do if name:find(w, 1, true) then return true end end return false end
+function coop8_enemies_move_long(s)
+    if s.ended or s.held or s.dead or s.idle or not s.active or not s.back then return false end
+    if not has_one(s.id, LONG_WHO) or not has_one(s.name, LONG_WHAT) or has_one(s.name, LONG_NOT) then return false end
+    return s.back > 10.0 and s.active >= s.back and (s.moved or 99) < 1.0
+end
 local function own_move(e)
     local a = e.up:call("get_actionUpdater")
     a = a and a:get_field("CurrentAction")
@@ -1460,13 +1552,14 @@ local function end_move(e, a)
     local th = e.up:call("get_think")
     if th then sdk.find_type_definition("app.ThinkBase"):get_method("restart"):call(th) end
     E.move.stale = (E.move.stale or 0) + 1
+    e.watch = { info = a:get_field("CurrentActionInfo"):get_address(), over = os.clock() }
     log("its own move here is over (" .. a:get_type_definition():get_full_name() .. "): " .. tostring(e.id))
 end
 local function end_stale_move(e)          -- (looked at by watch_move, half a second on)
     e.watch = nil
     local ok, err = pcall(function()
         local a, info = own_move(e)
-        if a then e.watch = { info = info:get_address(), back = os.clock() } end
+        if a then e.watch = { info = info:get_address(), back = os.clock(), since = os.clock(), at = e.go:call("get_Transform"):call("get_Position"), gone = 0 } end
     end)
     if not ok and (not coop8_err_new or coop8_err_new("enemy move", err)) then log("its move: " .. tostring(err)) end
 end
@@ -1477,6 +1570,15 @@ local function watch_move(id, e, now, dead)
     local ok, err = pcall(function()
         local a, info, l = own_move(e)
         if not a or info:get_address() ~= w.info then e.watch = nil return end      -- (its next move: all well)
+        if w.over then
+            local act = coop8_enemies_move_refused(a:get_field("IsActionEnd"), l:call("get_Jacked"), e.dc:call("get_isDead"), w.over, now)
+            if act ~= "wait" then e.watch = nil end
+            if act == "afresh" then
+                e.up:call("get_actionUpdater"):call("restart")
+                log("it stood on in it, its actions start afresh: " .. tostring(id))
+            end
+            return
+        end
         if w.back then
             w.back = nil
             local n = l:call("get_HighestWeightMotionNode")
@@ -1487,7 +1589,13 @@ local function watch_move(id, e, now, dead)
         end
         local act = coop8_enemies_move_over(a:get_field("IsActionEnd"), l:call("get_Jacked"), l:call("get_Frame"), l:call("get_EndFrame"), w.t, now)
         w.t = act == "wait" and (w.t or now) or nil
-        if act == "end" then e.watch = nil end_move(e, a) end
+        if act == "end" then e.watch = nil end_move(e, a) return end
+        local p = e.go:call("get_Transform"):call("get_Position")
+        w.gone = math.max(w.gone, dist(p, w.at))
+        if coop8_enemies_move_long({ id = tostring(e.id), name = a:get_type_definition():get_name(), active = a:get_field("ActiveTimer"), back = now - w.since, moved = w.gone,
+            idle = a:call("get_isIdleAction"), held = l:call("get_Jacked"), dead = e.dc:call("get_isDead"), ended = a:get_field("IsActionEnd") }) then
+            e.watch = nil end_move(e, a)
+        end
     end)
     if not ok then e.watch = nil if not coop8_err_new or coop8_err_new("enemy move", err) then log("its move: " .. tostring(err)) end end
 end
@@ -1930,7 +2038,7 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text, from)
             if e.fin_theirs == (from or 1) then e.fin_theirs = nil end
         end
     end
-    if many() and is_host() and (text:find("^eworld ") or text:find("^eundo ")) then return end
+    if many() and (is_host() or (from or 1) ~= 1) and (text:find("^eworld ") or text:find("^eundo ")) then return end      -- (a guest's first friend is the host)
     local rk = text:match("^erank (%d+)$")
     if rk then
         local was_host = is_host()
@@ -2246,6 +2354,26 @@ give_root_back = function(pp)                -- (declared above drop)
         pp.root = nil
     end
 end
+-- A copy is drawn where the friend's lines have it, but its capsule goes there on foot: a move across a wall or a door still shut here (the
+-- baby, bots 2026-12-30) left it behind, up to 14 m, and as our game took the enemy over it snapped back to it - far off again, it went
+-- straight back to the friend's game, and a boss then stays there 10 s: the baby walked past a player in the open. So it's brought along
+-- first. Pure: s = { gap = m between the two, y, cy = their heights, dead, held = a scene or a grab moves it }
+function coop8_enemies_body_left(s)
+    if s.dead or s.held or not s.gap or s.gap < 0.6 then return false end
+    return not coop8_enemies_pool(s.y) and not (s.cy and coop8_enemies_pool(s.cy))
+end
+local function bring_body(e)
+    local tr = e.go:call("get_Transform")
+    local cc = e.go:call("getComponent(System.Type)", sdk.typeof("via.physics.CharacterController"))
+    local p, q = tr:call("get_Position"), cc and cc:call("get_Position")
+    if not q or not e.mc then return end
+    local l0 = layer0(e.go)
+    local gap = ((p.x - q.x) ^ 2 + (p.y - q.y) ^ 2 + (p.z - q.z) ^ 2) ^ 0.5
+    if not coop8_enemies_body_left({ gap = gap, y = p.y, cy = q.y, dead = e.dead, held = l0 ~= nil and l0:call("get_Jacked") == true }) then return end
+    e.mc:call("warp(via.vec3, via.Quaternion)", Vector3f.new(p.x, p.y, p.z), tr:call("get_Rotation"))
+    E.move.brought = (E.move.brought or 0) + 1
+    log(string.format("its body was left %.1f m behind, brought along: %s", gap, tostring(e.id)))
+end
 -- Only for an enemy confirmed this frame (validate): its AI back on.
 release = function(id, why)                 -- (declared above drop)
     local pp = E.puppets[id]
@@ -2256,6 +2384,8 @@ release = function(id, why)                 -- (declared above drop)
     if e and e == pp.e then
         e.side_t = os.clock()
         let_go_layers(pp, e.go)
+        local ok, err = pcall(bring_body, e)
+        if not ok and (not coop8_err_new or coop8_err_new("enemy body", err)) then log("its body: " .. tostring(err)) end
         local th = safe(e.up.call, e.up, "get_think")
         if th then pcall(th.call, th, "requestThinkOn(System.Object)", e.up) end
         end_stale_move(e)
@@ -2555,6 +2685,8 @@ local function on_snapshot(lines, t_friend, now)
                 local out_here = p and not coop8_enemies_pool(p.y)
                 local d_me = out_here and dist(p, mp) or 1e9
                 local d_friend = f[12]
+                local stay = false                     -- (the baby and a player hidden from it: coop8_hide.lua)
+                if coop8_hide_seeks and coop8_hide_seeks(id) then d_me, d_friend, stay = coop8_hide_dists(d_me, d_friend, coop8_hide_we(), coop8_hide_they()) end
                 local pp = E.puppets[id]
                 local turn = E.line_turn(id, pp and pp.e == e and pp or nil, slot, now)
                 if not turn then                                         -- (another friend's game runs it)
@@ -2565,9 +2697,10 @@ local function on_snapshot(lines, t_friend, now)
                     if coop8_enemies_aggro_active(E.aggro[id], now, false) then take = false end     -- (it goes for the friend)
                     if rule == "take" and not e.dead then take = out_here == true and pp.ep_buf == nil      -- (held: their grab plays out there)
                     elseif rule == "follow" then take = false
-                    elseif take and not E.may_change(id, e, now) then take = false end
+                    elseif take and (stay or not E.may_change(id, e, now)) then take = false end
                     if E.side(e) then take = false end                   -- (it stays there, down or not)
                     if many() then take = false end                      -- (the host says when: E.own_pass)
+                    if take and rule == "take" then pcall(E.sink_back, id, e) end
                     if take then release(id, rule == "take" and "the friend is down" or "we are clearly nearer")      -- the friend then follows ours
                     else
                         -- dead there and not here (its "ekill" lost or not applied): it dies here too, its death played
@@ -2639,13 +2772,14 @@ function E.assign_all(now, seen)
     local players = {}
     local me = player()
     local mp = seen and me and (coop8_in_play == nil or coop8_in_play()) and pos_of(me) or nil
-    if mp then players[0] = { x = mp.x, y = mp.y, z = mp.z, down = coop8_revive ~= nil and coop8_revive.downed == true } end
+    if mp then players[0] = { x = mp.x, y = mp.y, z = mp.z, down = coop8_revive ~= nil and coop8_revive.downed == true, hid = coop8_hide_we_lost ~= nil and coop8_hide_we_lost() } end
     for _, f in ipairs(coop8_friends_here(now)) do
         local was = coop8_use(f.k)
         local apart = coop8_join_state and coop8_join_state.friend_apart == true
         local down = coop8_enemies_friend_down(E.friend_down_t, os.clock())
+        local hid = coop8_hide_they ~= nil and coop8_hide_they()
         coop8_use(was)
-        if not apart then players[f.k] = { x = f.s.px, y = f.s.py, z = f.s.pz, down = down } end
+        if not apart then players[f.k] = { x = f.s.px, y = f.s.py, z = f.s.pz, down = down, hid = hid } end
     end
     local at = {}
     for id, h in pairs(E.heard) do
@@ -2683,6 +2817,10 @@ function E.assign_all(now, seen)
             end
             local r = E.asg[id] or {}
             E.asg[id] = r
+            if coop8_hide_seeks and coop8_hide_seeks(id) then
+                for k, q in pairs(ps) do q.hid = players[k].hid end
+                coop8_hide_players(ps, r.cur, r.lacks)
+            end
             r.seen = now
             if coop8_enemies_assign(r, ps, now) then
                 if te then te.side_t = now end               -- (also from one guest to another: may_change counts from here)
@@ -2710,6 +2848,7 @@ function E.own_pass(now)
     for id, pp in pairs(E.puppets) do
         local e = E.tracked[id]
         if e and pp.e == e and not e.dead and E.runner(id) == 0 then
+            pcall(E.sink_back, id, e)                    -- (as for two: under the floor with the one who is down)
             release(id, "it is ours to run")
             if e.hit_t and now - e.hit_t < 3 then e.provoke_t = now + 0.15 end          -- (as an aggro hit's, see poll)
         end
@@ -3085,7 +3224,9 @@ local function tell_world_restart(now)
             forget_world("theirs")
         end
         -- (again a little later: a look at the old world's props can still come in between)
-        if mine then forget_world("mine") E.forget_t = now + 0.6 end
+        world_gone(j.kind)
+        if mine then forget_world("mine") end
+        E.forget_t, E.forget_mine, E.forget_kind = now + 0.6, mine, j.kind
         log("our world restarts (" .. j.kind .. "): the friend's game forgets what it kept of our old one"
             .. (j.kind == "retry" and (", but the kills and finishes waiting there (" .. n .. " of ours looked at again once we're in play)") or ""))
     elseif now - j.t > JUMP_FOR then
@@ -3096,7 +3237,11 @@ end
 re.on_frame(function()
     if coop8_enemies_gen ~= GEN then return end
     local now = os.clock()
-    if E.forget_t and (now >= E.forget_t or now < E.forget_t - 1) then E.forget_t = nil forget_world("mine") end
+    if E.forget_t and (now >= E.forget_t or now < E.forget_t - 1) then
+        E.forget_t = nil
+        world_gone(E.forget_kind)
+        if E.forget_mine then forget_world("mine") end
+    end
     if E.jump then
         local ok, err = pcall(tell_world_restart, now)
         if not ok then E.jump = nil log("world restart error: " .. tostring(err)) end

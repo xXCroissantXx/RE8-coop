@@ -15,6 +15,7 @@ sdk, re, log, imgui, json, fs, draw, Vector3f, Quaternion = stub(), stub(), stub
 sdk.get_managed_singleton = function(n) return n == "app.EventSystemApp" and stub() or nil end
 sdk.get_native_singleton = function() return nil end
 json.load_file = function() return nil end
+RT_FRAMES = {} re.on_frame = function(f) RT_FRAMES[#RT_FRAMES + 1] = f end      -- (a test can run the scripts' frames)
 ''')
 def run(path):
     L.globals()["SRC"] = open(path, encoding="utf-8-sig", newline="").read()
@@ -26,5 +27,5 @@ for s in sys.argv[1].split(","):
 bad = 0
 for t in sys.argv[2:]:
     r = run(f"{here}/bottest/snip/{t}.lua"); b = "FAIL" in r; bad += b
-    print(t, "\n".join(x for x in r.split("\n") if "FAIL" in x) if b else r.split("\n")[0])
+    print(t, "\n".join(x for x in r.split("\n") if "FAIL" in x or "BAD" in x) if b else r.split("\n")[0])
 sys.exit(1 if bad else 0)

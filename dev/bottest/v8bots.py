@@ -22,6 +22,9 @@ TEST_GAME2 = r"C:\RE8-coop-test2"
 if os.environ.get("COOP8_PACK"):             # the split-screen launcher's own two copies (split_pack.py)
     TEST_GAME2 = r"C:\RE8-split-test\Resident Evil Village BIOHAZARD VILLAGE"      # (player 1's own game, and player 2's copy)
     TEST_GAME = TEST_GAME2 + " - split screen player 2"
+PAIR2 = bool(os.environ.get("COOP8_PAIR2"))      # a second pair of its own at the same time (2026-12-29): copies 3 and 4 stand in for A and B, linked to each other only
+if PAIR2:
+    TEST_GAME2, TEST_GAME = r"C:\RE8-coop-test3", r"C:\RE8-coop-test4"
 COPIES = {"A": TEST_GAME2, "B": TEST_GAME}
 if os.environ.get("COOP8_THREE") or os.environ.get("COOP8_FOUR"):          # a third game (2026-12-22, parties of up to 4: three.sh)
     COPIES["C"] = r"C:\RE8-coop-test3"

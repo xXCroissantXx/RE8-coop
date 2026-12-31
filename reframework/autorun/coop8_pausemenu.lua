@@ -702,6 +702,180 @@ if not coop8_nopause_bg_hooked then
     end
     log("no pause for a minimised window in co-op: hook " .. tostring(coop8_nopause_bg_hooked == true))
 end
+-- An enemy asked for while our game counts itself as paused (the bag, a menu, a close-up) waits at its spawn point, its body in hand and
+-- switched off (state SpawnWait, app.Spawn.SpawnInfo.IsCheckPause), though the world goes on here and it comes out in the friend's game. One that
+-- a scene brings out missed its moment and was never switched on: Miranda wasn't there at all in one of two games (bots 2026-12-30, owner: "not
+-- synced at all"). So with a friend linked it doesn't wait for our pause: the check is dropped as it is asked for, and it comes out one update
+-- later. A System pause holds it as ever, and so does a room being loaded (type 1 for a moment, no screen up; the save screen has that type
+-- too). Pure: bits: PauseProxy's request bits, screen: a page or the bag is up -> is it let out?
+local function screen_up()
+    local gm = sdk.get_managed_singleton("app.GUIManager")
+    return gm:call("isExclusiveMode") == true or gm:call("isShowingGUIInventory") == true
+end
+local LOAD_BIT = 2
+function coop8_nopause_spawn(bits, linked, screen)
+    if linked ~= true or math.type(bits) ~= "integer" then return false end
+    if (bits & LOAD_BIT) ~= 0 and not screen then return false end
+    return (bits & INGAME_BITS) ~= 0 and (bits & ~INGAME_BITS) == 0
+end
+function coop8_nopause_spawn_asked(info)
+    if info:get_field("IsCheckPause") ~= true or not coop8_nopause_on() then return end
+    local bits = sdk.find_type_definition("app.PauseProxy"):get_method("get_pauseRequestBits"):call(nil)
+    if not coop8_nopause_spawn(bits, true, screen_up()) then return end
+    info:set_field("IsCheckPause", false)
+    coop8_nopause.spawns = (coop8_nopause.spawns or 0) + 1
+    if coop8_nopause.spawns <= 40 then log("comes out though a menu of ours is open: " .. tostring(info:call("get_GameObject"):call("get_Name"))) end
+end
+if not coop8_nopause_spawn_hooked then
+    local sd = sdk.find_type_definition("app.Spawn.SpawnInfo")
+    local m = sd and sd:get_method("spawnAwakeInstance")
+    if m then
+        coop8_nopause_spawn_hooked = true
+        local asked = {}                             -- (the calls under way, innermost last)
+        sdk.hook(m, function(args) asked[#asked + 1] = args[2] end, function(ret)
+            local a = table.remove(asked)
+            pcall(function() coop8_nopause_spawn_asked(sdk.to_managed_object(a)) end)
+            return ret
+        end)
+        -- one held back by something else as it was asked for, and still waiting when a menu of ours opens
+        local w = sd:get_method("spawnWaitInstance")
+        if w then sdk.hook(w, function(args) pcall(function() coop8_nopause_spawn_asked(sdk.to_managed_object(args[2])) end) end, function(ret) return ret end) end
+    end
+    log("no pause for an enemy coming out in co-op: hook " .. tostring(coop8_nopause_spawn_hooked == true))
+end
+-- Picking something up shows it close for 2 s, our game paused; the item itself ends that. Carried off in those 2 s (a story step of the
+-- friend's takes us both along), the item was switched off with its room: the close-up and the pause stayed for good, nothing could be used any
+-- more and no enemy came out (bots 2026-12-30, pick_warp.py). So one whose item is off for a second is ended here, with the game's own call; the
+-- item can be picked up again.   Pure: running: its item, screen: a page or the bag is up (an item looked at out of the bag runs, so it is left alone),
+-- off: s since it was first seen off -> "end" / "off" / nil
+local CLOSEUP_OFF = 1.0
+function coop8_nopause_closeup(linked, on, running, screen, off)
+    if not (linked and on) or running or screen then return nil end
+    return (off or 0) > CLOSEUP_OFF and "end" or "off"
+end
+function coop8_nopause_runs(go)                      -- switched off or destroyed: false
+    return coop8_alive(go) and go:call("get_Update") == true
+end
+-- The game's own end of a close-up puts the item back in its place (it hangs before the camera until then), but calls the item too, which would
+-- put it in the bag from a room that is gone: so without that call (OnEndDetailSearch, given back after). Then the manager lets go of the pause.
+local function end_closeup(im, look, go)
+    if coop8_alive(go) then
+        local back = look:get_field("OnEndDetailSearch")
+        local ok, err = pcall(function()
+            look:set_field("OnEndDetailSearch", nil)
+            look:call("EndDetailSearch", go)
+        end)
+        look:set_field("OnEndDetailSearch", back)
+        if not ok then log("close-up: the item wasn't put back: " .. tostring(err)) end
+    end
+    im:call("EndDetailSearch", false)
+end
+local close_t, close_off = 0, nil
+re.on_pre_application_entry("UpdateBehavior", function()
+    if coop8_pausemenu_gen ~= GEN then return end
+    local now = os.clock()
+    if now - close_t < 0.25 then return end
+    close_t = now
+    local ok, err = pcall(function()
+        local im = coop8_nopause_on() and sdk.get_managed_singleton("app.InteractManager")
+        local look = im and im:get_field("DetailSearchObject")     -- (NowDetailSearch says no once the item is destroyed)
+        local go = look and im:get_field("DetailSearchGameObject")
+        local act = nil
+        if look then act = coop8_nopause_closeup(true, true, coop8_nopause_runs(go), screen_up(), close_off and now - close_off) end
+        if act == "end" then
+            close_off = nil
+            end_closeup(im, look, go)
+            coop8_nopause.closeups = (coop8_nopause.closeups or 0) + 1
+            log("a close-up left open, its item is switched off: ended")
+        elseif act == "off" then close_off = close_off or now else close_off = nil end
+    end)
+    if not ok and now - (coop8_nopause.err_t or -100) > 10 then coop8_nopause.err_t = now log("close-up look error: " .. tostring(err)) end
+end)
+-- The same for the pause itself: a note (InteractFile) or an item (InteractItemGet) asks for it and only its own update lets it go. Its room
+-- switched off meanwhile, it stayed for good, though the page was closed (bots 2026-12-30, note_press.py off). The pause keeps no name, so what
+-- its call added is kept with the object; the object off or gone for a second and no screen up: that one is let go.
+-- Pure: held: its bit is still on, running: its object, screen: a page, the bag or a close-up is up, off: s since it was first seen so
+function coop8_nopause_left(linked, held, running, screen, off)
+    if not held then return "forget" end
+    if not linked or running or screen then return nil end
+    return (off or 0) > CLOSEUP_OFF and "release" or "off"
+end
+function coop8_nopause_added(before, after)          -- the in-game type (its bit's number) a call added, or nil
+    local b = after & ~before & INGAME_BITS
+    if b == 0 then return nil end
+    local i = 0
+    while (b >> i) & 1 == 0 do i = i + 1 end
+    return i
+end
+coop8_nopause_askers = coop8_nopause_askers or {}    -- { go, bit, name, off }
+local function request_bits() return sdk.find_type_definition("app.PauseProxy"):get_method("get_pauseRequestBits"):call(nil) end
+function coop8_nopause_asked(before, obj)
+    local bit = coop8_nopause_added(before, request_bits())
+    if not bit then return end
+    local go = obj:call("get_GameObject")
+    local L = coop8_nopause_askers
+    L[#L + 1] = { go = go, bit = bit, name = tostring(go:call("get_Name")), note = obj:get_type_definition():get_full_name():find("InteractFile", 1, true) ~= nil }
+end
+if not coop8_nopause_ask_hooked then
+    coop8_nopause_ask_hooked = 0
+    for _, w in ipairs({ { "app.InteractFile", "OnSuccessInteract" }, { "app.InteractItemGet", "InsertInventory" } }) do
+        local td = sdk.find_type_definition(w[1])
+        local m = td and td:get_method(w[2])
+        if m then
+            coop8_nopause_ask_hooked = coop8_nopause_ask_hooked + 1
+            local calls = {}
+            sdk.hook(m, function(args)
+                local ok, b = pcall(function() return sdk.find_type_definition("app.PauseProxy"):get_method("get_pauseRequestBits"):call(nil) end)
+                calls[#calls + 1] = { args[2], ok and b or nil }
+            end, function(ret)
+                local c = table.remove(calls)
+                if c and c[2] then pcall(function() coop8_nopause_asked(c[2], sdk.to_managed_object(c[1])) end) end
+                return ret
+            end)
+        end
+    end
+    log("a note's or an item's pause is remembered: hooks " .. tostring(coop8_nopause_ask_hooked))
+end
+local function pause_type(bit)                       -- app.PauseType.Value by its bit's number
+    for _, f in ipairs(sdk.find_type_definition("app.PauseType"):get_fields()) do
+        if f:is_static() and f:get_type():get_full_name() == "app.PauseType.Value" then
+            local v = f:get_data(nil)
+            if v and v:get_field("V") == bit then return v end
+        end
+    end
+end
+local function look_left(now)
+    local L = coop8_nopause_askers
+    if #L == 0 then return end
+    local bits, linked = request_bits(), coop8_nopause_on()
+    local screen = screen_up() or sdk.get_managed_singleton("app.InteractManager"):get_field("DetailSearchObject") ~= nil
+    for i = #L, 1, -1 do
+        local a = L[i]
+        local held = (bits & (1 << a.bit)) ~= 0
+        local running = held and coop8_nopause_runs(a.go)
+        local act = coop8_nopause_left(linked, held, running, screen, a.off and now - a.off)
+        if act == "forget" then table.remove(L, i)
+        elseif act == "off" then a.off = a.off or now
+        elseif act == "release" then
+            table.remove(L, i)
+            local v = pause_type(a.bit)
+            if v then sdk.find_type_definition("app.GlobalService"):get_method("requestReleasePause"):call(nil, v) end
+            -- (a note's page muffles the sound; the note itself would end that too)
+            if a.note then sdk.find_type_definition("app.InteractHelper"):get_method("Out_InteractFilePauseSE"):call(nil) end
+            coop8_nopause.left = (coop8_nopause.left or 0) + 1
+            log("a pause left on by " .. a.name .. ", which is switched off: let go (" .. tostring(v ~= nil) .. ")")
+        else a.off = nil end
+    end
+end
+local left_t = 0
+re.on_pre_application_entry("UpdateBehavior", function()
+    if coop8_pausemenu_gen ~= GEN then return end
+    local now = os.clock()
+    if now - left_t < 0.25 then return end
+    left_t = now
+    local ok, err = pcall(look_left, now)
+    if not ok and now - (coop8_nopause.err_t or -100) > 10 then coop8_nopause.err_t = now log("left pause look error: " .. tostring(err)) end
+end)
 -- (the hooks are installed once and call this global: a reload puts its own in place)
 function coop8_nopause_on() return coop8_join_role ~= nil and coop8_join_role() ~= nil end
 log("loaded (generation " .. GEN .. ")")

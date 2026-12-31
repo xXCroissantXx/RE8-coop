@@ -19,4 +19,6 @@ bash own_all.sh > "$O/own_all.txt" 2>&1; say own_all 8
 bash m_all.sh "$O/mercs" > /dev/null 2>&1; echo "$(date +%T) mercs:" >> "$O/summary.txt"; cat "$O/mercs/summary.txt" >> "$O/summary.txt"
 { export COOP8_THREE=1; bash three.sh | tail -2; timeout 400 python -I -X utf8 -u t_three.py; timeout 200 python -I -X utf8 -u t_three_hits.py; timeout 300 python -I -X utf8 -u t_three_fight.py; python -I start_pair.py --down | tail -1; } > "$O/three.txt" 2>&1; say three 6
 unset COOP8_THREE; grep -h -a "coop8_[a-z]*\] .*rror" /c/RE8-coop-test/re2_framework_log*.txt /c/RE8-coop-test2/re2_framework_log*.txt | cut -c40-200 | sort | uniq -c | sort -rn | head >> "$O/summary.txt"
-ls -la --time-style=+%F_%H:%M /c/RE8-coop-test*/reframework_crash.dmp | cut -c36- >> "$O/summary.txt"; echo ALLDONE >> "$O/summary.txt"; cat "$O/summary.txt"
+ls -la --time-style=+%F_%H:%M /c/RE8-coop-test*/reframework_crash.dmp | cut -c36- >> "$O/summary.txt"; for f in setup_A:. suite_A:"^== " suite_B:"^== " lifts:LIFT_AREA mech_all:MECH_END mech_down:"MECH_DOWN [0-9]" press_marks:PRESS_OFF hostworld:"^THWP" cut_gate:"TCG [0-9]" altar:"^PASS [0-9]" masks:"^== " dolls:"^== " three:"saves unchanged"; do
+  grep -q -a -- "${f#*:}" "$O/${f%%:*}.txt" || echo "STOPPED HALFWAY: ${f%%:*} (its last line never came)" >> "$O/summary.txt"; done
+echo ALLDONE >> "$O/summary.txt"; cat "$O/summary.txt"

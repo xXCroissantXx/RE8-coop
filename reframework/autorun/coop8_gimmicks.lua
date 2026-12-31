@@ -205,6 +205,7 @@ end
 local PASSAGE_M = 1.5           -- m: carried farther by the prop's event = a passage (the faucet: 0.14, bot A)
 local LOGIC_ACT_FOR = 60        -- s: our interaction with a prop is forgotten if the prop never comes to rest
 G.twin = G.twin or {}           -- id -> true: a prop with both trees (the id is its motion tree's only)
+G.sh_press = G.sh_press or {}      -- a shelf's id -> when our player last used it
 G.lact = G.lact or {}           -- "<id>#L" -> { t, x, y, z, from }: our player's interaction with it (see decide)
 G.lsent = G.lsent or {}         -- "<id>#L" -> the rest state we sent (for the re-sync)
 function coop8_gimmicks_logic_rest(st)
@@ -259,11 +260,12 @@ end
 -- far back in the tunnels, the cutting played on us there, and the machine was used up with our cuffs still on).
 -- Nor the shutter that closes behind a player at the top of Lady Dimitrescu's tower (sm80_417_BossShutter_00_OpenClose): the first one in
 -- would shut the friend out.
--- Nor the floor shown in the factory lift's car (sm80_228_Ev_02_Set): the car is each game's own (coop8_lift.lua).
+-- Nor the floor shown in the factory lift's car (sm80_228_Ev_02_Set), nor the light over a lift's door (sm80_348_Indicator): the car is each
+-- game's own (coop8_lift.lua).
 function coop8_gimmicks_shared_name(name)
     name = tostring(name)
     return name:find("^sm%d+_") ~= nil and not name:find("^sm90_11[678]_Mask") and not name:find("^sm80_365_RollerTrap")
-        and not name:find("^sm80_417_BossShutter") and not name:find("^sm80_228_Ev_")
+        and not name:find("^sm80_417_BossShutter") and not name:find("^sm80_228_Ev_") and not name:find("^sm80_348_Indicator")
 end
 -- A state's name as this game has it: a space in it goes over as "_" (Moreau's windmill: "sm80_262_Gimmick_Turn_Windmill _Loop" was "no state ...
 -- here" in the other game, bots 2026-12-24). has(name): is it one here. nil: not here. Pure.
@@ -352,6 +354,21 @@ local bt_turn = 0
 -- each look, twice a second: each one still within 30 s.) Pure: is it address a's turn at look n
 function coop8_gimmicks_renew(a, n) return (a >> 4) % 60 == n % 60 end
 local bt_look, reg_look = 0, 0
+-- Two props under one name at one place, one switched off (a double gate's two bars, sm80_092_Obex_00_Set: one hangs on the closed gate, the
+-- other is off): the first found was read, and when that was the one switched off, the bar one player took away stayed across the gate in
+-- the friend's game (bots 2026-12-30). The one that is on is the one players see: it takes the place of one that is off. Pure:
+--   had, had_on: the object read so far and whether it is on; new, new_on: another tree's
+function coop8_gimmicks_twin_takes(had, had_on, new, new_on)
+    return had ~= new and had_on == false and new_on == true
+end
+-- The state an id was in at the last look, or nil when another object is read under it now (the bar that is on swings away with its door, so
+-- the one switched off is left at the old place; or the story switched the twins over): that is no change of the prop, and never sent.
+function coop8_gimmicks_known_state(was, was_ga, ga)
+    if was_ga and ga and was_ga ~= ga then return nil end
+    return was
+end
+G.known_ga = G.known_ga or {}      -- id -> the object's address it was read from
+local function is_on(go) return safe(go.call, go, "get_Update") end
 function coop8_gimmicks_read_afresh() bt_ids_t, reg_t = -100, -100 end        -- (tests)
 local function read_trees()
     local out, n = {}, 0
@@ -394,13 +411,18 @@ local function read_trees()
             if id and (G.inter[id] or G.saved[id] or G.leaf[id]) and not G.crates[id] then
                 if kind == "twin" or kind == "twin_ic" or kind == "twin_wait" then G.twin[id] = true end
                 local key = coop8_gimmicks_tree_key(id, kind, G.inter[id] == true)
-                if key and not out[key] then
+                local had = key and out[key]
+                if had and had.ga ~= ga and had.go and go then
+                    if had.on == nil then had.on = is_on(had.go) end
+                    if coop8_gimmicks_twin_takes(had.ga, had.on, ga, is_on(go)) then had = nil end
+                end
+                if key and not had then
                     pcall(function()
                         if (bt:call("getTreeCount") or 0) > 0 then
                             local st = bt:call("getCurrentNodeName", 0)
                             if st and st ~= "" then
-                                out[key] = { bt = bt, state = tostring(st), go = go, lic = kind == "twin_ic", door = door == true }
-                                n = n + 1
+                                if not out[key] then n = n + 1 end
+                                out[key] = { bt = bt, state = tostring(st), go = go, ga = ga, lic = kind == "twin_ic", door = door == true }
                             end
                         end
                     end)
@@ -574,6 +596,10 @@ local function takes_player(bt, id, state)
 end
 local function set_state(p, id, state, why)
     if coop8_gimmicks_state_own(state) then return end                     -- (an older game still sends them)
+    if coop8_lift_keeps and safe(coop8_lift_keeps, id, p.state, state) == true then       -- (a lift's own call button or shaft door: coop8_lift.lua)
+        log(id .. ": friend's " .. state .. ": our lift is our own, ours stays " .. tostring(p.state))
+        return
+    end
     if takes_player(p.bt, id, state) then log(id .. ": friend's " .. state .. " is their own player's scene, not taken") return end
     if id:sub(-2) ~= "#P" then
         local own, _, over = slot_state_own(id, { bt = p.bt, lic = p.lic, state = state })
@@ -770,6 +796,7 @@ function coop8_gimmicks_on_success(inter, who)
     local st = (safe(bt.call, bt, "getTreeCount") or 0) > 0 and safe(bt.call, bt, "getCurrentNodeName", 0) or nil
     local from = st and st ~= "" and tostring(st) or G.known[key]
     G.lact[key] = { t = now, from = from }
+    if key:find("^sm83_219_Shelf") then G.sh_press[key:gsub("#%a$", "")] = now end      -- (see shelf_poll)
     log(key .. ": our press (at " .. tostring(from) .. ")")
 end
 if not coop8_gimmicks_success_hooked then
@@ -819,7 +846,7 @@ local function poll_regs(now)             -- the next: those of the other kind, 
     local steady = load_over(now)         -- (the load still putting saved states back isn't anyone's doing)
     local me = nil                        -- our player, read once (for the props' logic)
     for id, p in pairs(cur) do
-        local was = G.known[id]
+        local was = coop8_gimmicks_known_state(G.known[id], G.known_ga[id], p.ga)
         local ap = G.applying[id]
         if ap and now - ap.t > APPLY_GUARD then G.applying[id] = nil ap = nil end
         -- (a prop's logic isn't counted: it goes out only after our own player's interaction, never by itself, and a
@@ -857,9 +884,9 @@ local function poll_regs(now)             -- the next: those of the other kind, 
             end
         end
     end
-    local known = {}
-    for id, p in pairs(cur) do known[id] = p.state end
-    G.known = known
+    local known, known_ga = {}, {}
+    for id, p in pairs(cur) do known[id], known_ga[id] = p.state, p.ga end
+    G.known, G.known_ga = known, known_ga
 end
 
 -- The world check (coop8_check.lua) asks what this driver would send now for a saved prop's component (its
@@ -904,6 +931,9 @@ function coop8_gimmicks_event_for(c, shared)
     end
     local name = safe(go.call, go, "get_Name")
     local p = safe(function() return go:call("get_Transform"):call("get_Position") end)
+    if name and p and coop8_lift_own and safe(coop8_lift_own, name, string.format("%s@%.1f,%.1f,%.1f", name:gsub("%s", "_"), p.x, p.y, p.z)) == true then
+        return false                                                       -- (each game's own lift: coop8_lift.lua)
+    end
     if not (name and p) or not name:match("^sm%d+_") then return nil end
     if not coop8_gimmicks_shared_name(name) then return false end          -- (the altar's masks: coop8_rose.lua's)
     local id = string.format("%s@%.1f,%.1f,%.1f", name:gsub("%s", "_"), p.x, p.y, p.z)
@@ -981,7 +1011,7 @@ coop8_resync_providers[#coop8_resync_providers + 1] = function()
 end
 
 coop8_event_handlers = coop8_event_handlers or {}
-if coop8_ev_words then coop8_ev_words(coop8_ev_any, "wpick fsm fsmsync crate cage useslot slotend prog keydoor gsuccess gbroken drawer") end
+if coop8_ev_words then coop8_ev_words(coop8_ev_any, "wpick fsm fsmsync crate cage useslot slotend prog keydoor gsuccess gshelf gbroken drawer") end
 coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
     if coop8_gimmicks_gen ~= GEN then return end
     local px, py, pz = text:match("^wpick (%S+) (%S+) (%S+)$")
@@ -1663,7 +1693,7 @@ coop8_resync_providers[#coop8_resync_providers + 1] = function()
     end
     return out
 end
-coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
+coop8_event_handlers[#coop8_event_handlers + 1] = function(text, from)
     if coop8_gimmicks_gen ~= GEN then return end
     local now = os.clock()
     local sid = text:match("^useslot (%S+)$")
@@ -1684,7 +1714,10 @@ coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
         n = tonumber(n)
         local _, progs = slots_now()
         local t = progs[tid]
-        if not (t and slot_ready(now, nil) and set_prog(tid, t, n, "friend's")) then G.prog_pending[tid] = { t = now, n = n } end
+        if not (t and slot_ready(now, nil) and set_prog(tid, t, n, "friend's")) then
+            local p = G.prog_pending[tid]                                      -- (a friend further back never takes a waiting one down)
+            G.prog_pending[tid] = { t = now, n = math.max(n, p and p.n or 0), from = p and p.n > n and p.from or from or 1 }
+        end
     end
 end
 
@@ -1784,6 +1817,7 @@ end
 -- sm83_274_DomiWindow_00_Break) goes the same way, with the game's PropsOrder.PropsBreakSet (the world check's fix).
 --   gsuccess <id>      a prop's success there (id: "<set model>@<x,y,z>")
 --   gbroken <id>       a prop broken there
+--   gshelf <id> <1|0> <n>    a shelf pushed / pulled back there (below)
 G.gs_state, G.gs_pending, G.gs_applying = G.gs_state or {}, G.gs_pending or {}, G.gs_applying or {}
 G.gb_state, G.gb_pending = G.gb_state or {}, G.gb_pending or {}
 function coop8_gimmicks_success_send(was, now_ok, applied_here, settled)
@@ -1816,6 +1850,69 @@ local function note_drawer(c, go)
     local p = tr:call("get_Position")
     drawers[string.format("%s@%.1f,%.1f,%.1f", top:gsub("%s", "_"), p.x, p.y, p.z)] = { order = order, open = c:call("get_status"):get_field("GimmickSuccess") == true }
 end
+-- The lycans' tank in Chris's chapter (sm84_168_Tank_00_Break; bots 2026-12-30): three air strikes break it, the story waits for the count of
+-- each (c03_1_Main 510, 530, 560). The count was each game's own: of two players striking in turn, every other strike was lost (five instead
+-- of three). It goes over as a slot's progress does (prog <id> <n>; v0.8.4 knows the word and keeps it unused); two
+-- that land within the same second still count as one. The third breaks it: by its own damage where all three were struck, else by the count
+-- (coop8_gimmicks_tank_done). And a walk-in area on the way
+-- there shows the tank (Mycorrhiza_SwitchArea_On at 45,-40,160): a friend still behind it is moved to the fight by the scene, and had no tank.
+--   coop8_gimmicks_count_tell(count, known, settled)       ours went up: tell. known: the last one seen, told or taken. Pure.
+--   coop8_gimmicks_tank_show(chapter, shown, distance, free)   show it as that area does? free: loaded, no scene. Pure.
+local TANK = "sm84_168_Tank_00_Break"
+function coop8_gimmicks_count_tell(count, known, settled)
+    return settled == true and count ~= nil and known ~= nil and count > known
+end
+function coop8_gimmicks_tank_show(chapter, shown, distance, free)
+    return chapter == "Chapter3_1" and shown == false and free == true and distance ~= nil and distance < 60      -- (hidden again at 83 m, on the way back)
+end
+function coop8_gimmicks_tank_done(count, broken, free) return free == true and broken ~= true and count ~= nil and count >= 3 end
+G.tank_known = G.tank_known or {}
+local function tank_poll(id, t, now, settled)
+    if coop8_gimmicks_count_tell(t.n, G.tank_known[id], settled) and coop8_send_event then
+        coop8_send_event(string.format("prog %s %d", id, t.n))
+        log(string.format("%s: strike %d here, told the friend", id, t.n))
+    end
+    if t.n then G.tank_known[id] = settled and t.n or G.tank_known[id] end
+    local p, free = G.prog_pending[id], slot_ready(now, nil)
+    if p and free and set_prog(id, { pc = t.c, prog = t.n }, p.n, "friend's") then
+        G.tank_known[id], G.prog_pending[id] = math.max(p.n, t.n or 0), nil
+    end
+    if coop8_gimmicks_tank_done(t.n, t.br, free) then
+        local order = safe(t.c.call, t.c, "get_order")
+        local ok = order ~= nil and pcall(order.call, order, "PropsBreakSet", true, true, false, false)
+        log(string.format("%s: broken by the third strike of us all, ok=%s", id, tostring(ok)))
+        return
+    end
+    local shown = safe(t.go.call, t.go, "get_UpdateSelf")
+    if shown ~= false or not free or t.br then return end
+    local me = safe(function() return sdk.get_managed_singleton("app.PropsManager"):get_field("<Player>k__BackingField"):call("get_Transform"):call("get_Position") end)
+    local d = me and math.sqrt((me.x - t.x) ^ 2 + (me.y - t.y) ^ 2 + (me.z - t.z) ^ 2)
+    if not d or d >= 60 or not coop8_gimmicks_tank_show(coop8_current_chapter and coop8_current_chapter(), shown, d, free) then return end      -- (the chapter is dear to ask)
+    for _, c in ipairs(find_all("app.SetDrawActionParam") or {}) do                -- (what grows on it: switched with it)
+        pcall(function()
+            local go = c:call("get_GameObject")
+            if go:call("get_Name") == "sm84_200_Mycorrhiza_Tank" then go:call("set_UpdateSelf", true) go:call("set_DrawSelf", true) end
+        end)
+    end
+    pcall(t.go.call, t.go, "set_UpdateSelf", true)
+    pcall(t.go.call, t.go, "set_DrawSelf", true)
+    log(string.format("%s: shown here (our player came past the place that shows it, %.0f m)", id, d))
+end
+-- A shelf's place moves with it, and its id is told by it: broken a step from where it had stood, it was another one, whose breaking was no news
+-- (bots 2026-12-30, the reservoir's: a hole in one game, the way still shut in the other). So it keeps the id it was first seen with.
+--   coop8_gimmicks_shelf_id(first, known, there, id) -> its id. first: this object's first one; known: the ids we know shelves by; there: the
+--       ids of those looked at already; id: by where it is now. Pure.
+G.sh_first = G.sh_first or {}
+function coop8_gimmicks_shelf_id(first, known, there, id)
+    local function same(a)
+        local n1, x1, y1, z1 = a:match("^(.-)@(.-),(.-),(.+)$")
+        local n2, x2, y2, z2 = id:match("^(.-)@(.-),(.-),(.+)$")
+        return n1 ~= nil and n1 == n2 and (x1 - x2) ^ 2 + (y1 - y2) ^ 2 + (z1 - z2) ^ 2 < 9
+    end
+    if first and same(first) then return first end
+    for k in pairs(known) do if not there[k] and same(k) then return k end end
+    return id
+end
 local function successes_now()
     local out = {}
     drawers = {}
@@ -1833,9 +1930,15 @@ local function successes_now()
             -- pair never reads lit, unlit, lit by the list's order (bots 2026-12-19: the castle's windows read unlit,
             -- then lit, right after a load)
             local id = string.format("%s@%.1f,%.1f,%.1f", name:gsub("%s", "_"), p.x, p.y, p.z)
+            if name:find("^sm83_219_Shelf") then
+                local a = c:get_address()
+                id = coop8_gimmicks_shelf_id(G.sh_first[a], G.sh_know, out, id)
+                G.sh_first[a] = id
+            end
             local ok, br = st:get_field("GimmickSuccess") == true, st:get_field("Broken") == true
             local e = out[id]
-            if not e then out[id] = { c = c, ok = ok, br = br }
+            if name == TANK then out[id] = { c = c, ok = ok, br = br, go = go, x = p.x, y = p.y, z = p.z, n = st:get_field("GimmickProgress") }
+            elseif not e then out[id] = { c = c, ok = ok, br = br }
             else
                 if ok and not e.ok then e.ok, e.c = true, c end
                 if br and not e.br then e.br, e.cb = true, c end
@@ -1843,6 +1946,133 @@ local function successes_now()
         end)
     end
     return out
+end
+-- A shelf pushed before a door (sm83_219_Shelf_...: the barricade in the first lycan siege): told it had worked, the friend's copy ran the
+-- push's own event (InteractEventSet), which took the friend's player along, from anywhere, for two seconds; and pulled back by one of them
+-- it stayed "pushed" in the other game, whose player could never push it again (bots 2026-12-30). Its animation comes over by itself (its
+-- motion tree). So its logic goes straight to where that leads, once the animation has played. It goes both ways, so "pushed" can't just win
+-- as it does for things that stay done: each move has a number, and the newest wins (a link that was down, a room that wasn't loaded).
+--   gshelf <id> <1|0> <n>     pushed / pulled back, its n-th move (n 0: as it was found). A push goes over as gsuccess too, for v0.8.4
+--   coop8_gimmicks_shelf_node(nodes, at, pushed) -> the state to set, "-" (nothing to do), "wait" (not now), nil (no such shelf). nodes: a
+--       state's name -> whether it takes the player; at: ours now. Pure.
+--   coop8_gimmicks_shelf_newer(n, pushed, our_n, our_pushed) -> the friend's word is the newer. Pure.
+--   coop8_gimmicks_shelf_moved(was, is, the friend's put on ours s ago / nil) -> our player moved it. Pure.
+--   coop8_gimmicks_shelf_found(known, is, pressed s ago / nil, loaded s ago) -> the first look: "found" (as it was), "ours" (our player moved it
+--       since it loaded), "behind" (as it was before the last move we know of). Pure.
+local SHELF_AFTER = 3.0          -- s: the friend's push or pull, shown here by the shelf's own animation; and a shelf just loaded, till it's at rest
+local SHELF_OLD = 20.0           -- s after a friend's gshelf their gsuccess for it says nothing new
+G.sh_pending, G.sh_applied, G.sh_know, G.sh_state, G.sh_there, G.sh_word = G.sh_pending or {}, G.sh_applied or {}, G.sh_know or {}, G.sh_state or {}, G.sh_there or {}, G.sh_word or {}
+local function shelf_name(id) return id:find("^sm83_219_Shelf") ~= nil end
+local SHELF_THERE = { [true] = { Event = 1, End = 1, Revert = 1 }, [false] = { HoldSuccessCheck = 1, RevertEvent = 1, RevertEnd = 1 } }
+function coop8_gimmicks_shelf_node(nodes, at, pushed)
+    if nodes.Event ~= true or nodes.HoldSuccessCheck == nil or nodes.End == nil then return nil end
+    if SHELF_THERE[pushed][at] or at == "BreakAfter" or at == "Finish" then return "-" end
+    if pushed then return at == "HoldSuccessCheck" and "End" or "wait" end
+    if nodes.RevertEnd == nil then return "-" end
+    return at == "Revert" and "RevertEnd" or "wait"
+end
+function coop8_gimmicks_shelf_newer(n, pushed, our_n, our_pushed)
+    return n > our_n or n == our_n and pushed == true and our_pushed ~= true
+end
+function coop8_gimmicks_shelf_moved(was, is, applied_ago)
+    return was ~= nil and was ~= is and not (applied_ago and applied_ago < SHELF_AFTER)
+end
+function coop8_gimmicks_shelf_found(k, is, pressed_ago, there_for)
+    if is == (k ~= nil and k.pushed == true) then return "found" end
+    if pressed_ago and pressed_ago <= there_for then return "ours" end
+    return k and "behind" or "found"
+end
+local shelf_nodes = {}           -- a set model's name -> its logic tree's states (as above), {} for one that isn't a shelf
+local function shelf_tree(c)                          -- its tree, its states; nil, true: no such shelf; nil: not loaded yet
+    local go = safe(c.call, c, "get_GameObject")
+    local name = go and safe(go.call, go, "get_Name")
+    if not name then return nil end
+    if shelf_nodes[name] and not next(shelf_nodes[name]) then return nil, true end
+    local bt = safe(go.call, go, "getComponent(System.Type)", sdk.typeof("via.behaviortree.BehaviorTree"))
+    if not bt then return nil, shelf_nodes[name] == nil end
+    if (safe(bt.call, bt, "getTreeCount") or 0) == 0 then return nil end
+    if not shelf_nodes[name] then
+        local out = {}
+        local ok = pcall(function()
+            for _, nd in ipairs(bt:get_tree(0):get_tree_object():get_nodes()) do
+                local acts = {}
+                for _, a in ipairs(nd:get_actions() or {}) do acts[#acts + 1] = a:get_type_definition():get_full_name() end
+                out[tostring(nd:get_name())] = coop8_gimmicks_takes_player(acts)
+            end
+        end)
+        if not ok or not next(out) then return nil end                         -- (not told: asked again)
+        shelf_nodes[name] = coop8_gimmicks_shelf_node(out, nil, true) and out or {}
+        if not next(shelf_nodes[name]) then return nil, true end
+    end
+    return bt, shelf_nodes[name]
+end
+local function no_shelf(c)                            -- (known not to be one; a tree still loading isn't that)
+    local bt, no = shelf_tree(c)
+    return bt == nil and no == true
+end
+local function shelf_take(id, n, pushed, from)                                -- the friend's word
+    local k = G.sh_know[id]
+    if k and not coop8_gimmicks_shelf_newer(n, pushed, k.n, k.pushed) then return end
+    G.sh_know[id] = { n = n, pushed = pushed }
+    G.sh_pending[id] = { t = os.clock(), pushed = pushed, from = from }
+end
+function coop8_gimmicks_shelf_fix(c, pushed)                                  -- (the world check's: true: it's a shelf, ours to see to)
+    if coop8_gimmicks_gen ~= GEN then return false end
+    local ok, id = pcall(function()
+        local go = c:call("get_GameObject")
+        local p = go:call("get_Transform"):call("get_Position")
+        return G.sh_first[c:get_address()] or string.format("%s@%.1f,%.1f,%.1f", go:call("get_Name"):gsub("%s", "_"), p.x, p.y, p.z)
+    end)
+    if not ok or not shelf_name(id) or no_shelf(c) then return false end
+    shelf_take(id, 0, pushed)
+    return true
+end
+local function shelf_follow(id, s, p, now)                                    -- true: done with it
+    local bt, nodes = shelf_tree(s.c)
+    if not bt then return false end
+    local at = safe(bt.call, bt, "getCurrentNodeName", 0)
+    local to = coop8_gimmicks_shelf_node(nodes, at and tostring(at), p.pushed)
+    if to == "wait" then return false end
+    if to == "-" or not to then return true end
+    local order = safe(s.c.call, s.c, "get_order")
+    -- (both at once: at its end with the old answer, the shelf would run the event the other way)
+    local ok = order ~= nil and pcall(order.call, order, "PropsSuccessGimmickSet", p.pushed)
+        and pcall(bt.call, bt, "setCurrentNode(System.String, System.UInt32, via.behaviortree.SetNodeInfo)", to, 0, nil)
+    if ok then
+        G.sh_applied[id], G.sh_state[id] = now, p.pushed
+        mark_saved(bt, id, p.pushed and "Event" or "RevertEvent")
+    end
+    log(string.format("shelf %s: %s here too (friend's), %s -> %s, ok=%s", id, p.pushed and "pushed" or "pulled back", tostring(at), to, tostring(ok)))
+    return true
+end
+local function shelf_words(id, k)                                             -- (gshelf first: a friend who knows it lets the other be)
+    return "gshelf " .. id .. " " .. (k.pushed and 1 or 0) .. " " .. k.n, k.pushed and "gsuccess " .. id or nil
+end
+local function shelf_poll(id, s, now, settled)
+    local there = G.sh_there[id]
+    if not there then                                                         -- (loaded just now: its state isn't its last one yet)
+        G.sh_there[id], G.sh_state[id] = now, nil
+        return
+    end
+    if now - there < SHELF_AFTER or not settled then return end
+    local k = G.sh_know[id]
+    local press = G.sh_press[id]
+    local first = G.sh_state[id] == nil and coop8_gimmicks_shelf_found(k, s.ok, press and now - press, now - there)
+    if first == "found" or first == "behind" then
+        G.sh_state[id] = s.ok
+        if not k then k = { n = 0, pushed = s.ok } G.sh_know[id] = k end
+        if first == "behind" and not G.sh_pending[id] then G.sh_pending[id] = { t = now - SHELF_AFTER, pushed = k.pushed } end
+    elseif first == "ours" or coop8_gimmicks_shelf_moved(G.sh_state[id], s.ok, G.sh_applied[id] and now - G.sh_applied[id]) then
+        k = { n = (k and k.n or 0) + 1, pushed = s.ok }
+        G.sh_know[id], G.sh_state[id], G.sh_pending[id] = k, s.ok, nil        -- (ours is the newer)
+        local a, b = shelf_words(id, k)
+        if coop8_send_event then coop8_send_event(a) if b then coop8_send_event(b) end end
+        log(string.format("shelf %s: %s here (move %d), told the friend", id, s.ok and "pushed" or "pulled back", k.n))
+    elseif not k and G.sh_state[id] == s.ok then
+        G.sh_know[id] = { n = 0, pushed = s.ok }
+    end
+    local p = G.sh_pending[id]
+    if p and now - p.t >= SHELF_AFTER and slot_ready(now, nil) and shelf_follow(id, s, p, now) then G.sh_pending[id] = nil end
 end
 local function set_success(id, s, why)
     if s.ok then return true end
@@ -1865,16 +2095,25 @@ local function poll_successes(now)
     if now - gs_t < 1.0 then return false end
     gs_t = now
     local settled = settled_now()
-    for id, s in pairs(successes_now()) do
+    local all = successes_now()
+    for id in pairs(G.sh_there) do if not all[id] then G.sh_there[id] = nil end end
+    for id, s in pairs(all) do
+        local shelf = shelf_name(id) and not no_shelf(s.c)
+        if shelf then shelf_poll(id, s, now, settled)
+        elseif G.sh_pending[id] then                                          -- (the name, but no such shelf: like any other prop)
+            if G.sh_pending[id].pushed then G.gs_pending[id] = now end
+            G.sh_pending[id], G.sh_know[id] = nil, nil
+        end
+        if s.go then tank_poll(id, s, now, settled) end
         local was = G.gs_state[id]
-        G.gs_state[id] = s.ok
+        if not shelf then G.gs_state[id] = s.ok end
         local applied = G.gs_applying[id] and now - G.gs_applying[id] < 10
-        if coop8_gimmicks_success_send(was, s.ok, applied, settled) and coop8_send_event then
+        if not shelf and coop8_gimmicks_success_send(was, s.ok, applied, settled) and coop8_send_event then
             coop8_send_event("gsuccess " .. id)
             log("prop " .. id .. ": success here, told the friend")
         end
         local p = G.gs_pending[id]
-        if p and (now - p > KD_PENDING_FOR or (slot_ready(now, nil) and set_success(id, s, "friend's, waited for it"))) then G.gs_pending[id] = nil end
+        if p and not shelf and (now - p > KD_PENDING_FOR or (slot_ready(now, nil) and set_success(id, s, "friend's, waited for it"))) then G.gs_pending[id] = nil end
         local wb = G.gb_state[id]
         G.gb_state[id] = s.br
         if coop8_gimmicks_success_send(wb, s.br, applied, settled) and coop8_send_event then
@@ -1907,24 +2146,46 @@ end
 coop8_resync_providers[#coop8_resync_providers + 1] = function()
     if coop8_gimmicks_gen ~= GEN then return nil end
     local out, seen = {}, {}
+    local function told_pushed(id)                                             -- (a shelf not looked at yet, just loaded: no new push)
+        if shelf_name(id) then out[#out + 1] = "gshelf " .. id .. " 1 0" end
+        out[#out + 1] = "gsuccess " .. id
+    end
     for id, s in pairs(successes_now()) do
         seen[id] = true
-        if s.ok then out[#out + 1] = "gsuccess " .. id end
+        if s.ok and not G.sh_know[id] then told_pushed(id) end
         if s.br then out[#out + 1] = "gbroken " .. id end
     end
-    for id, ok in pairs(G.gs_state) do if ok == true and not seen[id] then out[#out + 1] = "gsuccess " .. id end end
+    for id, k in pairs(G.sh_know) do
+        if k.n > 0 or k.pushed then                                            -- (never moved: nothing to say)
+            local a, b = shelf_words(id, k)
+            out[#out + 1] = a
+            if b then out[#out + 1] = b end
+        end
+    end
+    for id, n in pairs(G.tank_known) do if n > 0 then out[#out + 1] = string.format("prog %s %d", id, n) end end
+    for id, ok in pairs(G.gs_state) do if ok == true and not seen[id] and not G.sh_know[id] then told_pushed(id) end end
     for id, br in pairs(G.gb_state) do if br == true and not seen[id] then out[#out + 1] = "gbroken " .. id end end
     for id, d in pairs(drawers) do G.dr_open[id] = d.open or nil end
     for id, open in pairs(G.dr_open) do if open then out[#out + 1] = "drawer " .. id .. " 1" end end
     return out
 end
-coop8_event_handlers[#coop8_event_handlers + 1] = function(text)
+coop8_event_handlers[#coop8_event_handlers + 1] = function(text, from)
     if coop8_gimmicks_gen ~= GEN then return end
     local dr, open = text:match("^drawer (%S+) ([01])$")
     if dr then G.dr_pending[dr] = { t = os.clock(), open = open == "1" } return end
+    local now = os.clock()
+    local sh, pushed, nth = text:match("^gshelf (%S+) ([01]) (%d+)$")
+    if sh then
+        G.sh_word[sh] = now
+        shelf_take(sh, tonumber(nth), pushed == "1", from or 1)
+        return
+    end
     local kind, id = text:match("^g(%l+) (%S+)$")
     if not (id and (kind == "success" or kind == "broken")) then return end
-    local now = os.clock()
+    if kind == "success" and shelf_name(id) then            -- (from v0.8.4: a push of theirs)
+        if now - (G.sh_word[id] or -100) > SHELF_OLD then shelf_take(id, (G.sh_know[id] and G.sh_know[id].n or 0) + 1, true, from or 1) end
+        return
+    end
     local s = successes_now()[id]
     if kind == "success" then
         if not (s and slot_ready(now, nil) and set_success(id, s, "friend's")) then G.gs_pending[id] = now end
@@ -1956,14 +2217,31 @@ local TOOLS, TOOL_LAST = coop8_gimmicks_tools, nil
 -- a crest the friend had placed was used up in the save loaded after them, and a host back in an older save told its guest
 -- that the gate was open.
 local KEPT = { mine = { "mine", "lsent", "known", "crate_state", "crate_broken", "cage_state", "cage_broken", "slot_state", "slot_event",
-        "slot_used", "slot_fin", "slot_part", "prog_state", "kd_state", "gs_state", "gb_state", "dr_state", "dr_open" },
+        "slot_used", "slot_fin", "slot_part", "prog_state", "kd_state", "known_ga", "tank_known", "sh_first", "sh_press", "sh_applied", "sh_know", "sh_state", "sh_there", "sh_word", "gs_state", "gb_state", "dr_state", "dr_open" },
     theirs = { "pending", "pending_sync", "crate_pending", "cage_pending", "cage_friend", "slot_pending", "slotend_pending",
-        "prog_pending", "kd_pending", "gs_pending", "gb_pending", "dr_pending" } }
+        "prog_pending", "kd_pending", "gs_pending", "sh_pending", "gb_pending", "dr_pending" } }
 coop8_world_forget = coop8_world_forget or {}
 coop8_world_forget.gimmicks = function(whose)
     if coop8_gimmicks_gen ~= GEN then return end
+    if whose == "theirs" then for id in pairs(G.sh_pending) do G.sh_know[id] = nil end end      -- (their shelf's move, not on ours yet)
     for _, k in ipairs(KEPT[whose] or {}) do for id in pairs(G[k] or {}) do G[k][id] = nil end end
     if whose == "mine" then for key in pairs(TOOLS) do TOOLS[key] = nil end TOOL_LAST, G.last_press = nil, nil end      -- (their objects go with the load)
+end
+-- What goes both ways (a shelf) or is counted (the tank) starts afresh with every world of ours, a Restart's too: kept over it, the shelf pushed
+-- itself before the door again (its number was still known), and a fresh tank had its strikes (review 2026-12-30). And with a friend's world goes
+-- what they said of theirs and isn't on ours yet. (What the friends still have they tell again once we're back.)
+coop8_world_gone_listeners = coop8_world_gone_listeners or {}
+coop8_world_gone_listeners.gimmicks = function()
+    if coop8_gimmicks_gen ~= GEN then return end
+    for _, k in ipairs({ "sh_first", "sh_press", "sh_applied", "sh_know", "sh_state", "sh_there", "sh_word", "sh_pending", "tank_known" }) do for id in pairs(G[k]) do G[k][id] = nil end end
+    for _, k in ipairs({ "prog_pending", "gb_pending", "gb_state" }) do
+        for id in pairs(G[k]) do if id:find(TANK, 1, true) == 1 then G[k][id] = nil end end
+    end
+end
+coop8_event_handlers[#coop8_event_handlers + 1] = function(text, from)
+    if coop8_gimmicks_gen ~= GEN or not text:find("^eworld ") then return end
+    for id, p in pairs(G.sh_pending) do if p.from == (from or 1) then G.sh_pending[id], G.sh_know[id] = nil, nil end end
+    for id, p in pairs(G.prog_pending) do if p.from == (from or 1) and id:find(TANK, 1, true) == 1 then G.prog_pending[id] = nil end end
 end
 local TOOL_CHANGE, TOOL_INFO = nil, nil
 for _, m in ipairs(sdk.find_type_definition("via.motion.TreeLayer"):get_methods()) do
@@ -2181,7 +2459,10 @@ re.on_frame(function()
         local tok, terr = pcall(tool_tick, os.clock())
         if not tok then log("tool tick error: " .. tostring(terr)) end
     end
-    if coop8_in_play and not coop8_in_play() then tree_cur, reg_seen = nil, nil return end        -- (a load: nothing read from the world going away)
+    if coop8_in_play and not coop8_in_play() then
+        tree_cur, reg_seen = nil, nil
+        return
+    end        -- (a load: nothing read from the world going away)
     turn = coop8_gimmicks_turn(LOOKS, turn, os.clock(), look_failed)
 end)
 log("loaded (generation " .. GEN .. ")")

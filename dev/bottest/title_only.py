@@ -13,7 +13,7 @@ def mute(c, again=0):
     2026-12-23: the fourth copy silent from its first start; the intro plays before the title screen)."""
     end = time.time() + again
     while True:
-        r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", os.path.join(HERE, "mute_bots.ps1"), "-Only", c],
+        r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", os.path.join(HERE, "mute_bots.ps1"), "-Only", {"A": "C", "B": "D"}[c] if sp.v8bots.PAIR2 else c],
                            capture_output=True, text=True).stdout
         if "muted: " in r and "muted: 0 " not in r:
             sp.log(f"{c}: muted"); return True
@@ -47,7 +47,7 @@ def main(c):
     for _ in range(6):
         sp.gui_call(c, "app.GUITitle", "onMainMenu")
         if sp.wait_gui(c, "GUIMainMenu", 15):
-            if os.environ.get("COOP8_FOUR"):             # (four games fill a 16 GB graphics card otherwise)
+            if os.environ.get("COOP8_FOUR") or sp.v8bots.PAIR2:             # (four games fill a 16 GB graphics card otherwise)
                 import v8bots
                 sp.log(f"{c}: {v8bots.lua(c, open(os.path.join(HERE, 'snip', '_lowtex.lua'), encoding='utf-8').read(), 15)}")
             sp.log(f"{c}: main menu"); return 0

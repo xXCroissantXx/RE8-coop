@@ -181,6 +181,27 @@ local function active_action()                -- the active event action's owner
     return (o and safe(o.call, o, "get_Name")) or "?"
 end
 coop8_revive_active_action = active_action    -- (for the tests)
+-- A killing grab can drag its victim into the floor: Rose's mannequins pull her 2.4 m down, for a game over that doesn't come here. She sat
+-- under the floor, hardly to be reached, and would have been got up there (bots 2026-12-30). So: down where she last stood on her own feet
+-- (R.stand), and that grab ended at once. p: where we are now, stand: where we last stood   -> stand, or nil: not dragged down. Pure.
+local SUNK, SUNK_NEAR = 0.6, 3.0
+function coop8_revive_sunk(p, stand)
+    if not p or not stand or stand.y - p.y <= SUNK then return nil end
+    return (stand.x - p.x) ^ 2 + (stand.z - p.z) ^ 2 < SUNK_NEAR ^ 2 and stand or nil
+end
+local function played(go)                     -- an event plays our body
+    local mo = go and safe(go.call, go, "getComponent(System.Type)", sdk.typeof("via.motion.Motion"))
+    local l = mo and safe(mo.call, mo, "getLayer", 0)
+    return l ~= nil and safe(l.call, l, "get_Jacked") == true
+end
+local function stand_look(now)
+    if R.stand_t and now >= R.stand_t and now - R.stand_t < 0.25 then return end
+    R.stand_t = now
+    local go = player()
+    if not go or played(go) or coop8_event_running ~= nil and coop8_event_running(now) == true then return end
+    local p = safe(function() return go:call("get_Transform"):call("get_Position") end)
+    if p then R.stand = { x = p.x, y = p.y, z = p.z } end
+end
 local function go_down(now)
     if R.downed then return end
     R.downed, R.down_t, R.near_t, R.up_seen, R.party = true, now, nil, now, nil
@@ -190,6 +211,13 @@ local function go_down(now)
     if mech then coop8_mech_guns(false) end
     local p = go and safe(function() return go:call("get_Transform"):call("get_Position") end)
     R.pos = p and Vector3f.new(p.x, p.y, p.z) or nil
+    local to = not mech and (R.down_action or played(go)) and coop8_revive_sunk(p, R.stand) or nil
+    R.sunk = to ~= nil
+    if to then
+        log(string.format("dragged %.1f m into the floor: down where we stood", to.y - p.y))
+        R.pos = Vector3f.new(to.x, to.y, to.z)
+        R.end_action, R.end_action_t, R.down_action = R.down_action or "?", nil, nil
+    end
     R.downs = R.downs + 1
     send("down")
     note("You're down - your friend has to reach you")
@@ -486,7 +514,7 @@ local function frame(now)
         end
         return
     end
-    if not R.downed then return end
+    if not R.downed then stand_look(now) return end
     -- A refused game over leaves app.PlayerStatus.isGameOver true (bots, 2026-11-27: that game then never made
     -- its next chapter change). Put back to false while down and when getting up.
     clear_game_over_flag()
@@ -506,13 +534,13 @@ local function frame(now)
     if R.held then                                  -- out of the scene: down where the scene left us
         R.held = nil
         local p = safe(function() return go:call("get_Transform"):call("get_Position") end)
-        if p then R.pos = Vector3f.new(p.x, p.y, p.z) end
+        if p then p = R.sunk and coop8_revive_sunk(p, R.stand) or p R.pos = Vector3f.new(p.x, p.y, p.z) end
     end
     if R.pos then
         -- put back only when moved off the spot: a warp every frame reset the player's motion (the sitting pose
         -- never held: layer 0 went back to clip 4 each frame, bot test 2026-11-28)
         local cur = safe(function() return go:call("get_Transform"):call("get_Position") end)
-        local off = cur and ((cur.x - R.pos.x) ^ 2 + (cur.z - R.pos.z) ^ 2) or 1
+        local off = cur and ((cur.x - R.pos.x) ^ 2 + (cur.z - R.pos.z) ^ 2 + (R.sunk and (cur.y - R.pos.y) ^ 2 or 0)) or 1
         if off > 0.25 * 0.25 then
             local mc = safe(go.call, go, "getComponent(System.Type)", sdk.typeof("app.MoveController"))
             local rot = safe(function() return go:call("get_Transform"):call("get_Rotation") end)

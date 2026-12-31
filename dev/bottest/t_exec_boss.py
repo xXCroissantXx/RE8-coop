@@ -43,6 +43,7 @@ if __name__ == "__main__":
     check("one game runs him, the other follows", one(), [where(c) for c in "AB"])
     check("he stands in his arena in both", all("out=true" in where(c) for c in "AB"), [where(c) for c in "AB"])
     t, last, k, moved, pushed = time.time(), None, 0, time.time(), []
+    walked = 0.0
     while time.time() - t < 480 and step("B", "c10_1_Main") < 2200:
         st = {c: look(c) for c in "AB"}; q = {c: cores(st[c]) for c in "AB"}
         now = (step("A", "c10_1_Boss"), step("B", "c10_1_Boss"), step("A", "c10_1_Main"), step("B", "c10_1_Main"), [[d for _, _, d in q[c]] for c in "AB"])
@@ -53,12 +54,17 @@ if __name__ == "__main__":
         if open_:
             for c in ("A", "B", "AB")[k % 3]: look(c, "{%d,400}" % open_[0])
             k += 1
+        elif time.time() - moved > 40 and time.time() - walked > 15:   # (players who never move: hidden for his warp, he may find no free spot by them, and waits: bots 2026-12-30)
+            walked = time.time(); i = int(walked / 15) % 3
+            for c, p in zip("AB", ((-69.0, -430.0), (-66.6, -426.3), (-68.0, -428.0))[i:] + ((-69.0, -430.0), (-66.6, -426.3), (-68.0, -428.0))[:i]): lua(c, f"return B.warp({p[0]}, -178.9, {p[1]})")
+            print(f"{time.time() - t:4.0f} s the players walk on: {i}", flush=True)
         elif time.time() - moved > 150:            # (a step that waits for something used, or for him to open one up: written down as pushed)
             f = "c10_1_Boss"; pushed.append(step("B", f)); print("   pushed on from", pushed[-1], st["A"], "\n", st["B"], flush=True)
             lua("B", f'return SR.send_next("{f}")'); moved = time.time()
         time.sleep(0.7)
     for c in "AB": print(c, re.sub(r"^.*?(?=[\d.]+ c10_1_Main=1900)", "", lua(c, snip("exec_steps.lua"))))
-    a, b = (steps(c, "c10_1_Boss") for c in "AB"); print("pushed", pushed)
+    a, b = ([s for s in steps(c, "c10_1_Boss") if s] for c in "AB");       # (0: before he is out)
+    print("pushed", pushed)
     check("the fight went through the same steps in both, none left out", a == b and a == sorted(a) and len(a) >= 4 and all(y - x == 100 for x, y in zip(a, a[1:])), (a, b))
     check("he is beaten, the story goes on in both", step("A", "c10_1_Main") == step("B", "c10_1_Main") >= 2200, (step("A", "c10_1_Main"), step("B", "c10_1_Main")))
     check("both games run", alive_now()); check("saves unchanged", saves() == before)

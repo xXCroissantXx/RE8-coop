@@ -1,0 +1,5 @@
+-- _labdoor_away.lua (dev only): the lab's number-lock door taken away (a player who comes this far has opened it; the tests skip ahead of it)
+local n = 0 local sc = sdk.call_native_func(sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene")
+for _, d in ipairs(coop8_elements(sc:call("findComponents(System.Type)", sdk.typeof("app.DoorBehavior"))) or {}) do local g = d:call("get_GameObject") local p = g:call("get_Transform"):call("get_Parent") local pn = p and p:call("get_GameObject"):call("get_Name") or ""
+    if pn:find("LaboDoor") then n = n + 1 local function off(t) local x = t:call("get_GameObject") for _, c in ipairs(coop8_elements(x:call("get_Components")) or {}) do if c:get_type_definition():get_full_name():find("Collider") then pcall(c.call, c, "set_Enabled", false) end end x:call("set_DrawSelf", false) local k = t:call("get_Child") while k do off(k) k = k:call("get_Next") end end off(g:call("get_Transform")) end end
+return "away " .. n

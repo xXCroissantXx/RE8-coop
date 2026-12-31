@@ -1118,6 +1118,18 @@ whoever he didn't throw out sat in their mech for good while the story went on. 
   ran an Executioner of its own (bots 2026-12-24).
 * With one game running him, a broken core sent the story on twice (the friend's step, then our own core): a step was left out and the fight had no end. A
   second send for the same core is skipped (`coop8_cores_step`). `exec_boss4.sh`: 8/8, steps 100-500 in both, main 2200, nothing pushed by the test.
+* **His warp needs a floor** (2026-12-30): `WarpAttack` hides him, then looks every frame for a place at a player's side with a floor under it, for as long as it
+  takes. In the tests he stayed away for minutes: they jump to the scene from the prison, and the arena (`st21_140_BossArea`) is only loaded from the main hall
+  and its neighbours (`EnvSceneManager.LinkRoomReference`, `snip/_roomlinks.lua`), where a walking player stands by then. No fault of the mod.
+* **Moved to a friend for their scene, 8 s in nothing** (2026-12-30): the friend's room is asked for only beside the friend, and that was read from their body, which is
+  hidden in a scene. So the room never came, the scene waited its 8 s for ground and then played without its room. Their game's word on where they are counts now
+  (`coop8_areas_beside`, `t_area_rules`). `exec_apart.sh` (one in the main hall, one down in the prison): room there in 2 s, scene in step, fight 8/8.
+* **Review before v0.8.5** (2026-12-30), three faults, each with a rule test: a friend's lift press took our own dead one's place, which was then dropped
+  (`coop8_lift_hold`); the 5 s after which a taken control is given back began anew at every look (`coop8_story_lock_note`); a bomb thrown after a friend
+  came back could stay unseen (`coop8_blast_kept`).
+* **An attack left over from a change of who runs it** (2026-12-30): Rose's last boss hung at 1 health, still in an attack whose clip loops and that only its old
+  game would have ended. `coop8_enemies_move_long`: an attack of em1900 or em1320 taken over in the middle, on for 10 s more without a metre moved, is ended.
+  Those two only: other bosses have long moves of their own (the Executioner's 30 s `Warp`, the baby's search). `t_move_long`, `t_eveline.py`.
 * An enemy left "in a grab" (`PlayingGrappleSelfList` never emptied; `forceEndGrapple` throws) stood frozen for good: after two tries the list is cleared
   (`coop8_enemies_cut_forget`).
 * Parts of the map the story loads (`coop8_areas.lua`, event `afold`): asked for by zones only a player's own walk sets off; the friend's request is
@@ -1402,3 +1414,91 @@ each that finished the same within 15 minutes is a witness (`seen`). It changes 
 * **The rest of the mod with it**: both suites as in v0.8.3 (247/272 and 245/272, the others skipped, none failed), three players passed, each file saying 2 friends;
   installer tests 30/30, 43/43, 29/29 on a trial build. Cost: about 0.4 ms every 2 s between chapters, nothing measurable in play.
 * **v0.8.4** (2026-12-29): v0.8.3 and the badges, packaged. Notes in `dev/release_notes_v0.8.4.md`.
+
+## House Beneviento's baby: hiding with friends (2026-12-29, after v0.8.4, not released)
+`coop8_hide.lua`; `t_hide_rules` (no game), `dev/bottest/baby_chase.sh` + `t_baby.py`, `t_baby_lift.py` (two games). Found by trying it with two games:
+* **It vanished for one player and still hunted the other.** It takes itself away (`Em1380Core.updateEraseTimer`: IsSuspendable, SuspendTimer <= 0) when
+  its OWN game's player is beyond `SuspendDistance`; the point it came from is finished then, and can't bring it out again. Now it stays while any
+  player is that near, and a copy for as long as the game that runs it has it (SuspendTimer held above 0). Far from everybody it leaves in both.
+* **It stood at the cabinet of a player it had lost and left the one in the open alone**: who runs it was the nearest player, hidden or not. A hidden one
+  counts as far away now (`ehide 1|0`), unless it saw them get in: then it comes for them, as alone. Both hidden: it stays with the one it hunted, searches
+  and gives up. Hidden = `PlayerStatus.isHideShelf` (cabinets, desk) or `isProne` (under the beds, whose own zone is off for much of the chase).
+* **Caught**: down, not dead, and a friend can get them up (the bite is no instant Game Over). But the baby stood over the downed player for good: while
+  our player is down and a friend stands, its `Em1380Think.playerVisible` answers 0 and it is let go after 1.5 s: it walks off and hunts the one standing.
+  Its bite isn't on its own list of grabs (`in_own_grab` false): its body is tied (`Jacked`) instead.
+* **It stood still for good after every change of who runs it** (2026-12-30): taking it back ended the walk it was in, but its walk refuses to follow itself
+  (`Em1380.Action.FastWalk.isPermitToNext` compares the types) and the game only ever replaces a walk, never ends one. Now an enemy still in the move that was
+  ended for it 0.5 s later gets its actions restarted (`app.ActionUpdater.restart()`; `coop8_enemies_move_refused`, `t_move_refused`). It holds for every enemy.
+* **Letting go, once more** (seen once in about 50 catches: in its bite beside the downed player for good): asked three times without an effect, the bite is ended the
+  hard way (off our list, its scene's half ended, its actions restarted: `coop8_hide_harder`). `baby_loop.py <s> hard` breaks the usual end on purpose: 7 of 7 went on.
+  (In tests, corrected 2026-12-30: put it only where it can walk. The corridor goes from the hall (-294.1,-2.2) north to a bend (-297.3,7.0), then west along
+  z 9.5 to 11.5 to the bedroom's door (-304.2,11.0); x -300, z -1 to 5.5 is a void behind a wall, where it walks on the spot for good ("stuck at the door" was that).
+  The lab's number-lock door, open by then in a real game, has to be taken away or unlocked (`LABDOOR`); a god-mode player is held for good; with every player
+  more than 10 m from it (`SuspendDistance`), it leaves by itself as in the plain game.)
+* The friend's body lies under the bed by itself (the game's "Crawl_Loop_UnderBed"), and is hidden when it is too close to one's eyes.
+* It is a boss to the hand-over (at most every 10 s), but for a downed player.
+* **The lift out was two traps for the one who came second** (`coop8_lift.lua`, `t_lift_rules`, `lift_escape.py` from fresh games):
+  the friend's "call button off" arrived while our own lift was still being switched on, so our car never came down, and the shaft's door opened onto nothing;
+  and the lift's own class (`PropsElevatorController_Ev04`) leaves the closing of its doors to the escape scene while its progress is 2, which nobody
+  plays any more once a friend's escape has taken the story past it: the car stood there with its doors open. A lift's own parts (its buttons, shaft doors,
+  the light over the door) are each game's own now, and a press after the escape puts that progress back to 0: the doors close by themselves.
+
+## What friends blow up (2026-12-29, after v0.8.4, not released)
+`coop8_blast.lua`; `t_blast_rules` (no game), `t_blast.py` (two games). Pipe bombs, mines, flashbangs, grenades and Chris's air strike went off unseen and
+unheard for everybody else. Each game keeps spares of every kind (`app.ShellManager`'s stocks): the thrower's game says where its own one is and where it
+went off, the others show the model and set a spare's effect and sound off there. No damage from it (that goes by the enemies' health).
+
+## Bots that play (2026-12-29, dev only)
+`snip/player_bot.lua` walks (its own way-finding over the real ground), crouches, opens doors, uses, reads, picks an item for a slot, fights and revives, all
+through a virtual controller. `play_walk.py` plays a chapter with it, `sweep_use.py` uses everything around and compares both games after each thing,
+`play_all.sh` goes chapter after chapter. `p2.sh <command>` runs any of it on the second pair (copies 3 and 4) beside the first.
+
+Found by them (2026-12-30):
+* **A gate that is there twice** (`Before_Dynamic` / `After1_Dynamic`: the village keeps two versions of some props, one switched off; same name, same
+  place, so one id). The first one found was read. When that was the one switched off, the bar of the double gate at 8,-41,122 stayed across it in the
+  friend's game. Now the one that is on is read, and a switch from one to the other is never sent as a change. `t_twin_rules`, `t_obex.py`.
+* **The barricade shelf in the first lycan siege** (`sm83_219_Shelf_...`, GimmickSuccess -> `Event` with `InteractEventSet`): one player's push took the other
+  player along for two seconds, from anywhere; pulled back by one of them it could never be pushed again by the other. Now the friend's copy goes
+  straight to its end once the animation has played, and each move is told with a number, the newest wins (`gshelf <id> <1|0> <n>`; v0.8.4 only knows the push). `t_shelf_rules`, `t_shelf.py`.
+* **Chris's tank** (`sm84_168_Tank_00_Break`, c03_1_Main 510-600): each game counted its own strikes, so taking turns needed up to five instead of three. A strike
+  is told now (`prog <id> <n>`, the higher count wins; two within the same second still count once), and a count of three breaks it in every game. And the tank is hidden until your own player walks past the
+  area that shows it (`Mycorrhiza_SwitchArea_On`): a friend moved past it by the scene had no tank at all. Shown now when they come near. `t_tank_rules`, `t_tank.py`.
+  The other walk-in switches (`area_scan.sh`, all chapters: `results/soft/areas_*.txt`) are ones each player walks through on their own.
+* **Both in Beneviento's lift at the escape, one presses**: the friend's lift, still waiting for the escape scene, took no notice of the press; the other rode up alone.
+  Their press is held until the scenes are over in that game too (2 s without one), then the doors are freed and the button pressed (`coop8_lift_held`).
+  And this button has no `InteractEnd` as the other lifts' have: a press is `PlaySwitchSE` (`coop8_lift_pressed`).
+  A press of your own between the scene's two halves was lost too, with the button off and the car down for good: held the same way, and at the end the button is
+  pressed whenever the car still stands at the bottom (`coop8_lift_goes`). `t_lift_rules`, `lift_pair.py`, `lift_late.sh`.
+  And "in the car" was a square of 3.2 m around its middle: a player its scene had left just outside the door of this one, which stands turned by 115 degrees, counted as in it, and it
+  left without them. Asked against the car's own walls now (its mesh's box in its own frame), so theirs stays for them.
+* **A shelf broken in one game, whole in the other** (the reservoir's, c02_4): a prop's id holds its place, and the broken shelf's had moved by 1.4 m, so it was
+  another prop there, whose breaking was no news. A shelf keeps the id it was first seen with (`coop8_gimmicks_shelf_id`). `t_shelf_rules`, `t_shelf.py break`.
+* **What a Restart takes back** (review of the above): kept over it, the shelf pushed itself before the door again and a fresh tank had its strikes. What goes both
+  ways or is counted is dropped with every world of ours that goes (`coop8_world_gone_listeners`), and with a friend's what they said of it. `t_moves_world`,
+  `t_shelf.py restart`. Two friends' air strikes within 4 s left the one missile switched on (`coop8_blast_again`).
+* **A second review of all of the above** (2026-12-30), five findings, each with a test that failed first: a shelf pushed within 6 s after a scene that takes the player out
+  of play slid back by itself, solo too (what is known of it was dropped with every such scene; now only with a world: `t_shelf_scene`, `t_shelf.py scene`); a friend's "my world went"
+  (`eworld`) only got through from the first of several friends, and another guest's would have taken back the host's marks (`t_eworld_rules`); a corner of Beneviento's car lay outside
+  the old square; our own lost lift press looked for the lift twice a second for as long as we stayed (every 3 s after two minutes now); a friend in another chapter had their bombs shown here.
+* **The factory's lifts, taken together** (2026-12-30): the goods lift's car is 10 x 9 m and its buttons are 4.4 m from its middle, so nobody ever counted as in it and it always
+  left with one player; and its own object (so its id) goes up and down with it. The open platform at -248.4,281.3 names no car (`ElvGameObject` nil): the thing that rides is its `InnerDoorGameObject`.
+  Both go by their own walls now, and a lift is found by its place on the map whatever its height (`coop8_lift_find`). `t_lift_rules`, `factory_ride.py`, `factory_go.sh`.
+* **A shelf pushed within 3 s of its room loading** was taken for one found like that, and the friend never heard (`coop8_gimmicks_shelf_found`, `t_shelf.py restart` in fresh games).
+
+### Rose's House Beneviento: the mannequins and a step that kept the player (2026-12-30, v0.8.5)
+* **The ones that stand still under your eyes are `em1401`** (step c10_2_2_Main 440 on; `em1400` of Chapter 10_2_3 has the same class, but no in-sight markers: it only wanders). Our look sharing matched em1400 only and did nothing for them. Now `/em140%d`: with only A looking, B's game (which runs it) has it stand (`ContinuousStop`, its own camera false).
+* **Its killing grab drags Rose 2.4 m into the floor.** The game over that follows is refused here, so she sat down there, out of reach of most places a friend can stand. Now she goes down where she last stood on her feet (`coop8_revive_sunk`), the grab ends at once, and the mannequin goes back to where it was 4 m off on its way (`coop8_enemies_back_to`): put up on the spot it had her again within a second, and a friend's game that took it over in between ran it under the floor.
+* **A story step that gives the control back was left before it did** (real soft lock): step 350 takes the player's control (`app.PlayerFsmSystemSetParameter`, PlayerMoveStop), 370 gives it back half a second in. With the friend further on, ours was pushed out of 370 at once and that player never moved again. Now such a step is waited for (`coop8_story_lock_wait`), and if it was left all the same the control is given back 5 s later (`coop8_story_lock_free`).
+* **A step that works on the player runs to its end** (`app.PlayerFsmActionParameter` in its folder): 230 gives the control back 2 s in and switches the third doll puzzle on after that. The friend further on, ours was moved out in between, and the puzzle stayed off in that game for good (seen in the walk of 2026-12-27 already, not followed up then). `blackout.sh`.
+* **The three doll puzzles** (`Ch10_DioramaPuzzle_00..02`, two, three and four dolls): a doll put in was shared as an item slot's use, one taken out wasn't. Its item came into both bags, the doll stood on in the friend's game and could be taken a second time, and for the one who had put it in the place stayed taken. Now `doll <puzzle>/<doll> <the state it left>` (coop8_rose.lua). `dolls.sh 02 00`, `t_doll_rules.lua`.
+* **From the review of 2026-12-30** (no game had shown them): in a party of three or four the host hands the enemy over (`E.own_pass`), and there it wasn't drawn out of the floor; a staircase it had come down counted as the floor it was under (`coop8_enemies_back_to`: steeper than any stairs now); a story step the friend's game reached another way (the "jump") left a step that held our player at once (`step_holds_us` for both).
+* **The factory's open platform, ridden for real** (2026-12-30): both up, both down on the friend's press, and one alone with the other staying: all right in both games (`factory_plat.sh`, `plat_all.py`). Bots are put into a room that isn't loaded with `room_go.py`: whoever stands in a room is a part of it, and a warp out of it leaves them switched off with it. And a press sent through the bridge has to be made inside the game's update (`_elev_press.lua`): outside it a passenger's place reads old.
+* **Four games at once take about 58 GB** in the bigger chapters (14.5 GB each; it stays level, nothing leaks) and all of them then stand still for 1.5 to 4 s again and again: one pair at a time there.
+* **Miranda missing in one game** (owner 2026-12-30: "not synced at all"): a spawn point asked for while PauseProxy says "paused" goes to SpawnWait with its body switched off, and a scene that brings the enemy out misses it: she was never switched on in that game. The mod lets the world run on in co-op, but the game's own code still sees the pause (a menu, the bag, a close-up, a note). `coop8_nopause_spawn_asked` drops `SpawnInfo.IsCheckPause` as the enemy is asked for. Tests: `mir_box.py pause`, `mir_try.py`, `t_boss.py miranda` (same place, hits both ways, beaten in both), `t_spawn_pause_rules`.
+* **A pause left on for good** (same day): an item's close-up and a note let their pause go only in their own update. Carried off meanwhile (a friend's story step, a scene) their room was switched off, and that player could use nothing and brought no enemy out any more. A close-up whose item is off for 1 s is ended with the game's `InteractManager.EndDetailSearch`; the pause a note or an item asked for is kept with its object (`coop8_nopause_askers`) and let go once the object is off and no screen is up. Tests: `pick_warp.py 0.3 ri2010`, `note_press.py ... off`, `t_closeup_rules`, `t_pause_left_rules`.
+* **Review of the pause fixes** (2026-12-30, read from the game's code): a pause type is one flag, not a count, and has no owner. So: a close-up whose item is destroyed counts as off too (`NowDetailSearch` says no then); the game's own `DetailSearch.EndDetailSearch` puts the item back in its place, called without its `OnEndDetailSearch` (that would put it in the bag); a note's release also ends its muffled sound (`InteractHelper.Out_InteractFilePauseSE`); an enemy already waiting when a menu opens is let out as well (`spawnWaitInstance`); a room being loaded (type 1, no screen up) still holds spawns back. Tests: `pick_end.py warp|destroy`, `bag_look.py` (an item examined out of the bag is left alone), `mir_box.py pause`.
+* **coop8_blast costs a quarter** (0.096 -> 0.027 ms a frame): the bomb stocks are asked for once a second, not every frame. v0.8.5 against v0.8.4 in a fight, before that: +0.1 ms.
+* **An enemy snapping back as it changes hands** (2026-12-30): a copy is drawn on the friend's line, its capsule follows on foot; across a wall or a door still shut here it stays behind (5.6 m in ordinary play, 13.9 m after a test put), and as our game took the enemy over, it jumped back there. The baby then went straight back to the friend's game, where a boss stays 10 s: it walked past a player in the open at 1 m. `coop8_enemies_body_left` / `bring_body` warp the capsule to the body first. Jump at a hand-over now 0-0.3 m. Tests: `baby_out.sh`, `snip/_bodygap.lua`, `t_body_left`. (A god-mode test player the baby has caught stays held, so "A is hidden" fails after it: not a fault.)
+* **Every boss with one player's menu open the whole time** (`boss_paused.sh`, `paused_run.sh`, `snip/_pause_hold.lua`): Miranda, Heisenberg, Urias, Angie, the baby, Lady Dimitrescu and a daughter come out in both games; with the fix off, Miranda waits 21.7 s (the test sees it).
+* **A crash in the game's drawing code while a save loaded** (A, 2026-12-30 11:51, re8+0x4bd00b6, as on 2026-12-23; no mod code on the stack): a buffer that was never made. The same test six times after it: 6/6, no crash (`world_soak.sh`). Dump: ref/crashes/A_2026-12-30_1151_hostworld.dmp. Cause not known.
+* **Urias "run by both games"** (the last check, 2026-12-30/31, 4 looks of a limit of 3): only while his entrance scene (c31e500_01) still ran in one game; the test sends B into the hall 15 s after A, so B's scene ends ~8 s later. Outside a scene 0 looks in both repeats. `t_phases.py` now counts looks during a scene apart (each game plays its own scene on purpose).

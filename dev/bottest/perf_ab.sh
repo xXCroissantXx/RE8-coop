@@ -6,7 +6,7 @@ one() { # <old|new> <n> <test> <args>
   local d="$NEW"; [ "$1" = old ] && d="$OLD"
   cd "$NEW" && python -I start_pair.py --down | tail -1
   # scripts this version doesn't have mustn't stay in the test copies (they are put back at its next start)
-  for g in /c/RE8-coop-test /c/RE8-coop-test2; do for f in cores mech press areas; do
+  for g in /c/RE8-coop-test /c/RE8-coop-test2; do for f in cores mech press areas badges split hide blast; do
     [ -f "$d/../../reframework/autorun/coop8_$f.lua" ] || rm -f "$g/reframework/autorun/coop8_$f.lua"; done; done
   cd "$d" && { bash suite_setup.sh | tail -1; timeout 200 python -I -X utf8 $3 $4; } > "$R/$3_$1$2.txt" 2>&1
   echo "$(date +%T) $3 $1$2: $(grep "^  ALL" "$R/$3_$1$2.txt" | tr -s ' ' | tr '\n' '|')"
